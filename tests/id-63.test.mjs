@@ -99,7 +99,7 @@ test('id-63.test.mjs#bir: saklı deneme hesabı giriş alanlarını doğru hesap
   // Registration marks the personal fields with standard purposes, never the password of a saved login.
   const register = render('register.ftl')
   const purposes = Object.fromEntries(register.filter(field => field.type !== 'password').map(field => [field.name, field.autocomplete]))
-  assert.deepEqual(purposes, {email: 'email', firstName: 'given-name', lastName: 'family-name', phone_number: 'off', phone_number_verified: 'off', idp_tenant: 'off'})
+  assert.deepEqual(purposes, {email: 'email', firstName: 'given-name', lastName: 'family-name', phone_number: 'off', phone_number_verified: 'off', idp_tenant: 'off', idp_risk: 'off'})
 })
 
 test('id-63.test.mjs#iki: yeni parola ekranı eski parolayı yeni değer olarak kullanmaz', () => {
