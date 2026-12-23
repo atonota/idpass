@@ -961,7 +961,9 @@
         "pkceEnabled": "true",
         "pkceMethod": "S256",
         "defaultScope": "openid profile email",
-        "syncMode": "IMPORT"
+        "syncMode": "IMPORT",
+        "kc.org.domain": "atonota.example",
+        "kc.org.broker.redirect.mode.email-matches": "false"
       }
     },
     {
@@ -1056,6 +1058,26 @@
         {
           "name": "genel",
           "path": "/deneme-kurumu/genel"
+        }
+      ]
+    }
+  ],
+  "organizationsEnabled": true,
+  "organizations": [
+    {
+      "name": "Atonota Deneme Kurumu",
+      "alias": "atonota-deneme",
+      "enabled": true,
+      "description": "Yerel deneme kurumu. Alan adı yalnız giriş önerisi verir, kuruma erişim vermez.",
+      "domains": [
+        {
+          "name": "atonota.example",
+          "verified": true
+        }
+      ],
+      "identityProviders": [
+        {
+          "alias": "microsoft"
         }
       ]
     }
