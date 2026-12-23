@@ -55,6 +55,24 @@ Bağlantı tek kullanımlıktır. Kullanıcı yeni parolayı kaydedince Keycloak
 Aynı bağlantı yeniden açılırsa Keycloak `expiredActionMessage` iletisini gösterir. Eski parola da artık çalışmaz.
 E-posta bağlantının yalnız bir kez kullanılabileceğini söyler (`atResetOnce`).
 
+## Hesap silme talebi
+
+Kullanıcı yalnız kendi hesabı için silme talebi açabilir.
+
+```js
+const talep = await auth.requestDeletion(auth.identity.subject)
+const bekleyen = await auth.deletionRequest()
+```
+
+- Son giriş 5 dakikadan eskiyse idpass kullanıcıyı Keycloak'a gönderir.
+- Keycloak parolayı yeniden sorar. Talep bu yeni girişe bağlanır.
+- Başka bir kullanıcı numarası verilirse talep açılmaz.
+- Talep Keycloak hesabında iki tarih olarak durur.
+- Aynı hesapta yalnız bir bekleyen talep olur.
+- `auth.deletionRequest()` bekleyen talebi döndürür. Talep yoksa `null` döner.
+- Sonucu kullanıcıya gösterin. Örneğin talebin tarihini ekrana yazın.
+- Parola Keycloak'ta kalır. idpass parolayı görmez ve saklamaz.
+
 ## Yerel deneme
 
 - Node.js 24 ile `npm test` çalıştırın. Testler bellekteki örnek sağlayıcıyı kullanır.

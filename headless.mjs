@@ -15,8 +15,9 @@ export class Idpass {
   #signedOut = false
   #identity = null
   #session = 0
+  #account
 
-  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate}) {
+  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate, fetch}) {
     const url = new URL(returnTo)
     if (url.username || url.password || url.hash || url.search ||
         !(url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === 'localhost'))) {
@@ -30,6 +31,7 @@ export class Idpass {
     this.#registration = registration
     this.#resetPassword = resetPassword
     this.#navigate = navigate
+    this.#account = new KeycloakAccount(client, fetch)
     if (locale !== undefined) {
       const lang = typeof locale === 'string' && /^(tr|en)(-[a-z]{2})?$/i.test(locale) ? locale.slice(0,2).toLowerCase() : 'tr'
       this.#locale = lang
@@ -250,6 +252,43 @@ export class Idpass {
     })
   }
 
+  // Opens a deletion request for the signed-in person's own account only.
+  // The request is bound to a fresh Keycloak sign-in. Without one, Keycloak asks for the password again.
+  async requestDeletion(subject) {
+    if (this.#closed) throw new Error('İstemci kapalı')
+    if (typeof subject !== 'string' || !/^[A-Za-z0-9-]{1,64}$/.test(subject)) throw new TypeError('Geçersiz kullanıcı numarası')
+    if (!this.state.authenticated || !this.#identity) throw new Error('Giriş gerekli')
+    if (subject !== this.#identity.subject) throw new Error('Başka hesap için talep açılamaz')
+    if (this.#authAge() > REAUTH_MAX_AGE) {
+      await this.#run('login', () => this.#client.login({...this.#baseOptions(), prompt: 'login', maxAge: 0}))
+      if (!this.state.authenticated || this.#identity?.subject !== subject) throw new Error('Yeniden doğrulama gerekli')
+      if (this.#authAge() > REAUTH_MAX_AGE) throw new Error('Yeniden doğrulama gerekli')
+    }
+    const ticket = this.ticket()
+    await this.authorize()
+    if (!this.isCurrent(ticket) || this.#identity?.subject !== subject) throw new Error('Oturum değişti')
+    const verifiedAt = this.#client.tokenParsed.auth_time
+    if (this.#authAge() > REAUTH_MAX_AGE) throw new Error('Yeniden doğrulama gerekli')
+    return this.#account.requestDeletion(subject, verifiedAt)
+  }
+
+  // The pending deletion request of the signed-in person, or null.
+  async deletionRequest() {
+    if (this.#closed) throw new Error('İstemci kapalı')
+    if (!this.state.authenticated || !this.#identity) throw new Error('Giriş gerekli')
+    const subject = this.#identity.subject
+    const ticket = this.ticket()
+    await this.authorize()
+    if (!this.isCurrent(ticket) || this.#identity?.subject !== subject) throw new Error('Oturum değişti')
+    return this.#account.deletionRequest(subject)
+  }
+
+  // Seconds since Keycloak last checked the password. Infinity when unknown.
+  #authAge() {
+    const time = this.#client.tokenParsed?.auth_time
+    return Number.isFinite(time) ? Math.max(0, Date.now() / 1000 - time) : Infinity
+  }
+
   // Opaque marker for the current sign-in. It changes when the session ends.
   ticket() { return this.state.authenticated ? this.#session : undefined }
   isCurrent(ticket) { return ticket !== undefined && this.ticket() === ticket }
@@ -263,6 +302,79 @@ export class Idpass {
     this.#listeners.clear()
     for (const key of ['onAuthLogout','onAuthRefreshError','onTokenExpired']) this.#client[key] = undefined
     for (const listener of listeners) listener(this.#state)
+  }
+}
+
+// A deletion request needs a Keycloak sign-in from the last 5 minutes, like Keycloak's own delete_account action.
+const REAUTH_MAX_AGE = 300
+const REQUESTED = 'idpassDeletionRequestedAt'
+const VERIFIED = 'idpassDeletionVerifiedAt'
+
+// Keycloak Account REST API. It only ever reads or changes the token owner's own account.
+// The password stays in Keycloak. The request carries only two times.
+export class KeycloakAccount {
+  #client
+  #fetch
+
+  constructor(client, fetch) {
+    if (fetch !== undefined && typeof fetch !== 'function') throw new TypeError('Geçersiz istek işlevi')
+    this.#client = client
+    this.#fetch = fetch ?? (typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : undefined)
+  }
+
+  #url() {
+    const client = this.#client
+    const base = typeof client.authServerUrl === 'string' ? client.authServerUrl.replace(/\/+$/, '') : ''
+    if (!base || typeof client.realm !== 'string' || !client.realm ||
+        typeof client.token !== 'string' || !client.token) throw new Error('Giriş gerekli')
+    return base + '/realms/' + encodeURIComponent(client.realm) + '/account'
+  }
+
+  async #request(method, body) {
+    if (!this.#fetch) throw new Error('İstek işlevi bulunamadı')
+    const headers = {Authorization: 'Bearer ' + this.#client.token, Accept: 'application/json'}
+    if (body !== undefined) headers['Content-Type'] = 'application/json'
+    const response = await this.#fetch(this.#url(), {
+      method, headers, credentials: 'omit',
+      ...(body === undefined ? {} : {body: JSON.stringify(body)}),
+    })
+    if (response?.status === 401 || response?.status === 403) throw new Error('Kimlik sağlayıcı izin vermedi')
+    if (!response?.ok) throw new Error('Kimlik sağlayıcı yanıt vermedi')
+    return response
+  }
+
+  // Keycloak answers for the token owner. The answer must be the expected person.
+  async #read(subject) {
+    const user = await (await this.#request('GET')).json()
+    if (!user || typeof user !== 'object' || user.id !== subject) throw new Error('Geçersiz hesap yanıtı')
+    return user
+  }
+
+  #pending(user) {
+    const value = name => Array.isArray(user.attributes?.[name]) ? user.attributes[name][0] : undefined
+    const requestedAt = value(REQUESTED), verifiedAt = value(VERIFIED)
+    if (typeof requestedAt !== 'string' || typeof verifiedAt !== 'string' ||
+        !Number.isFinite(Date.parse(requestedAt)) || !Number.isFinite(Date.parse(verifiedAt))) return null
+    return Object.freeze({subject: user.id, status: 'pending', requestedAt, verifiedAt})
+  }
+
+  async deletionRequest(subject) {
+    return this.#pending(await this.#read(subject))
+  }
+
+  // Keeps one request per account. A second call returns the first request unchanged.
+  async requestDeletion(subject, authTime) {
+    if (!Number.isFinite(authTime)) throw new Error('Yeniden doğrulama gerekli')
+    const user = await this.#read(subject)
+    const existing = this.#pending(user)
+    if (existing) return existing
+    const attributes = {...(user.attributes ?? {}),
+      [REQUESTED]: [new Date().toISOString()],
+      [VERIFIED]: [new Date(authTime * 1000).toISOString()]}
+    await this.#request('POST', {...user, attributes})
+    const saved = this.#pending(await this.#read(subject))
+    if (!saved) throw new Error('Silme talebi kaydedilemedi')
+    return saved
   }
 }
 
