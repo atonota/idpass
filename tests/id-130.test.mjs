@@ -105,3 +105,13 @@ test('silme anında yeni koruma ve güncel kaydın tarihi geçerlidir', async ()
   assert.deepEqual(report.held, ['held'])
   assert.equal(events.list().length, 2)
 })
+
+test('yanlış tarih veya numara listesi hiçbir olayı silmez', () => {
+  const events = new MemoryOrganizationEvents()
+  for (const id of ['a', 'b']) events.record({id, organization: 'x', time: at(2)})
+  const query = {organization: 'x', before: now, ids: ['a', 'b'], holds: new MemoryRetentionHolds()}
+  for (const invalid of [{before: undefined}, {before: NaN}, {before: Number.MAX_VALUE}, {ids: 'ab'}, {ids: ['a', null]}]) {
+    assert.throws(() => events.removeExpired({...query, ...invalid}), TypeError)
+    assert.equal(events.list().length, 2)
+  }
+})

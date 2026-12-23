@@ -37,6 +37,8 @@ export class MemoryOrganizationEvents {
   // Recheck the live hold and timestamp in the same synchronous operation as deletion.
   // Durable adapters must implement this operation in one transaction with the hold store.
   removeExpired({organization, before, ids, holds}) {
+    if (!validOrganization(organization) || !Number.isFinite(before) || !Number.isFinite(new Date(before).getTime()) ||
+        !Array.isArray(ids) || !ids.every(validId)) throw new TypeError('Geçersiz silme isteği')
     if (!(holds instanceof MemoryRetentionHolds)) throw new TypeError('Ortak koruma deposu gerekli')
     const current = holds.active(organization)
     if (!Array.isArray(current)) throw new TypeError('Koruma kararları okunamadı')
