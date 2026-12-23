@@ -280,3 +280,19 @@ test('id-91.test.mjs#uc: düşük riskli oturumda taze giriş ek ekran açmadan 
   await assert.rejects(space.removeDevice('cihaz-d'), {code: 'FORBIDDEN'})
   assert.deepEqual(space.removed, [{deviceId: 'cihaz-c', subject: 'u-91-ada'}])
 })
+
+test('oturum yenilenirken artan risk ek doğrulama gerektirir', async () => {
+  const space = openSpace({clientId: 'id-91-refresh'})
+  const credentials = {email: 'user@example.test', password: 'trial-session'}
+  space.keycloak.addUser({...credentials, subject: 'test-subject', risk: 'low'})
+  await signIn(space, credentials)
+  const authorize = space.auth.authorize.bind(space.auth)
+  space.auth.authorize = async () => {
+    const state = await authorize()
+    space.client.tokenParsed.idp_risk = 'high'
+    return state
+  }
+  await assert.rejects(space.auth.verifyIdentity(), {code: 'AUTH_REQUIRED'})
+  assert.equal(space.auth.isVerifiedFor(), false)
+  space.auth.close()
+})

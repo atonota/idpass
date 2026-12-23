@@ -3189,7 +3189,8 @@ export class Idpass {
     if (arguments.length > 1 || hasCredentialField(target)) {
       throw new TypeError('Doğrudan parola girişi kapalı')
     }
-    const {level, policyOnly} = this.#resolveVerificationTarget(target)
+    const {level, policyOnly, organization} = this.#resolveVerificationTarget(target)
+    if (organization !== undefined && this.#identity?.organization !== organization) return false
     if (!this.state.authenticated || !this.#identity || this.#reauth || this.#staleAuth || this.#signedOut) return false
     const risk = this.#verified() ? this.#readRisk() : this.#lastRisk
     if (level === null) {
@@ -3248,6 +3249,9 @@ export class Idpass {
 
       if (target === undefined) resolved = this.#resolveVerificationTarget(undefined)
       const {level, policyOnly, organization} = resolved
+      if (organization !== undefined && expectedIdentity.organization !== organization) {
+        throw Object.assign(new Error('Giriş gerekli'), {code: 'AUTH_REQUIRED'})
+      }
       const currentRisk = this.#verified() ? this.#readRisk() : this.#lastRisk
       const effectiveLevel = level ?? (currentRisk === 'high' ? this.#riskPolicy.high : null)
 
@@ -3255,7 +3259,9 @@ export class Idpass {
         await this.authorize()
         if (!this.state.authenticated ||
             this.#identity?.issuer !== expectedIdentity.issuer ||
-            this.#identity?.subject !== expectedIdentity.subject) {
+            this.#identity?.subject !== expectedIdentity.subject ||
+            this.#identity?.organization !== expectedIdentity.organization ||
+            !this.isVerifiedFor(target)) {
           throw Object.assign(new Error('Giriş gerekli'), {code: 'AUTH_REQUIRED'})
         }
         return this.state
@@ -3271,6 +3277,7 @@ export class Idpass {
         if (this.state.authenticated &&
             this.#identity?.issuer === expectedIdentity.issuer &&
             this.#identity?.subject === expectedIdentity.subject &&
+            this.#identity?.organization === expectedIdentity.organization &&
             this.isVerifiedFor(target)) {
           return this.state
         }
@@ -3344,7 +3351,8 @@ export class Idpass {
       if (!this.state.authenticated || !this.#identity) {
         throw Object.assign(new Error('Ek doğrulama tamamlanmadı'), {code: 'REAUTH_FAILED'})
       }
-      if (this.#identity.issuer !== expectedIdentity.issuer || this.#identity.subject !== expectedIdentity.subject) {
+      if (this.#identity.issuer !== expectedIdentity.issuer || this.#identity.subject !== expectedIdentity.subject ||
+          this.#identity.organization !== expectedIdentity.organization) {
         throw Object.assign(new Error('Kimlik doğrulama farklı bir hesapla tamamlandı'), {code: 'IDENTITY_MISMATCH'})
       }
       if (!this.isVerifiedFor(target)) {

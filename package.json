@@ -45,6 +45,7 @@
     "./deletion": "./deletion.mjs",
     "./login-help": "./login-help.mjs",
     "./enterprise": "./enterprise.mjs",
-    "./directory": "./directory.mjs"
+    "./directory": "./directory.mjs",
+    "./org-admin": "./org-admin.mjs"
   }
 }

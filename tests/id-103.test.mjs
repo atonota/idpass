@@ -698,6 +698,9 @@ test('ID-103 kurum politikası sınırlarını, sağlayıcı azami yaş ayarın�
   // 440 sn > 300 sn olsa bile kurum-esnek için maxAge kuralı olmadığından oturum geçerli kalır.
   assert.equal((await esnekClient.auth.authorize()).authenticated, true)
   assert.equal(esnekClient.auth.isVerifiedFor(), true)
+  assert.equal(esnekClient.auth.isVerifiedFor({organization: 'kurum-esnek'}), true)
+  assert.equal(esnekClient.auth.isVerifiedFor({organization: 'unknown'}), false)
+  await assert.rejects(esnekClient.auth.verifyIdentity({organization: 'kurum-siki'}), {code: 'AUTH_REQUIRED'})
   esnekClient.auth.close()
 
   // 3. Sağlayıcı max_age parametresini yok sayıp eski auth_time döndürürse veya auth_time eksikse istemci oturumu reddeder.
