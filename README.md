@@ -365,3 +365,14 @@ Hatalı kod girilirse Keycloak oturum açmaz.
 İstemci de yönetici belirtecini ayrıca denetler. Belirteçteki `amr` değerinde `pwd` ve `otp` birlikte olmalıdır.
 Biri eksikse istemci belirteci siler. Durum `rejected` olur ve sonraki giriş parolayı yeniden ister.
 Rol adı farklıysa kurucuya `adminRole: 'rol-adi'` seçeneğini verin.
+
+## Giriş geçmişi
+
+Hesap sahibi kendi girişlerini görebilir. Bu iş sunucuda çalışır.
+`@atonota/idpass/history` yolundan `LoginHistory` ve `loginHistoryHandler` alın.
+Sunucu Keycloak olaylarını `view-events` yetkili hizmet hesabıyla okur.
+Tarayıcı kişinin kendi erişim anahtarını `Authorization` başlığıyla gönderir.
+Keycloak bu anahtarı doğrular ve hesap numarasını verir.
+Sunucu yalnız bu hesabın `LOGIN` olaylarını döndürür. Adresteki `user` değeri dikkate alınmaz.
+Her kayıtta yalnız zaman ve kısa cihaz adı bulunur. Örneğin "23 Aralık 2026 Çarşamba 14:05" ve "Chrome, Windows".
+IP adresi, oturum numarası ve anahtar yanıtta yer almaz.
