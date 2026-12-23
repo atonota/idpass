@@ -1,7 +1,12 @@
 <#--
   ATONOTA: Source Keycloak 26.8.2, keycloak.v2/login/register.ftl.
-  One difference: stock class names carry the "at-" prefix of this theme (AJA-5436, white label).
-  The rename list is in login-style/build.sh.
+  Differences:
+  - Stock class names carry the "at-" prefix of this theme (AJA-5436, white label).
+    The rename list is in login-style/build.sh.
+  - ID-64: the submit control is a <button>, not an <input>. The label of an <input> never wraps,
+    so at 320 px and 200 % zoom it was cut off. A <button> label wraps inside the card.
+  - ID-64: the form lists its required fields. identity-form.js writes an empty-field warning
+    under that field before sending. The server still checks every field.
 -->
 <#import "template.ftl" as layout>
 <#import "field.ftl" as field>
@@ -18,7 +23,10 @@
             ${msg("registerTitle")}
         </#if>
     <#elseif section = "form">
-        <form id="kc-register-form" class="${properties.kcFormClass!}" action="${url.registrationAction}" method="post" novalidate="novalidate">
+        <#assign atRequired = ["email", "firstName", "lastName"]>
+        <form id="kc-register-form" class="${properties.kcFormClass!} at-register" action="${url.registrationAction}" method="post" novalidate="novalidate"
+              data-at-required="${atRequired?join(' ')}" data-at-empty-email="${msg("missingEmailMessage")}"
+              data-at-empty-firstName="${msg("missingFirstNameMessage")}" data-at-empty-lastName="${msg("missingLastNameMessage")}">
             <@userProfileCommons.userProfileFormFields; callback, attribute>
                 <#if callback = "afterField">
                 <#-- render password fields just under the username or email (if used as username) -->
@@ -53,7 +61,7 @@
                 </div>
             <#else>
                 <div id="kc-form-buttons" class="${properties.kcFormButtonsClass!}">
-                    <input class="${properties.kcButtonClass!} ${properties.kcButtonPrimaryClass!} ${properties.kcButtonBlockClass!} ${properties.kcButtonLargeClass!}" type="submit" value="${msg("doRegister")}"/>
+                    <button class="${properties.kcButtonClass!} ${properties.kcButtonPrimaryClass!} ${properties.kcButtonBlockClass!} ${properties.kcButtonLargeClass!}" type="submit" id="at-register">${msg("doRegister")}</button>
                 </div>
             </#if>
 
