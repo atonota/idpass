@@ -126,3 +126,18 @@ await alerts.poll()
 Bu hesabın yalnız `view-events` ve `view-users` yetkisi vardır. Hesabın parolası depoda yoktur.
 Keycloak parolayı ilk açılışta üretir. Parolayı yönetim ekranından alın.
 `MemoryDeviceRegistry` bilgiyi bellekte tutar. Üretimde aynı yöntemleri taşıyan kalıcı bir kayıt verin.
+## Uygulama kaydının doğrulanması
+
+Uygulama tanımını `connect` işleviyle kullanın. İşlev `@atonota/idpass/registration` yolundadır.
+
+```js
+import Keycloak from 'keycloak-js'
+import { connect } from '@atonota/idpass/registration'
+const auth = connect({url:'http://localhost:8080', realm:'idpass-local', clientId:'idpass-local', redirectUri:'http://localhost:5173/'}, Keycloak)
+```
+
+Uygulama kimliği (`clientId`) ve dönüş adresi (`redirectUri`) zorunludur.
+İstemci tanımı önce denetler. Tanım geçerliyse Keycloak nesnesini oluşturur.
+Tanım eksikse işlev hata verir. Bu durumda ağ isteği başlamaz.
+Web uygulaması gizli anahtar taşımaz. Tanımda `clientSecret` varsa işlev hata verir.
+Uygulamanın iş izinlerini ve verilerini bu paket yönetmez.
