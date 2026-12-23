@@ -7,7 +7,8 @@ import {SecondFactorPolicy} from './second-factor.mjs'
 import {GroupRoles} from './group-roles.mjs'
 import {LoginHelp} from './login-help.mjs'
 import {EnterpriseRegistry} from './enterprise.mjs'
-export {LoginTimings, LoginLimit, RefreshRate, SecondFactorPolicy, GroupRoles, LoginHelp, EnterpriseRegistry}
+import {DirectoryAccounts} from './directory.mjs'
+export {LoginTimings, LoginLimit, RefreshRate, SecondFactorPolicy, GroupRoles, LoginHelp, EnterpriseRegistry, DirectoryAccounts}
 // Keycloak's required action that registers a passkey. The private key stays on the user's device.
 const PASSKEY_TYPE = 'webauthn-passwordless'
 const PASSKEY_ACTION = 'webauthn-register-passwordless'
@@ -978,6 +979,7 @@ export class Idpass {
   #lastIdentity = null
   #userProfile
   #profile
+  #directory
   #session = 0
   #sharedSession
   #silentCheck
@@ -1059,7 +1061,7 @@ export class Idpass {
   #loginHelp
   #organization
 
-  constructor(client, {returnTo, desktop, extension, logoutReceiver, network, sessionStore, timings, refreshRate, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, loginLimit, loginHelp, organization, clock, verificationCooldown = 60, identityProviders, outages, providers = [], organizations = {}, enterprises = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin', organizationPolicies = {}, groupRoles, verificationPolicy = VerificationPolicy.DEFAULT, riskPolicy = RiskPolicy.DEFAULT, now}) {
+  constructor(client, {returnTo, desktop, extension, logoutReceiver, network, sessionStore, timings, refreshRate, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, loginLimit, loginHelp, organization, clock, verificationCooldown = 60, identityProviders, outages, providers = [], organizations = {}, enterprises = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin', organizationPolicies = {}, groupRoles, directory, verificationPolicy = VerificationPolicy.DEFAULT, riskPolicy = RiskPolicy.DEFAULT, now}) {
     if (theme !== undefined || tokens !== undefined) {
       throw new TypeError('Tema yapılandırması durumdan ayrı verilmelidir')
     }
@@ -1137,6 +1139,10 @@ export class Idpass {
     } else {
       throw new TypeError('Geçersiz grup rolü eşlemesi')
     }
+    if (directory !== undefined && !(directory instanceof DirectoryAccounts)) {
+      throw new TypeError('Geçersiz dizin bağlantısı')
+    }
+    this.#directory = directory ?? null
     this.#now = resolvedNow
     this.#verificationPolicy = verificationPolicy instanceof VerificationPolicy
       ? verificationPolicy
@@ -1278,7 +1284,7 @@ export class Idpass {
     Object.assign(client, this.#hooks)
     owners.set(client, this)
     this.#messages = new ErrorMessages(this.#locale)
-    this.#userProfile = new UserProfile(this, new KeycloakAccountGateway(client, {fetch}))
+    this.#userProfile = new UserProfile(this, new KeycloakAccountGateway(client, {fetch}), {directory: this.#directory})
     this.#profile = profile !== undefined ? new ProfileSummary(this, profile) : null
     // The user may confirm the email in another tab. Coming back only triggers a server read.
     if (typeof page?.addEventListener === 'function') {
@@ -1502,6 +1508,8 @@ export class Idpass {
   // Permitted account profile snapshot or configured display summary, kept separate from session state and tokens.
   get profile() { return this.#profile ? this.#profile.view : this.#userProfile.data }
   get userProfile() { return this.#userProfile }
+  // Corporate directory whose allowed fields Keycloak imports, or null when none is configured.
+  get directory() { return this.#directory }
   get allowedProfileFields() { return this.#userProfile.allowedFields }
   get editableProfileFields() { return this.#userProfile.editableFields }
 
@@ -3974,11 +3982,24 @@ export class UserProfile {
   #pending = null
   #closed = false
   #unsubscribe
+  #editable = EDITABLE_PROFILE_FIELDS
+  #owned = new Set()
+  #fields = PROFILE_FIELD_SPECS
 
-  constructor(auth, gateway) {
+  // directory: the corporate directory that owns some fields. Those fields are updated only in the directory.
+  constructor(auth, gateway, {directory} = {}) {
     if (!(auth instanceof Idpass)) throw new TypeError('Geçersiz kimlik istemcisi')
     if (!gateway || typeof gateway.read !== 'function' || typeof gateway.write !== 'function') {
       throw new TypeError('Geçersiz hesap bağlantısı')
+    }
+    if (directory !== undefined && directory !== null && !(directory instanceof DirectoryAccounts)) {
+      throw new TypeError('Geçersiz dizin bağlantısı')
+    }
+    if (directory) {
+      this.#owned = new Set(directory.owned)
+      this.#editable = Object.freeze(EDITABLE_PROFILE_FIELDS.filter(field => !this.#owned.has(field)))
+      this.#fields = Object.freeze(Object.fromEntries(Object.entries(PROFILE_FIELD_SPECS).map(([field, spec]) =>
+        [field, this.#owned.has(field) ? Object.freeze({...spec, editable: false}) : spec])))
     }
     this.#auth = auth
     this.#gateway = gateway
@@ -3988,8 +4009,8 @@ export class UserProfile {
   }
 
   get allowedFields() { return ALLOWED_PROFILE_FIELDS }
-  get editableFields() { return EDITABLE_PROFILE_FIELDS }
-  get fields() { return PROFILE_FIELD_SPECS }
+  get editableFields() { return this.#editable }
+  get fields() { return this.#fields }
   get data() { return this.#data }
 
   subscribe(listener) {
@@ -4073,6 +4094,9 @@ export class UserProfile {
       await this.#auth.authorize()
       if (this.#closed) throw new Error('Profil kapalı')
       const shape = validateUpdateShape(changes)
+      if (Object.keys(changes).some(field => this.#owned.has(field))) {
+        throw new Error('Bu alan kurum dizininden gelir')
+      }
       if (ticket === undefined || !before) throw new Error('Giriş gerekli')
 
       const current = await this.#callProvider(ticket, before, () => this.#gateway.read(before))
