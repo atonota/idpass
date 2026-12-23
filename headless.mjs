@@ -1,5 +1,384 @@
+// The host gave no way to send the browser to Keycloak.
+export class RedirectUnavailable extends Error {
+  constructor() {
+    super('Yönlendirme desteği yok. Keycloak sayfasına gitmek için navigate seçeneğini verin.')
+    this.name = 'RedirectUnavailable'
+    this.code = 'IDPASS_NO_REDIRECT'
+  }
+}
+
+// Known Keycloak error codes map to plain texts. Provider details never reach the screen.
+const SESSION_CODES = ['session_expired', 'invalid_grant', 'expired_code', 'token_expired', 'login_required']
+const TEXTS = Object.freeze({
+  tr: Object.freeze({
+    session_expired: 'Oturumunuzun süresi doldu. Devam etmek için yeniden giriş yapın.',
+    access_denied: 'Giriş tamamlanmadı. İsterseniz yeniden deneyin.',
+    temporarily_unavailable: 'Giriş hizmeti şu anda yanıt vermiyor. Biraz sonra yeniden deneyin.',
+    unknown: 'Bir sorun oluştu. Lütfen yeniden deneyin.',
+  }),
+  en: Object.freeze({
+    session_expired: 'Your session has expired. Sign in again to continue.',
+    access_denied: 'Sign-in was not completed. You can try again.',
+    temporarily_unavailable: 'The sign-in service is not responding. Try again shortly.',
+    unknown: 'Something went wrong. Please try again.',
+  }),
+})
+
+export class ErrorMessages {
+  #texts
+
+  constructor(locale = 'tr') {
+    this.#texts = TEXTS[locale] ?? TEXTS.tr
+  }
+
+  // Unknown or malformed codes get the generic text, never the code itself.
+  describe(code) {
+    const key = SESSION_CODES.includes(code) ? 'session_expired' : code
+    return typeof key === 'string' && key !== 'unknown' && Object.hasOwn(this.#texts, key)
+      ? this.#texts[key]
+      : this.#texts.unknown
+  }
+}
+
+// keycloak-js reports errors as {error, error_description}. Only the code is kept.
+function errorCode(reason) {
+  const code = typeof reason === 'string' ? reason : reason?.error
+  return typeof code === 'string' && /^[a-z_]{1,64}$/.test(code) ? code : undefined
+}
+
+// Only plain https addresses (or http on localhost) without query, fragment or credentials.
+function registeredAddress(value) {
+  if (typeof value !== 'string') throw new TypeError('Geçersiz dönüş adresi')
+  const url = new URL(value)
+  if (url.username || url.password || url.hash || url.search ||
+      !(url.protocol === 'https:' || (url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname)))) {
+    throw new TypeError('Geçersiz dönüş adresi')
+  }
+  return url.href
+}
+// One-time values that Keycloak adds to the return address.
+const CALLBACK_PARAMS = ['code', 'state', 'session_state', 'iss', 'error', 'error_description', 'error_uri', 'kc_action_status', 'kc_action']
+
+
+// Readable labels for the data an app asks Keycloak for. Only these scopes can be explained.
+const SCOPE_TEXT = Object.freeze({
+  profile: {
+    tr: {label: 'Adınız ve soyadınız', purpose: 'Uygulama sizi adınızla gösterir.'},
+    en: {label: 'Your full name', purpose: 'The app shows you by your name.'},
+  },
+  email: {
+    tr: {label: 'E-posta adresiniz', purpose: 'Uygulama size e-posta ile ulaşır.'},
+    en: {label: 'Your email address', purpose: 'The app contacts you by email.'},
+  },
+})
+const REQUIREMENT_TEXT = Object.freeze({
+  tr: {true: 'Zorunlu', false: 'İsteğe bağlı'},
+  en: {true: 'Required', false: 'Optional'},
+})
+
+// Explains which data the app receives and hands over only what the user may share.
+export class Disclosure {
+  #scopes
+
+  constructor(scopes = {}) {
+    if (!scopes || typeof scopes !== 'object' || Array.isArray(scopes)) throw new TypeError('Geçersiz kapsam listesi')
+    const list = []
+    for (const [scope, rule] of Object.entries(scopes)) {
+      if (!Object.hasOwn(SCOPE_TEXT, scope)) throw new TypeError('Bilinmeyen kapsam')
+      if (!rule || typeof rule !== 'object' || typeof rule.required !== 'boolean') throw new TypeError('Geçersiz kapsam kuralı')
+      if (rule.purpose !== undefined && (typeof rule.purpose !== 'string' || !rule.purpose.trim())) {
+        throw new TypeError('Geçersiz kapsam amacı')
+      }
+      list.push(Object.freeze({scope, required: rule.required, purpose: rule.purpose?.trim()}))
+    }
+    this.#scopes = Object.freeze(list)
+  }
+
+  get empty() { return this.#scopes.length === 0 }
+
+  // Keycloak scope parameter. keycloak-js adds openid itself.
+  get scope() { return this.#scopes.map(item => item.scope).join(' ') }
+
+  // An optional email must not block sign-in. It is simply not shared until Keycloak verifies it.
+  get emailOptional() { return this.#scopes.some(item => item.scope === 'email' && !item.required) }
+
+  describe(locale = 'tr') {
+    const lang = Object.hasOwn(REQUIREMENT_TEXT, locale) ? locale : 'tr'
+    const view = {required: [], optional: []}
+    for (const {scope, required, purpose} of this.#scopes) {
+      const text = SCOPE_TEXT[scope][lang]
+      view[required ? 'required' : 'optional'].push(Object.freeze({
+        scope, label: text.label, requirement: REQUIREMENT_TEXT[lang][required], purpose: purpose ?? text.purpose,
+      }))
+    }
+    return Object.freeze({required: Object.freeze(view.required), optional: Object.freeze(view.optional)})
+  }
+
+  // Copies only requested, verified fields out of the parsed token. Tokens themselves stay inside.
+  share(token) {
+    if (!token || typeof token !== 'object') return Object.freeze({})
+    const data = {}
+    for (const {scope} of this.#scopes) {
+      if (scope === 'profile') {
+        const name = typeof token.name === 'string' && token.name.trim()
+          ? token.name.trim()
+          : [token.given_name, token.family_name].filter(part => typeof part === 'string' && part.trim()).join(' ')
+        if (name) data.name = name
+      }
+      if (scope === 'email' && token.email_verified === true && typeof token.email === 'string' && token.email) {
+        data.email = token.email
+      }
+    }
+    return Object.freeze(data)
+  }
+}
+
+const LIGHT_TOKENS = Object.freeze({
+  background: '#f4f5f7',
+  surface: '#ffffff',
+  text: '#1b1f24',
+  mutedText: '#4b5563',
+  primary: '#00aacc',
+  border: '#cfd4dc',
+  radius: '10px',
+})
+
+const DARK_TOKENS = Object.freeze({
+  background: '#17171a',
+  surface: '#1f1f23',
+  text: '#ececf0',
+  mutedText: '#a8a8b3',
+  primary: '#16b1d0',
+  border: '#3a3a42',
+  radius: '10px',
+})
+
+const FORBIDDEN_THEME_KEYS = new Set([
+  'status', 'authenticated', 'identity', 'issuer', 'iss', 'subject', 'sub',
+  'token', 'accesstoken', 'idtoken', 'refreshtoken', 'actiontoken', 'sessiontoken', 'csrftoken',
+  'password', 'passcode', 'secret', 'clientsecret', 'code', 'codeverifier', 'authorizationcode',
+  'session', 'sessionstate', 'ticket', 'returnto', 'redirecturi', 'username', 'email',
+])
+
+function isPlainObject(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const proto = Object.getPrototypeOf(value)
+  return (proto === Object.prototype || proto === null) && Object.getOwnPropertySymbols(value).length === 0
+}
+
+// Immutable visual configuration kept strictly outside authentication state.
+export class ThemeConfig {
+  constructor(config) {
+    const raw = typeof config === 'string' ? {mode: config} : config
+    if (!isPlainObject(raw)) throw new TypeError('Geçersiz tema yapılandırması')
+    const {mode, name, tokens} = raw
+    if (typeof mode !== 'string' || !/^(light|dark)$/i.test(mode.trim())) {
+      throw new TypeError('Geçersiz tema kipi')
+    }
+    const normalizedMode = mode.trim().toLowerCase()
+    const normalizedName = name === undefined ? normalizedMode : (typeof name === 'string' ? name.trim() : '')
+    if (!normalizedName) throw new TypeError('Geçersiz tema adı')
+
+    let resolvedTokens
+    if (tokens === undefined) {
+      resolvedTokens = normalizedMode === 'dark' ? DARK_TOKENS : LIGHT_TOKENS
+    } else {
+      if (!isPlainObject(tokens)) throw new TypeError('Geçersiz görsel yapılandırma')
+      const clean = {}
+      for (const [key, value] of Object.entries(tokens)) {
+        const trimmedKey = key.trim()
+        if (!trimmedKey) throw new TypeError('Geçersiz görsel anahtar')
+        const normalizedKey = trimmedKey.replace(/[_-\s]/g, '').toLowerCase()
+        if (FORBIDDEN_THEME_KEYS.has(normalizedKey) || /password|secret|passcode/i.test(trimmedKey)) {
+          throw new TypeError('Tema yapılandırması oturum veya gizli veri taşıyamaz')
+        }
+        if (!(typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value)))) {
+          throw new TypeError('Geçersiz görsel değer')
+        }
+        clean[trimmedKey] = value
+      }
+      resolvedTokens = Object.freeze(clean)
+    }
+
+    this.mode = normalizedMode
+    this.name = normalizedName
+    this.tokens = resolvedTokens
+    Object.freeze(this)
+  }
+
+  static LIGHT = new ThemeConfig({mode: 'light', name: 'light', tokens: LIGHT_TOKENS})
+  static DARK = new ThemeConfig({mode: 'dark', name: 'dark', tokens: DARK_TOKENS})
+
+  static from(input) {
+    if (input instanceof ThemeConfig) return input
+    if (input === 'light') return ThemeConfig.LIGHT
+    if (input === 'dark') return ThemeConfig.DARK
+    if (typeof input === 'string') return new ThemeConfig(input)
+    if (isPlainObject(input)) return new ThemeConfig(input)
+    throw new TypeError('Geçersiz tema yapılandırması')
+  }
+
+  static equals(left, right) {
+    if (left === right) return true
+    if (!(left instanceof ThemeConfig) || !(right instanceof ThemeConfig)) return false
+    if (left.mode !== right.mode || left.name !== right.name) return false
+    const leftKeys = Object.keys(left.tokens), rightKeys = Object.keys(right.tokens)
+    if (leftKeys.length !== rightKeys.length) return false
+    return leftKeys.every(key => Object.hasOwn(right.tokens, key) && Object.is(left.tokens[key], right.tokens[key]))
+  }
+}
+
+// Separate named visual theme catalog (e.g. light and dark palettes).
+export class ThemeCatalog {
+  #themes = new Map()
+  #names
+
+  constructor(themes) {
+    if (!isPlainObject(themes)) throw new TypeError('Geçersiz tema kataloğu')
+    const entries = Object.entries(themes)
+    if (entries.length === 0) throw new TypeError('Tema kataloğu boş olamaz')
+    for (const [rawKey, definition] of entries) {
+      const key = rawKey.trim()
+      if (!key) throw new TypeError('Geçersiz tema adı')
+      if (definition instanceof ThemeConfig) {
+        this.#themes.set(key, definition)
+      } else if (isPlainObject(definition)) {
+        const inferredMode = definition.mode ?? (/^(light|dark)$/i.test(key) ? key : undefined)
+        const resolvedName = definition.name ?? key
+        this.#themes.set(key, new ThemeConfig({...definition, mode: inferredMode, name: resolvedName}))
+      } else {
+        throw new TypeError('Geçersiz tema yapılandırması')
+      }
+    }
+    this.#names = Object.freeze([...this.#themes.keys()])
+    Object.freeze(this)
+  }
+
+  static DEFAULT = new ThemeCatalog({light: ThemeConfig.LIGHT, dark: ThemeConfig.DARK})
+
+  has(name) {
+    return typeof name === 'string' && this.#themes.has(name.trim())
+  }
+
+  get(name) {
+    if (typeof name !== 'string') throw new RangeError('Tema bulunamadı')
+    const theme = this.#themes.get(name.trim())
+    if (!theme) throw new RangeError('Tema bulunamadı')
+    return theme
+  }
+
+  names() {
+    return this.#names
+  }
+}
+
+// Session event versions this client understands. Version 1 comes from older clients.
+//   v1: {version: 1, type: 'logout' | 'expired'}
+//   v2: {version: 2, type: 'session', state: 'ended' | 'expired'}
+export const SESSION_EVENT_VERSIONS = Object.freeze([1, 2])
+
+const SESSION_EVENT_DECODERS = Object.freeze({
+  1: event => ({logout: 'ended', expired: 'expired'})[event.type],
+  2: event => event.type === 'session' ? ({ended: 'ended', expired: 'expired'})[event.state] : undefined,
+})
+
+// Decodes an incoming session event by its version. Unknown versions or shapes return null.
+// Only the version and kind are kept; other fields are never read or stored.
+export function decodeSessionEvent(event) {
+  if (!event || typeof event !== 'object') return null
+  const {version} = event
+  if (!Number.isInteger(version) || !SESSION_EVENT_VERSIONS.includes(version)) return null
+  const kind = SESSION_EVENT_DECODERS[version](event)
+  return typeof kind === 'string' && Object.hasOwn({ended: 1, expired: 1}, kind) ? Object.freeze({version, kind}) : null
+}
+
 // The caller owns a dedicated Keycloak adapter. Secrets never enter the view model.
+
+// Live owner of each adapter. Two live applications must never share one adapter's session.
+const owners = new WeakMap()
+const HOOKS = ['onAuthError', 'onAuthLogout', 'onAuthRefreshError', 'onTokenExpired']
+// keycloak-js exchanges the return code in init and allows init only once per adapter.
+// Every application on the same adapter shares that one result, so a processed return is never reopened.
+const inits = new WeakMap()
+
+function initOnce(client, options) {
+  let init = inits.get(client)
+  if (!init) {
+    init = Promise.resolve().then(() => client.init(options))
+    inits.set(client, init)
+  }
+  return init
+}
+
+// This module never reads browser globals. Redirects come from the adapter or `navigate`.
+const verifiedProfiles = new WeakMap()
+
+function parseProfilePermissions(permissions) {
+  if (permissions === undefined) return Object.freeze({name: false, picture: false})
+  if (permissions === null || typeof permissions !== 'object') {
+    throw new TypeError('Geçersiz profil izni')
+  }
+  if (Array.isArray(permissions)) {
+    return Object.freeze({
+      name: permissions.includes('name'),
+      picture: permissions.includes('picture'),
+    })
+  }
+  const proto = Object.getPrototypeOf(permissions)
+  if (proto !== Object.prototype && proto !== null) {
+    throw new TypeError('Geçersiz profil izni')
+  }
+  return Object.freeze({
+    name: permissions.name === true,
+    picture: permissions.picture === true,
+  })
+}
+
+function sanitizeName(value) {
+  if (typeof value !== 'string' || /[\u0000-\u001f\u007f]/.test(value)) return undefined
+  const trimmed = value.trim().replace(/\s+/g, ' ')
+  if (!trimmed || trimmed.length > 512) return undefined
+  if (/^[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}$/.test(trimmed)) return undefined
+  return trimmed
+}
+
+function sanitizePicture(value) {
+  if (typeof value !== 'string' || /[\u0000-\u001f\u007f]/.test(value)) return undefined
+  const trimmed = value.trim()
+  if (!trimmed || trimmed.length > 2048) return undefined
+  let url
+  try { url = new URL(trimmed) } catch { return undefined }
+  const allowedProtocol = url.protocol === 'https:' ||
+    (url.protocol === 'http:' && (url.hostname === 'localhost' || url.hostname === '127.0.0.1'))
+  if (!allowedProtocol || url.username || url.password || url.hash) return undefined
+  for (const [key, paramValue] of url.searchParams.entries()) {
+    if (/(?:token|secret|key|pass|pwd|code|session|sid|auth|credential|gizli)/i.test(key)) return undefined
+    if (/^[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}$/.test(paramValue)) return undefined
+  }
+  return url.href
+}
+
+function projectProfile(claims, allow) {
+  if (!claims) return null
+  const view = {}
+  if (allow.name && claims.name !== undefined) view.name = claims.name
+  if (allow.picture && claims.picture !== undefined) view.picture = claims.picture
+  return Object.freeze(view)
+}
+
+function sameProfileView(a, b) {
+  if (a === b) return true
+  if (a === null || b === null) return false
+  return a.name === b.name && a.picture === b.picture &&
+    ('name' in a) === ('name' in b) && ('picture' in a) === ('picture' in b)
+}
+
 export class Idpass {
+  static #AUTHENTICATED_ACTIONS = Object.freeze(['authorize', 'refresh', 'logout'])
+  static #UNVERIFIED_ACTIONS = Object.freeze(['login', 'logout'])
+  static #PENDING_ACTIONS = Object.freeze(['logout'])
+  static #NO_ACTIONS = Object.freeze([])
+
   #client
   #listeners = new Set()
   #state = Object.freeze({status: 'idle', authenticated: false})
@@ -7,44 +386,216 @@ export class Idpass {
   #pending
   #closed = false
   #returnTo
+  #logoutTargets
   #registration
   #resetPassword
+  #idleActions
+  #guestActions
+  #expiredActions
   #locale
   #navigate
   #reauth = false
   #signedOut = false
   #identity = null
+  #profile
   #session = 0
   #remote
+  #adminRole
+  #app
+  #appState
+  #disclosure
+  #shared = null
+  #location
+  #history
+  #hooks
+  #messages
+  #errorCode
+  #identityProviders
 
-  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate, fetch}) {
-    const url = new URL(returnTo)
-    if (url.username || url.password || url.hash || url.search ||
-        !(url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === 'localhost'))) {
-      throw new TypeError('Geçersiz dönüş adresi')
+  constructor(client, {returnTo, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, fetch, identityProviders, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin'}) {
+    if (theme !== undefined || tokens !== undefined) {
+      throw new TypeError('Tema yapılandırması durumdan ayrı verilmelidir')
     }
+    const home = registeredAddress(returnTo)
+    if (!Array.isArray(logoutTargets)) throw new TypeError('Geçersiz çıkış adresleri')
+    // Every address here must also be in the Keycloak client's post.logout.redirect.uris.
+    this.#logoutTargets = Object.freeze([home, ...logoutTargets.map(registeredAddress)])
     if (navigate !== undefined && typeof navigate !== 'function') {
       throw new TypeError('Geçersiz yönlendirici')
     }
+    if (typeof adminRole !== 'string' || adminRole === '') throw new TypeError('Geçersiz yönetici rolü')
+    this.#adminRole = adminRole
+    parseProfilePermissions(profile)
+    if (identityProviders !== undefined && typeof identityProviders !== 'function') {
+      throw new TypeError('Geçersiz sağlayıcı kaynağı')
+    }
+    // A new application on the same adapter, for example after a reopen, replaces the old one.
+    this.#disclosure = new Disclosure(scopes)
+    owners.get(client)?.close()
     this.#client = client
-    this.#returnTo = url.href
-    this.#registration = registration
-    this.#resetPassword = resetPassword
+    this.#identityProviders = identityProviders
+    this.#returnTo = home
+    this.#registration = Boolean(registration)
+    this.#resetPassword = Boolean(resetPassword)
+    this.#idleActions = Object.freeze([
+      'start',
+      'login',
+      ...(this.#registration ? ['register'] : []),
+      ...(this.#resetPassword ? ['resetPassword'] : []),
+    ])
+    this.#guestActions = Object.freeze([
+      'login',
+      ...(this.#registration ? ['register'] : []),
+      ...(this.#resetPassword ? ['resetPassword'] : []),
+    ])
+    this.#expiredActions = Object.freeze([
+      'login',
+      ...(this.#resetPassword ? ['resetPassword'] : []),
+      'logout',
+    ])
     this.#navigate = navigate
     this.#remote = new RemoteSessions(client, fetch)
+    this.#location = location
+    this.#history = history
+    if (app !== undefined) this.#app = Idpass.#mobileApp(app, this.#returnTo)
     if (locale !== undefined) {
-      const lang = typeof locale === 'string' && /^(tr|en)(-[a-z]{2})?$/i.test(locale) ? locale.slice(0,2).toLowerCase() : 'tr'
-      this.#locale = lang
+    const lang = typeof locale === 'string' && /^(tr|en)(-[a-z]{2})?$/i.test(locale) ? locale.slice(0,2).toLowerCase() : 'tr'
+    this.#locale = lang
+  }
+    this.#hooks = {
+      onAuthError: reason => { this.#errorCode = errorCode(reason) },
+      onAuthLogout: () => this.#publish('guest'),
+      onAuthRefreshError: () => this.#expire(),
+      onTokenExpired: () => this.#publish('expired'),
     }
-    client.onAuthLogout = () => this.#publish('guest')
-    client.onAuthRefreshError = () => this.#expire()
-    client.onTokenExpired = () => this.#publish('expired')
+    Object.assign(client, this.#hooks)
+    owners.set(client, this)
+    this.#messages = new ErrorMessages(this.#locale)
+    this.#profile = new ProfileSummary(this, profile)
   }
 
   get state() { return this.#state }
 
+  // Text for the current failure in the user's language, or null when nothing failed.
+  get notice() {
+    if (this.#state.status === 'expired') return this.#messages.describe('session_expired')
+    if (this.#state.status === 'error') return this.#messages.describe(this.#errorCode)
+    return null
+  }
+
+  // Available headless actions depend strictly on authentication state and enabled capabilities, never on visual theme.
+  get actions() {
+    switch (this.#state.status) {
+      case 'idle':
+        return this.#idleActions
+      case 'guest':
+      case 'rejected':
+      case 'error':
+        return this.#guestActions
+      case 'unverified':
+        return Idpass.#UNVERIFIED_ACTIONS
+      case 'expired':
+        return this.#expiredActions
+      case 'authenticated':
+        return Idpass.#AUTHENTICATED_ACTIONS
+      case 'login':
+      case 'register':
+      case 'resetPassword':
+        return Idpass.#PENDING_ACTIONS
+      default:
+        return Idpass.#NO_ACTIONS
+    }
+  }
+
+  view(themeOptions) {
+    return new AuthView(this, themeOptions)
+  }
+
+  // A native app signs in through the system browser and returns on its verified https app link.
+  // Custom schemes are rejected because any app may claim them.
+  static #mobileApp(app, returnTo) {
+    const fail = () => { throw new TypeError('Geçersiz mobil uygulama') }
+    if (!app || typeof app !== 'object' || typeof app.id !== 'string' || !app.id ||
+        !app.links || typeof app.links !== 'object' ||
+        typeof app.openBrowser !== 'function' || typeof app.resume !== 'function') fail()
+    const links = new Map()
+    for (const [id, link] of Object.entries(app.links)) {
+      let url
+      try { url = new URL(link) } catch { fail() }
+      if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) fail()
+      if ([...links.values()].includes(url.href)) fail()
+      links.set(id, url.href)
+    }
+    if (links.get(app.id) !== returnTo) fail()
+    return Object.freeze({id: app.id, link: returnTo, openBrowser: app.openBrowser, resume: app.resume})
+  }
+
+  #mobileLoginUrl(loginUrl) {
+    const fail = () => { throw new Error('Geçersiz giriş adresi') }
+    if (typeof loginUrl !== 'string') fail()
+    const url = new URL(loginUrl)
+    const params = url.searchParams
+    if (url.username || url.password || url.hash ||
+        !(url.protocol === 'https:' || (url.protocol === 'http:' && (url.hostname === 'localhost' || url.hostname === '127.0.0.1'))) ||
+        !/\/realms\/[^/]+\/protocol\/openid-connect\/(auth|registrations)\/?$/.test(url.pathname) ||
+        params.get('redirect_uri') !== this.#app.link || params.get('response_type') !== 'code' ||
+        params.get('code_challenge_method') !== 'S256' || !params.get('code_challenge') || !params.get('state')) fail()
+    return url
+  }
+
+  // Opens Keycloak in the system browser, never in an embedded view that could read the password.
+  async #openMobile(kind) {
+    if (typeof this.#client.createLoginUrl !== 'function') throw new Error('Mobil giriş desteklenmiyor')
+    const options = this.#entryOptions()
+    const url = this.#mobileLoginUrl(await (kind === 'register' && typeof this.#client.createRegisterUrl === 'function'
+      ? this.#client.createRegisterUrl(options)
+      : this.#client.createLoginUrl(kind === 'register' ? {...options, action: 'register'} : options)))
+    if (this.#closed) return
+    this.#appState = url.searchParams.get('state')
+    try {
+      await this.#app.openBrowser(url.href)
+    } catch (error) {
+      this.#appState = undefined
+      throw error
+    }
+  }
+
+  // The OS delivered a link to this app. Accept it only on this app's own link and for the pending sign-in.
+  async acceptReturn(link) {
+    if (this.#closed) throw new Error('İstemci kapalı')
+    const wrong = () => { throw new Error('Yanlış uygulama dönüşü') }
+    if (!this.#app || !this.#appState || typeof link !== 'string') wrong()
+    let url
+    try { url = new URL(link) } catch { wrong() }
+    if (url.username || url.password || url.origin + url.pathname !== this.#app.link) wrong()
+    const params = new URLSearchParams(url.hash ? url.hash.slice(1) : url.search.slice(1))
+    if (params.get('state') !== this.#appState || params.has('code') === params.has('error')) wrong()
+    this.#appState = undefined
+    await this.#app.resume(url.href)
+  }
+
   // Issuer and subject together identify the person. Never part of the view state.
   get identity() { return this.#identity }
+
+  // Permitted display summary for the screen, kept separate from session state and tokens.
+  get profile() { return this.#profile.view }
+
+  // What the app asks for, split into required and optional fields with their purpose.
+  disclosure() { return this.#disclosure.describe(this.#locale) }
+
+  // The data the app may use now. An unverified email is never included.
+  sharedData() {
+    return this.state.authenticated ? this.#shared : null
+  }
+
+  #captureDisclosure() {
+    const {tokenParsed: access, idTokenParsed: id} = this.#client
+    const data = {...access, ...id}
+    const source = id?.email !== undefined ? id : access
+    const mismatch = id?.email !== undefined && access.email !== undefined && id.email !== access.email
+    data.email_verified = !mismatch && source.email_verified === true && access.email_verified !== false
+    return this.#disclosure.share(data)
+  }
 
   // keycloak-js parses the tokens. Accept them only for this realm and this client.
   #verified() {
@@ -68,10 +619,44 @@ export class Idpass {
     return Object.freeze({issuer, subject: access.sub})
   }
 
+  #extractProfileClaims() {
+    const id = this.#client.idTokenParsed
+    const access = this.#client.tokenParsed
+    const own = (source, key) => (source && typeof source === 'object' && Object.hasOwn(source, key) ? source[key] : undefined)
+    const clean = (key, sanitize) => sanitize(own(id, key)) ?? sanitize(own(access, key))
+    const first = clean('given_name', sanitizeName)
+    const last = clean('family_name', sanitizeName)
+    const joined = first && last ? `${first} ${last}` : (first ?? last)
+    const name = clean('name', sanitizeName) ?? joined
+    const picture = clean('picture', sanitizePicture)
+    const claims = {}
+    if (name !== undefined) claims.name = name
+    if (picture !== undefined) claims.picture = picture
+    return Object.freeze(claims)
+  }
+
+  // Login and app permission are separate checks. An admin token counts only after
+  // Keycloak reports both the password and the authenticator app code (RFC 8176 amr).
+  // Linking the app runs as a required action and does not add "otp", so that sign-in
+  // is refused and the next one must enter the password and a fresh code.
+  #secondFactorMet(access) {
+    const roles = access.realm_access?.roles
+    if (!Array.isArray(roles) || !roles.includes(this.#adminRole)) return true
+    const amr = Array.isArray(access.amr) ? access.amr : []
+    return amr.includes('pwd') && amr.includes('otp')
+  }
+
   #settle(fallback) {
     if (this.#closed) return
     const identity = this.#verified()
-    if (identity && this.#client.tokenParsed.email_verified !== true) {
+    if (identity && !this.#secondFactorMet(this.#client.tokenParsed)) {
+      this.#reauth = true
+      this.#identity = null
+      try { this.#client.clearToken?.() } catch {}
+      this.#publish('rejected')
+      return
+    }
+    if (identity && this.#client.tokenParsed.email_verified !== true && !this.#disclosure.emailOptional) {
       this.#publish('unverified')
       return
     }
@@ -80,11 +665,15 @@ export class Idpass {
         this.#publish('guest')
       }
       this.#identity = identity
+      this.#shared = this.#captureDisclosure()
+      verifiedProfiles.set(this, this.#extractProfileClaims())
       this.#publish('authenticated')
       return
     }
     const claimed = this.#client.authenticated
     this.#identity = null
+    this.#shared = null
+    verifiedProfiles.delete(this)
     if (claimed) {
       try { this.#client.clearToken?.() } catch {}
     }
@@ -100,9 +689,13 @@ export class Idpass {
 
   #publish(status) {
     if (this.#closed) return
-    if (status !== 'authenticated') this.#identity = null
-
-    if (status !== 'authenticated') this.#session++
+    if (status !== 'error') this.#errorCode = undefined
+    if (status !== 'authenticated') {
+      this.#identity = null
+      this.#shared = null
+      verifiedProfiles.delete(this)
+      this.#session++
+    }
     this.#state = Object.freeze({status, authenticated: status === 'authenticated'})
     for (const listener of [...this.#listeners]) listener(this.#state)
   }
@@ -111,15 +704,46 @@ export class Idpass {
     if (this.#closed) return Promise.reject(new Error('İstemci kapalı'))
     this.#init ??= Promise.resolve().then(() => {
       if (this.#closed) return false
-      return this.#client.init({flow: 'standard', pkceMethod: 'S256', redirectUri: this.#returnTo})
+      return initOnce(this.#client, {flow: 'standard', pkceMethod: 'S256', redirectUri: this.#returnTo})
     }).then(() => {
+      this.#scrubAddress()
       this.#settle('guest')
       return this.state
-    }).catch(() => {
-      this.#publish('error')
+    }).catch(reason => {
+      this.#scrubAddress()
+      this.#fail(reason)
       throw new Error('Kimlik hizmeti başlatılamadı')
     })
     return this.#init.then(() => this.state)
+  }
+
+  #fail(reason) {
+    this.#errorCode = errorCode(reason) ?? this.#errorCode
+    this.#publish('error')
+  }
+
+  // The login callback leaves one-time values in the address. Remove them from history,
+  // but keep the application's own parameters. Only the registered return path is touched.
+  #scrubAddress() {
+    try {
+      const history = this.#history, href = this.#location?.href
+      if (typeof history?.replaceState !== 'function' || typeof href !== 'string') return
+      const url = new URL(href), target = new URL(this.#returnTo)
+      if (url.origin !== target.origin || url.pathname !== target.pathname) return
+      const strip = params => {
+        let changed = false
+        for (const key of CALLBACK_PARAMS) {
+          if (params.has(key)) { params.delete(key); changed = true }
+        }
+        return changed
+      }
+      const query = strip(url.searchParams)
+      const fragment = new URLSearchParams(url.hash.slice(1))
+      const hash = strip(fragment)
+      if (!query && !hash) return
+      if (hash) url.hash = fragment.toString()
+      history.replaceState(history.state, '', url.href.replace(/[?#]$/, '').replace('?#', '#'))
+    } catch {}
   }
 
   // Keycloak ended the session, for example after the idle limit. Only a new login may continue.
@@ -152,14 +776,14 @@ export class Idpass {
           }
         }
         return this.state
-      } catch {
+      } catch (reason) {
         if (this.#pending?.promise !== promise || this.#closed) throw new Error('Oturum değişti')
         if (action === 'refresh' || action === 'authorize') {
           this.#client.clearToken?.()
           this.#expire()
           throw new Error('Yeniden giriş gerekli')
         }
-        this.#publish('error')
+        this.#fail(reason)
         throw new Error('Kimlik işlemi tamamlanamadı')
       }
     }).finally(() => {
@@ -170,7 +794,8 @@ export class Idpass {
   }
 
   #baseOptions() {
-    return this.#locale ? {redirectUri: this.#returnTo, locale:this.#locale} : {redirectUri: this.#returnTo}
+    const options = this.#locale ? {redirectUri: this.#returnTo, locale:this.#locale} : {redirectUri: this.#returnTo}
+    return this.#disclosure.empty ? options : {...options, scope: this.#disclosure.scope}
   }
 
   #entryOptions() {
@@ -198,35 +823,163 @@ export class Idpass {
     return this.#run(action, () => this.#client.updateToken(minValidity))
   }
 
-  login() {
+  // Fails before any state change when neither the adapter nor the host can redirect.
+  #redirect(method) {
+    if (this.#closed) return Promise.reject(new Error('İstemci kapalı'))
+    if (this.#app && ['login', 'register'].includes(method)) return null
+    if (typeof this.#client[method] === 'function') return null
+    if (method === 'resetPassword' && this.#navigate && typeof this.#client.createLoginUrl === 'function') return null
+    return Promise.reject(new RedirectUnavailable())
+  }
+
+  // Keycloak alone checks the password. This library never takes credentials,
+  // so a direct password request gets no session and never reaches the adapter.
+  #refuseCredentials(args) {
+    if (args.length === 0 || args.every(arg => arg === undefined)) return null
+    return Promise.reject(new Error('Doğrudan parola girişi kapalı'))
+  }
+
+  login(...args) {
+    const refused = this.#refuseCredentials(args)
+    if (refused) return refused
+    const missing = this.#redirect('login')
+    if (missing) return missing
     return this.#run('login', async () => {
+      if (this.#app) return this.#openMobile('login')
       await this.#client.login(this.#entryOptions())
       if (this.#client.authenticated) this.#reauth = false
     })
   }
-  register() {
+  // Keycloak shows its own account chooser. Only a newly issued token counts as a new choice.
+  // A cancelled or failed choice keeps the old session, but the call reports no selection.
+  switchAccount() {
+    let selected = false
+    return this.#run('switchAccount', async () => {
+      const client = this.#client
+      const token = client.token, parsed = client.tokenParsed
+      try {
+        await client.login({...this.#baseOptions(), prompt: 'select_account'})
+      } catch {
+        return
+      }
+      selected = client.authenticated === true && (client.token !== token || client.tokenParsed !== parsed)
+      if (selected) this.#reauth = false
+    }).then(state => {
+      if (!selected || !state.authenticated) throw new Error('Hesap seçilmedi')
+      this.#signedOut = false
+      return state
+    })
+  }
+
+  // The app reads the realm's identity providers outside the Keycloak adapter, for example from its own server.
+  // Only enabled providers shown on the login page become options. Other fields never reach the view.
+  async #visibleProviders() {
+    if (this.#closed) throw new Error('İstemci kapalı')
+    const list = this.#identityProviders ? await this.#identityProviders() : []
+    const visible = new Map()
+    for (const item of Array.isArray(list) ? list : []) {
+      if (!item || item.enabled !== true || item.hideOnLogin === true) continue
+      const alias = item.alias
+      if (typeof alias !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(alias) || visible.has(alias)) continue
+      const name = typeof item.displayName === 'string' ? item.displayName.trim() : ''
+      visible.set(alias, name || alias)
+    }
+    return visible
+  }
+
+  async identityProviders() {
+    const visible = await this.#visibleProviders()
+    return Object.freeze([...visible].map(([alias, label]) => Object.freeze({label, action: 'idp:' + alias})))
+  }
+
+  // Sends the browser to Keycloak, which hands off to the chosen provider. No credentials pass through here.
+  async loginWith(action) {
+    const alias = typeof action === 'string' && action.startsWith('idp:') ? action.slice(4) : ''
+    const visible = await this.#visibleProviders()
+    if (!alias || !visible.has(alias)) throw new Error('Sağlayıcı kullanılamıyor')
+    return this.#run('login', async () => {
+      await this.#client.login({...this.#entryOptions(), idpHint: alias})
+      if (this.#client.authenticated) this.#reauth = false
+    })
+  }
+
+  register(...args) {
+    const refused = this.#refuseCredentials(args)
+    if (refused) return refused
     if (!this.#registration) return Promise.reject(new Error('Kayıt kapalı'))
-    return this.#run('register', () => this.#client.register(this.#entryOptions()))
+    const missing = this.#redirect('register')
+    if (missing) return missing
+    return this.#run('register', () => this.#app ? this.#openMobile('register') : this.#client.register(this.#entryOptions()))
   }
   resetPassword() {
     if (!this.#resetPassword) return Promise.reject(new Error('Parola sıfırlama kapalı'))
+    const missing = this.#redirect('resetPassword')
+    if (missing) return missing
     return this.#run('resetPassword', async () => {
       const options = this.#baseOptions()
       if (typeof this.#client.resetPassword === 'function') {
         await this.#client.resetPassword(options)
         return
       }
-      if (typeof this.#client.createLoginUrl !== 'function') {
-        throw new Error('Parola sıfırlama desteklenmiyor')
-      }
       const target = this.#forgotCredentialsUrl(await this.#client.createLoginUrl(options))
-      if (this.#closed) return
-      const navigate = this.#navigate ?? (typeof globalThis.location?.assign === 'function'
-        ? url => globalThis.location.assign(url)
-        : undefined)
-      if (!navigate) throw new Error('Yönlendirici bulunamadı')
-      await navigate(target)
+      if (this.#closed || !this.#navigate) return
+      await this.#navigate(target)
     })
+  }
+
+  #go(target) {
+    const navigate = this.#navigate
+    if (!navigate) throw new Error('Yönlendirici bulunamadı')
+    return navigate(target)
+  }
+
+  // Keycloak's own account console for this realm. Its back link returns to the registered client.
+  async #accountUrl() {
+    const client = this.#client
+    const base = typeof client.authServerUrl === 'string' ? client.authServerUrl.replace(/\/+$/, '') : ''
+    if (!base || typeof client.realm !== 'string' || !client.realm ||
+        typeof client.clientId !== 'string' || !client.clientId) throw new Error('Geçersiz hesap adresi')
+    const expected = new URL(base + '/realms/' + encodeURIComponent(client.realm) + '/account')
+    const raw = typeof client.createAccountUrl === 'function'
+      ? await client.createAccountUrl({redirectUri: this.#returnTo})
+      : expected.href + '?referrer=' + encodeURIComponent(client.clientId) +
+        '&referrer_uri=' + encodeURIComponent(this.#returnTo)
+    if (typeof raw !== 'string') throw new Error('Geçersiz hesap adresi')
+    const url = new URL(raw)
+    if (url.username || url.password || url.hash || url.origin !== expected.origin ||
+        !(url.protocol === 'https:' || (url.protocol === 'http:' && (url.hostname === 'localhost' || url.hostname === '127.0.0.1'))) ||
+        url.pathname.replace(/\/+$/, '') !== expected.pathname ||
+        url.searchParams.get('referrer') !== client.clientId ||
+        url.searchParams.get('referrer_uri') !== this.#returnTo) {
+      throw new Error('Geçersiz hesap adresi')
+    }
+    return url.href
+  }
+
+  // Opens Keycloak's account screen. Without a live sign-in the user is sent to Keycloak login first.
+  account() {
+    if (this.#closed) return Promise.reject(new Error('İstemci kapalı'))
+    if (this.#pending) {
+      if (this.#pending.action === 'account') return this.#pending.promise
+      return Promise.reject(new Error('Başka işlem sürüyor'))
+    }
+    const promise = this.start().then(async () => {
+      if (this.#closed) return this.state
+      if (!this.state.authenticated) {
+        if (this.#pending?.promise === promise) this.#pending = undefined
+        return this.login()
+      }
+      const ticket = this.ticket()
+      let target
+      try { target = await this.#accountUrl() } catch { throw new Error('Hesap ekranı açılamadı') }
+      if (this.#closed || !this.isCurrent(ticket)) throw new Error('Oturum değişti')
+      try { await this.#go(target) } catch { throw new Error('Hesap ekranı açılamadı') }
+      return this.state
+    }).finally(() => {
+      if (this.#pending?.promise === promise) this.#pending = undefined
+    })
+    this.#pending = {action: 'account', promise}
+    return promise
   }
   refresh() { return this.#renew('refresh', 30) }
   // Call before every protected action. The forced refresh lets Keycloak check and reset its idle limit.
@@ -238,18 +991,46 @@ export class Idpass {
     })
   }
 
-  // Ends only this device's Keycloak session via the registered post-logout address.
-  logout() {
+  // A requested address is used only when it exactly matches a registered one. Anything else goes home.
+  #logoutTarget(requested) {
+    if (typeof requested !== 'string') return this.#returnTo
+    try {
+      const href = registeredAddress(requested)
+      return this.#logoutTargets.includes(href) ? href : this.#returnTo
+    } catch {
+      return this.#returnTo
+    }
+  }
+
+  // Ends only this device's Keycloak session via a registered post-logout address.
+  logout(requested) {
+    const target = this.#logoutTarget(requested)
     this.#signedOut = true
     if (!this.#closed && this.#pending?.action !== 'logout') this.#publish('logout')
     return this.#run('logout', async () => {
       this.#session++
       try {
-        await this.#client.logout({redirectUri: this.#returnTo})
+        await this.#client.logout({redirectUri: target})
       } finally {
         this.#client.clearToken?.()
       }
     })
+  }
+
+  // Applies a session event from another client or tab. Returns false and changes nothing
+  // when the event's version or content is not recognized.
+  receive(event) {
+    if (this.#closed) return false
+    const decoded = decodeSessionEvent(event)
+    if (!decoded) return false
+    if (decoded.kind === 'ended') {
+      this.#signedOut = true
+      try { this.#client.clearToken?.() } catch {}
+      this.#publish('guest')
+    } else {
+      this.#expire()
+    }
+    return true
   }
 
   // Signed-in person's open sessions on all devices. Items carry no session ids or tokens.
@@ -298,11 +1079,17 @@ export class Idpass {
     if (this.#closed) return
     this.#closed = true
     this.#navigate = undefined
+    this.#appState = undefined
     this.#identity = null
+    this.#shared = null
+    verifiedProfiles.delete(this)
     this.#state = Object.freeze({status: 'closed', authenticated: false})
     const listeners = [...this.#listeners]
     this.#listeners.clear()
-    for (const key of ['onAuthLogout','onAuthRefreshError','onTokenExpired']) this.#client[key] = undefined
+    // Release only this instance's callbacks. A later owner of the adapter keeps its own.
+    for (const key of HOOKS) if (this.#client[key] === this.#hooks[key]) this.#client[key] = undefined
+    if (owners.get(this.#client) === this) owners.delete(this.#client)
+    this.#errorCode = undefined
     for (const listener of listeners) listener(this.#state)
   }
 }
@@ -396,6 +1183,58 @@ export class RemoteSessions {
   }
 }
 
+// Projects only permitted display fields onto the screen, separate from session state and tokens.
+export class ProfileSummary {
+  #auth
+  #allow
+  #view = null
+  #listeners = new Set()
+  #unsubscribe
+  #closed = false
+
+  constructor(auth, permissions = {}) {
+    if (!(auth instanceof Idpass)) throw new TypeError('Geçersiz kimlik istemcisi')
+    this.#auth = auth
+    this.#allow = parseProfilePermissions(permissions)
+    this.#unsubscribe = auth.subscribe(state => {
+      if (this.#closed) return
+      this.#sync(state.authenticated ? verifiedProfiles.get(this.#auth) ?? null : null)
+    })
+  }
+
+  get permissions() { return this.#allow }
+
+  get view() { return this.#view }
+
+  #sync(claims) {
+    const next = projectProfile(claims, this.#allow)
+    if (sameProfileView(this.#view, next)) return
+    this.#view = next
+    for (const listener of [...this.#listeners]) listener(this.#view)
+  }
+
+  subscribe(listener) {
+    if (this.#closed) throw new Error('Profil özeti kapalı')
+    this.#listeners.add(listener)
+    listener(this.#view)
+    return () => this.#listeners.delete(listener)
+  }
+
+  close() {
+    if (this.#closed) return
+    this.#closed = true
+    this.#unsubscribe?.()
+    this.#unsubscribe = undefined
+    const hadView = this.#view !== null
+    this.#view = null
+    const listeners = [...this.#listeners]
+    this.#listeners.clear()
+    if (hadView) {
+      for (const listener of listeners) listener(null)
+    }
+  }
+}
+
 // Holds a protected page's content only while the session that loaded it is live.
 export class ProtectedPage {
   #auth
@@ -441,5 +1280,138 @@ export class ProtectedPage {
     this.#content = content
     for (const listener of [...this.#listeners]) listener(content)
     return content
+  }
+}
+
+// Binds a separate visual theme configuration to Idpass without coupling theme switches to the sign-in lifecycle.
+export class AuthView {
+  static #ACTIONS = new Set(['start', 'login', 'register', 'resetPassword', 'refresh', 'authorize', 'logout'])
+
+  #auth
+  #catalog = null
+  #theme
+  #model
+  #unsubscribe
+  #listeners = new Set()
+  #closed = false
+
+  constructor(auth, themeOptions) {
+    if (!(auth instanceof Idpass)) throw new TypeError('Geçersiz kimlik istemcisi')
+    this.#auth = auth
+
+    if (themeOptions === undefined) {
+      this.#catalog = ThemeCatalog.DEFAULT
+      this.#theme = ThemeConfig.LIGHT
+    } else if (themeOptions instanceof ThemeCatalog) {
+      this.#catalog = themeOptions
+      this.#theme = themeOptions.get(themeOptions.has('light') ? 'light' : themeOptions.names()[0])
+    } else if (themeOptions instanceof ThemeConfig) {
+      this.#theme = themeOptions
+    } else if (typeof themeOptions === 'string') {
+      this.#catalog = ThemeCatalog.DEFAULT
+      const normalized = themeOptions.trim().toLowerCase()
+      this.#theme = this.#catalog.has(normalized) ? this.#catalog.get(normalized) : ThemeConfig.from(themeOptions)
+    } else if (isPlainObject(themeOptions) && Object.hasOwn(themeOptions, 'themes')) {
+      if (Object.hasOwn(themeOptions, 'status') || Object.hasOwn(themeOptions, 'authenticated')) {
+        throw new TypeError('Tema yapılandırması oturum veya gizli veri taşıyamaz')
+      }
+      this.#catalog = themeOptions.themes instanceof ThemeCatalog
+        ? themeOptions.themes
+        : new ThemeCatalog(themeOptions.themes)
+      const initial = themeOptions.theme ?? (this.#catalog.has('light') ? 'light' : this.#catalog.names()[0])
+      this.#theme = this.#resolveTheme(initial)
+    } else {
+      this.#theme = ThemeConfig.from(themeOptions)
+    }
+
+    this.#model = this.#buildModel()
+    this.#unsubscribe = auth.subscribe(state => this.#sync(state))
+  }
+
+  #resolveTheme(next) {
+    if (next instanceof ThemeConfig) return next
+    if (typeof next === 'string') {
+      return this.#catalog ? this.#catalog.get(next) : ThemeConfig.from(next)
+    }
+    return ThemeConfig.from(next)
+  }
+
+  #buildModel() {
+    return Object.freeze({
+      state: this.#auth.state,
+      theme: this.#theme,
+      actions: this.#auth.actions,
+    })
+  }
+
+  #sync(nextState) {
+    if (this.#closed) return
+    const prevState = this.#model.state
+    const sameState = prevState.status === nextState.status && prevState.authenticated === nextState.authenticated
+    const sameActions = this.#model.actions === this.#auth.actions
+    if (prevState === nextState && sameActions) return
+    this.#model = this.#buildModel()
+    if (sameState && sameActions) return
+    for (const listener of [...this.#listeners]) listener(this.#model)
+  }
+
+  get state() { return this.#auth.state }
+  get theme() { return this.#theme }
+  get actions() { return this.#auth.actions }
+  get model() { return this.#model }
+  get closed() { return this.#closed }
+
+  can(action) {
+    return !this.#closed && this.#auth.actions.includes(action)
+  }
+
+  setTheme(next) {
+    if (this.#closed) throw new Error('Görünüm kapalı')
+    const resolved = this.#resolveTheme(next)
+    if (ThemeConfig.equals(this.#theme, resolved)) return this.#theme
+    this.#theme = resolved
+    this.#model = this.#buildModel()
+    for (const listener of [...this.#listeners]) listener(this.#model)
+    return this.#theme
+  }
+
+  subscribe(listener) {
+    if (this.#closed) throw new Error('Görünüm kapalı')
+    if (typeof listener !== 'function') throw new TypeError('Geçersiz abone')
+    this.#listeners.add(listener)
+    listener(this.#model)
+    return () => this.#listeners.delete(listener)
+  }
+
+  run(action) {
+    if (this.#closed) return Promise.reject(new Error('Görünüm kapalı'))
+    if (arguments.length > 1) return Promise.reject(new TypeError('Arayüz parola veya kimlik bilgisi almaz'))
+    if (!AuthView.#ACTIONS.has(action)) return Promise.reject(new RangeError('Bilinmeyen eylem'))
+    if (action === 'start') return this.#auth.start()
+    if (!this.can(action) && this.state.status !== action) {
+      return Promise.reject(new Error('Bu durumda eylem kullanılamaz'))
+    }
+    return this.#auth[action]()
+  }
+
+  #invoke(action, argCount) {
+    if (argCount > 0) return Promise.reject(new TypeError('Arayüz parola veya kimlik bilgisi almaz'))
+    return this.run(action)
+  }
+
+  start() { return this.#invoke('start', arguments.length) }
+  login() { return this.#invoke('login', arguments.length) }
+  register() { return this.#invoke('register', arguments.length) }
+  resetPassword() { return this.#invoke('resetPassword', arguments.length) }
+  refresh() { return this.#invoke('refresh', arguments.length) }
+  authorize() { return this.#invoke('authorize', arguments.length) }
+  logout() { return this.#invoke('logout', arguments.length) }
+
+  close() {
+    if (this.#closed) return
+    this.#closed = true
+    this.#unsubscribe?.()
+    this.#unsubscribe = undefined
+    this.#listeners.clear()
   }
 }
