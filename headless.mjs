@@ -15,8 +15,10 @@ export class Idpass {
   #signedOut = false
   #identity = null
   #session = 0
+  #page
+  #onVisible
 
-  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate}) {
+  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate, document: page = globalThis.document}) {
     const url = new URL(returnTo)
     if (url.username || url.password || url.hash || url.search ||
         !(url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === 'localhost'))) {
@@ -37,6 +39,16 @@ export class Idpass {
     client.onAuthLogout = () => this.#publish('guest')
     client.onAuthRefreshError = () => this.#expire()
     client.onTokenExpired = () => this.#publish('expired')
+    // The user may confirm the email in another tab. Coming back only triggers a server read.
+    if (typeof page?.addEventListener === 'function') {
+      this.#page = page
+      this.#onVisible = () => {
+        if (page.visibilityState === 'visible' && this.#state.status === 'unverified') {
+          this.checkEmail().catch(() => {})
+        }
+      }
+      page.addEventListener('visibilitychange', this.#onVisible)
+    }
   }
 
   get state() { return this.#state }
@@ -135,7 +147,7 @@ export class Idpass {
     const promise = this.start().then(async () => {
       if (this.#closed) return this.state
       if (this.#pending?.promise !== promise) throw new Error('Oturum değişti')
-      const renewal = action === 'refresh' || action === 'authorize'
+      const renewal = action === 'refresh' || action === 'authorize' || action === 'checkEmail'
       const generation = this.#session
       if (!renewal) this.#publish(action)
       if (this.#closed) return this.state
@@ -152,6 +164,8 @@ export class Idpass {
         return this.state
       } catch {
         if (this.#pending?.promise !== promise || this.#closed) throw new Error('Oturum değişti')
+        // The waiting screen stays. The user can try again.
+        if (action === 'checkEmail') throw new Error('E-posta durumu okunamadı')
         if (action === 'refresh' || action === 'authorize') {
           this.#client.clearToken?.()
           this.#expire()
@@ -227,6 +241,14 @@ export class Idpass {
     })
   }
   refresh() { return this.#renew('refresh', 30) }
+  // While the state is "unverified", asks Keycloak for a new token and reads email_verified from it.
+  // The local token is never trusted. Only the server's answer ends the waiting screen.
+  checkEmail() {
+    if (this.#state.status !== 'unverified' && this.#pending?.action !== 'checkEmail') {
+      return Promise.reject(new Error('E-posta doğrulaması beklenmiyor'))
+    }
+    return this.#renew('checkEmail', -1)
+  }
   // Call before every protected action. The forced refresh lets Keycloak check and reset its idle limit.
   authorize() {
     if (!this.#reauth && (!this.#client.authenticated || this.state.status === 'unverified' || this.state.status === 'rejected')) return Promise.reject(new Error('Giriş gerekli'))
@@ -257,6 +279,8 @@ export class Idpass {
     if (this.#closed) return
     this.#closed = true
     this.#navigate = undefined
+    this.#page?.removeEventListener('visibilitychange', this.#onVisible)
+    this.#page = undefined
     this.#identity = null
     this.#state = Object.freeze({status: 'closed', authenticated: false})
     const listeners = [...this.#listeners]

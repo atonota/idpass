@@ -34,6 +34,13 @@ Keycloak kayıtta e-posta doğrulamasını zorunlu tutar. Bağlantı yalnız kay
 Bağlantı 15 dakika geçerlidir. Süresi biten bağlantı hesabı doğrulamaz.
 Jetonda `email_verified` değeri doğru değilse istemci erişimi açmaz. Bu durumda durum `unverified` olur.
 `unverified` durumunda kullanıcıyı yeniden `auth.login()` ile Keycloak sayfasına gönderin.
+`unverified` durumunda bekleme ekranını gösterin. Ekrana “Doğruladım” düğmesi koyun.
+Kullanıcı düğmeye basınca `auth.checkEmail()` çağırın.
+Bu çağrı Keycloak'tan yeni jeton ister. Onayı yalnız sunucunun yanıtından okur.
+Kullanıcı sekmeye geri dönünce istemci aynı denetimi kendisi yapar.
+Adres onaylıysa durum `authenticated` olur ve bekleme ekranı kapanır.
+Adres onaylı değilse durum `unverified` kalır. Giriş tamamlanmaz.
+Sunucuya ulaşılamazsa çağrı "E-posta durumu okunamadı" hatası verir. Durum değişmez.
 Başlatma başarısız olursa yeni bir sağlayıcı ve istemci oluşturun.
 
 ## Kayıt
