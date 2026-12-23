@@ -15,8 +15,9 @@ export class Idpass {
   #signedOut = false
   #identity = null
   #session = 0
+  #identityProviders
 
-  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate}) {
+  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate, identityProviders}) {
     const url = new URL(returnTo)
     if (url.username || url.password || url.hash || url.search ||
         !(url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === 'localhost'))) {
@@ -25,7 +26,11 @@ export class Idpass {
     if (navigate !== undefined && typeof navigate !== 'function') {
       throw new TypeError('Geçersiz yönlendirici')
     }
+    if (identityProviders !== undefined && typeof identityProviders !== 'function') {
+      throw new TypeError('Geçersiz sağlayıcı kaynağı')
+    }
     this.#client = client
+    this.#identityProviders = identityProviders
     this.#returnTo = url.href
     this.#registration = registration
     this.#resetPassword = resetPassword
@@ -202,6 +207,38 @@ export class Idpass {
       if (this.#client.authenticated) this.#reauth = false
     })
   }
+  // The app reads the realm's identity providers outside the Keycloak adapter, for example from its own server.
+  // Only enabled providers shown on the login page become options. Other fields never reach the view.
+  async #visibleProviders() {
+    if (this.#closed) throw new Error('İstemci kapalı')
+    const list = this.#identityProviders ? await this.#identityProviders() : []
+    const visible = new Map()
+    for (const item of Array.isArray(list) ? list : []) {
+      if (!item || item.enabled !== true || item.hideOnLogin === true) continue
+      const alias = item.alias
+      if (typeof alias !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(alias) || visible.has(alias)) continue
+      const name = typeof item.displayName === 'string' ? item.displayName.trim() : ''
+      visible.set(alias, name || alias)
+    }
+    return visible
+  }
+
+  async identityProviders() {
+    const visible = await this.#visibleProviders()
+    return Object.freeze([...visible].map(([alias, label]) => Object.freeze({label, action: 'idp:' + alias})))
+  }
+
+  // Sends the browser to Keycloak, which hands off to the chosen provider. No credentials pass through here.
+  async loginWith(action) {
+    const alias = typeof action === 'string' && action.startsWith('idp:') ? action.slice(4) : ''
+    const visible = await this.#visibleProviders()
+    if (!alias || !visible.has(alias)) throw new Error('Sağlayıcı kullanılamıyor')
+    return this.#run('login', async () => {
+      await this.#client.login({...this.#entryOptions(), idpHint: alias})
+      if (this.#client.authenticated) this.#reauth = false
+    })
+  }
+
   register() {
     if (!this.#registration) return Promise.reject(new Error('Kayıt kapalı'))
     return this.#run('register', () => this.#client.register(this.#entryOptions()))

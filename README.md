@@ -28,6 +28,17 @@ await auth.start()
 
 Giriş ve kayıt için sağlayıcıya yönlendirin. Arayüz durumu tek başına sunucu yetkisi vermez.
 
+## Dış kimlik sağlayıcıları
+
+Uygulama, sağlayıcı listesini Keycloak bağdaştırıcısından ayrı okur. Örneğin liste uygulamanın kendi sunucusundan gelir.
+Listeyi okuyan işlevi `identityProviders` seçeneğiyle verin.
+`await auth.identityProviders()` yalnız etkin ve giriş ekranında gizlenmemiş sağlayıcıları döndürür.
+Her seçenekte yalnız `label` ve `action` alanı bulunur. Örneğin `{label: 'Google', action: 'idp:google'}` döner.
+Kullanıcı bir seçeneği seçince `auth.loginWith(action)` çağırın.
+İstemci tarayıcıyı Keycloak sayfasına yönlendirir. Keycloak kullanıcıyı seçilen sağlayıcıya gönderir.
+Sağlayıcı kapalıysa ya da listede yoksa çağrı "Sağlayıcı kullanılamıyor" hatası verir.
+İstemci parola almaz.
+
 ## E-posta doğrulaması
 
 Keycloak kayıtta e-posta doğrulamasını zorunlu tutar. Bağlantı yalnız kayıt adresine gider.
