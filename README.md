@@ -45,6 +45,18 @@ Aynı adresle yeni kayıt gelirse Keycloak hesap açmaz.
 
 Oturum 5 dakika boş kalırsa Keycloak oturumu kapatır. Korunan işlemden önce `auth.authorize()` çağırın. Bu çağrı oturumu sunucuda yeniler ve boş kalma süresini sıfırlar. Süre dolduysa çağrı "Yeniden giriş gerekli" hatası verir. O zaman `auth.login()` çağırın. İstemci yeni girişte kullanıcıdan yeniden doğrulama ister. Toplam oturum süresi Keycloak varsayılanında kalır.
 
+## Oturum bitişi
+
+İstemci Keycloak oturum olaylarını yerel duruma çevirir. Aboneler bitiş nedenini durumdan okur.
+Durumda `reason` ve `relogin` alanları bulunur. Bu iki alan yalnız oturum bitince eklenir.
+
+- Oturum bitince neden `session-expired` olur. Durum `expired` olur. `relogin` değeri `true` olur. Bu durumda `auth.login()` çağırın.
+- Yalnız erişim anahtarının süresi dolarsa neden `token-expired` olur. `relogin` değeri `false` olur. Bu durumda `auth.authorize()` oturumu yenileyebilir.
+- Keycloak açık oturumun kapandığını bildirirse neden `signed-out` olur. Durum `guest` olur. `relogin` değeri `true` olur.
+
+Keycloak aynı bitişi birden çok kez bildirebilir. İstemci her bitişi abonelere bir kez iletir.
+Durum parola, anahtar veya kullanıcı numarası taşımaz.
+
 ## Parola sıfırlama
 
 “Parolamı unuttum” eylemi için `auth.resetPassword()` çağırın veya Keycloak giriş ekranındaki bağlantıyı kullanın.
