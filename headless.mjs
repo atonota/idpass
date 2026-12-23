@@ -403,6 +403,7 @@ export class Idpass {
   #identity = null
   #profile
   #session = 0
+  #users
   #tabs
   #channel = null
 
@@ -475,6 +476,7 @@ export class Idpass {
       'logout',
     ])
     this.#navigate = navigate
+    this.#users = new KeycloakUsers(client, fetch)
     this.#account = new AccountSessions(client, fetch)
     this.#remote = new RemoteSessions(client, fetch)
     this.#location = location
@@ -1219,6 +1221,23 @@ export class Idpass {
         this.#identity?.subject !== identity.subject) throw new Error('Oturum değişti')
   }
 
+  // Temporarily closes another person's account to new sign-ins.
+  // The app asks its own question first. Keycloak then checks the signed-in admin's session and role.
+  // A cancelled question or a refused request leaves the account as it was.
+  async freezeAccount(subject, {confirm} = {}) {
+    if (this.#closed) throw new Error('İstemci kapalı')
+    if (typeof subject !== 'string' || !/^[A-Za-z0-9-]{1,64}$/.test(subject)) throw new TypeError('Geçersiz kullanıcı numarası')
+    if (typeof confirm !== 'function') throw new TypeError('Onay işlevi gerekli')
+    if (!this.state.authenticated || !this.#identity) throw new Error('Giriş gerekli')
+    if (subject === this.#identity.subject) throw new Error('Kendi hesabınızı donduramazsınız')
+    if (await confirm() !== true) return Object.freeze({subject, status: 'cancelled'})
+    const ticket = this.ticket()
+    await this.authorize()
+    if (!this.isCurrent(ticket)) throw new Error('Oturum değişti')
+    await this.#users.disable(subject)
+    return Object.freeze({subject, status: 'frozen'})
+  }
+
   // Opaque marker for the current sign-in. It changes when the session ends.
   ticket() { return this.state.authenticated ? this.#session : undefined }
   isCurrent(ticket) { return ticket !== undefined && this.ticket() === ticket }
@@ -1248,6 +1267,54 @@ export class Idpass {
 }
 
 // Keycloak Account REST API connection. Returns only display fields: no session ids or tokens.
+export class KeycloakUsers {
+  #client
+  #fetch
+
+  constructor(client, fetch) {
+    if (fetch !== undefined && typeof fetch !== 'function') throw new TypeError('Geçersiz istek işlevi')
+    this.#client = client
+    this.#fetch = fetch ?? (typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : undefined)
+  }
+
+  #url(subject) {
+    const client = this.#client
+    const base = typeof client.authServerUrl === 'string' ? client.authServerUrl.replace(/\/+$/, '') : ''
+    if (!base || typeof client.realm !== 'string' || !client.realm ||
+        typeof client.token !== 'string' || !client.token) throw new Error('Giriş gerekli')
+    return base + '/admin/realms/' + encodeURIComponent(client.realm) + '/users/' + encodeURIComponent(subject)
+  }
+
+  async #request(subject, method, body) {
+    if (!this.#fetch) throw new Error('İstek işlevi bulunamadı')
+    const headers = {Authorization: 'Bearer ' + this.#client.token, Accept: 'application/json'}
+    if (body !== undefined) headers['Content-Type'] = 'application/json'
+    const response = await this.#fetch(this.#url(subject), {
+      method, headers, credentials: 'omit',
+      ...(body === undefined ? {} : {body: JSON.stringify(body)}),
+    })
+    if (response?.status === 403 || response?.status === 401) throw new Error('Kimlik sağlayıcı izin vermedi')
+    if (response?.status === 404) throw new Error('Kullanıcı bulunamadı')
+    if (!response?.ok) throw new Error('Kimlik sağlayıcı yanıt vermedi')
+    return response
+  }
+
+  async #read(subject) {
+    const user = await (await this.#request(subject, 'GET')).json()
+    if (!user || typeof user !== 'object' || user.id !== subject || typeof user.enabled !== 'boolean') {
+      throw new Error('Geçersiz kullanıcı yanıtı')
+    }
+    return user
+  }
+
+  // Sends the full record back so Keycloak keeps every other field. Reads it again to confirm.
+  async disable(subject) {
+    const user = await this.#read(subject)
+    if (user.enabled) await this.#request(subject, 'PUT', {...user, enabled: false})
+    if ((await this.#read(subject)).enabled !== false) throw new Error('Hesap dondurulamadı')
+  }
+}
+
 export class RemoteSessions {
   #client
   #fetch
