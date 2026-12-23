@@ -15,8 +15,9 @@ export class Idpass {
   #signedOut = false
   #identity = null
   #session = 0
+  #desktop
 
-  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate}) {
+  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate, desktop}) {
     const url = new URL(returnTo)
     if (url.username || url.password || url.hash || url.search ||
         !(url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === 'localhost'))) {
@@ -25,6 +26,10 @@ export class Idpass {
     if (navigate !== undefined && typeof navigate !== 'function') {
       throw new TypeError('Geçersiz yönlendirici')
     }
+    if (desktop !== undefined && (!desktop || typeof desktop.run !== 'function' || typeof desktop.cancel !== 'function')) {
+      throw new TypeError('Geçersiz masaüstü girişi')
+    }
+    this.#desktop = desktop
     this.#client = client
     this.#returnTo = url.href
     this.#registration = registration
@@ -109,7 +114,9 @@ export class Idpass {
     if (this.#closed) return Promise.reject(new Error('İstemci kapalı'))
     this.#init ??= Promise.resolve().then(() => {
       if (this.#closed) return false
-      return this.#client.init({flow: 'standard', pkceMethod: 'S256', redirectUri: this.#returnTo})
+      const config = {flow: 'standard', pkceMethod: 'S256', redirectUri: this.#returnTo}
+      // The loopback listener only sees the query string, never a fragment.
+      return this.#client.init(this.#desktop ? {...config, responseMode: 'query'} : config)
     }).then(() => {
       this.#settle('guest')
       return this.state
@@ -196,15 +203,28 @@ export class Idpass {
     return this.#run(action, () => this.#client.updateToken(minValidity))
   }
 
+  // Desktop apps open Keycloak in the system browser. The result returns through a temporary loopback listener.
+  #openDesktop(kind) {
+    const create = kind === 'register' && typeof this.#client.createRegisterUrl === 'function'
+      ? options => this.#client.createRegisterUrl(options)
+      : options => this.#client.createLoginUrl(kind === 'register' ? {...options, action: 'register'} : options)
+    if (typeof this.#client.createLoginUrl !== 'function') throw new Error('Masaüstü girişi desteklenmiyor')
+    return this.#desktop.run(redirectUri => create({...this.#entryOptions(), redirectUri}))
+  }
+
+  // Ends a waiting desktop sign-in. Its listener closes and the state returns to guest.
+  cancelLogin() { this.#desktop?.cancel() }
+
   login() {
     return this.#run('login', async () => {
-      await this.#client.login(this.#entryOptions())
+      if (this.#desktop) await this.#openDesktop('login')
+      else await this.#client.login(this.#entryOptions())
       if (this.#client.authenticated) this.#reauth = false
     })
   }
   register() {
     if (!this.#registration) return Promise.reject(new Error('Kayıt kapalı'))
-    return this.#run('register', () => this.#client.register(this.#entryOptions()))
+    return this.#run('register', () => this.#desktop ? this.#openDesktop('register') : this.#client.register(this.#entryOptions()))
   }
   resetPassword() {
     if (!this.#resetPassword) return Promise.reject(new Error('Parola sıfırlama kapalı'))
@@ -257,6 +277,7 @@ export class Idpass {
     if (this.#closed) return
     this.#closed = true
     this.#navigate = undefined
+    this.#desktop?.cancel()
     this.#identity = null
     this.#state = Object.freeze({status: 'closed', authenticated: false})
     const listeners = [...this.#listeners]
