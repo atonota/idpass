@@ -24,6 +24,7 @@ function keycloakServer() {
           adapter.authenticated = true
           return true
         },
+        async updateToken() { return true },
         login(options) { redirects.push({to: 'login', ...options}) },
         logout(options) {
           redirects.push({to: 'logout', idTokenHint: adapter.token, ...options})
@@ -121,4 +122,59 @@ test('İstemci kapanınca korunan içeriği siler', async () => {
   first.auth.close()
   assert.equal(first.page.content, null)
   assert.equal(first.auth.ticket(), undefined)
+})
+
+test('Çıkıştan sonraki başlatma eski oturumu döndürmez', async () => {
+  const {auth} = device(keycloakServer())
+  await auth.start()
+  await auth.logout()
+  assert.equal((await auth.start()).authenticated, false)
+})
+
+test('İçerik yenilenmiş kimliğe göre açılır', async () => {
+  const {adapter, auth, page} = device(keycloakServer())
+  adapter.updateToken = async () => { adapter.tokenParsed.email_verified = false }
+  await assert.rejects(page.open(), /Giriş gerekli/)
+  assert.equal(auth.state.status, 'unverified')
+  assert.equal(page.content, null)
+})
+
+test('Çıkış gecikmiş yenilemeyi geçersiz kılar', async () => {
+  const {adapter, auth} = device(keycloakServer())
+  await auth.start()
+  const gate = Promise.withResolvers()
+  adapter.updateToken = () => gate.promise
+  const request = auth.authorize()
+  await new Promise(resolve => setImmediate(resolve))
+  await auth.logout()
+  Object.assign(adapter, claims('session-1'), {authenticated: true})
+  gate.resolve(true)
+  await assert.rejects(request)
+  await assert.rejects(auth.authorize())
+  await assert.rejects(auth.refresh())
+  assert.equal(auth.state.status, 'guest')
+  assert.equal(auth.identity, null)
+})
+
+test('Kullanıcı değişince eski sayfanın yanıtı atılır', async () => {
+  const {adapter, auth} = device(keycloakServer())
+  const gate = Promise.withResolvers()
+  const page = new ProtectedPage(auth, () => gate.promise)
+  const load = page.open()
+  await new Promise(resolve => setImmediate(resolve))
+  adapter.updateToken = async () => Object.assign(adapter, claims('another'))
+  await auth.refresh()
+  gate.resolve('Önceki hesap')
+  assert.equal(await load, null)
+  assert.equal(page.content, null)
+})
+
+test('Aynı kullanıcı ikinci sayfayı açınca ilk sayfanın verisi korunur', async () => {
+  const {auth, page} = device(keycloakServer())
+  await page.open()
+  const ticket = auth.ticket()
+  const other = new ProtectedPage(auth, async () => 'İkinci sayfa')
+  await other.open()
+  assert.equal(page.content, 'Hesap özeti')
+  assert.equal(auth.isCurrent(ticket), true)
 })

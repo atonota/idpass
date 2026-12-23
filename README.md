@@ -40,8 +40,8 @@ Başlatma başarısız olursa yeni bir sağlayıcı ve istemci oluşturun.
 
 Kayıt ekranı e-posta, ad ve soyad ister. Bu alanları `keycloak.json` içindeki kullanıcı profili zorunlu tutar.
 Keycloak her e-posta adresine tek hesap açar. Yeni hesap doğrulanmamış başlar.
-Kullanıcı parolasını e-postayı doğruladıktan sonra Keycloak ekranında belirler.
-Aynı adresle yeni kayıt gelirse Keycloak hesap açmaz. Ekran mevcut hesabın bilgisini göstermez.
+Kullanıcı parolasını Keycloak ekranında belirler.
+Aynı adresle yeni kayıt gelirse Keycloak hesap açmaz.
 
 Oturum 5 dakika boş kalırsa Keycloak oturumu kapatır. Korunan işlemden önce `auth.authorize()` çağırın. Bu çağrı oturumu sunucuda yeniler ve boş kalma süresini sıfırlar. Süre dolduysa çağrı "Yeniden giriş gerekli" hatası verir. O zaman `auth.login()` çağırın. İstemci yeni girişte kullanıcıdan yeniden doğrulama ister. Toplam oturum süresi Keycloak varsayılanında kalır.
 
@@ -49,10 +49,12 @@ Oturum 5 dakika boş kalırsa Keycloak oturumu kapatır. Korunan işlemden önce
 
 - Node.js 24 ile `npm test` çalıştırın. Testler bellekteki örnek sağlayıcıyı kullanır.
 - Colima üzerinde `docker build -t idpass-local .` komutunu çalıştırın.
-- `docker run --rm -p 127.0.0.1:8080:8080 idpass-local` ile deneme alanını başlatın.
-- Yerel posta kutusu için önce `docker run --rm -p 127.0.0.1:1025:1025 -p 127.0.0.1:8025:8025 axllent/mailpit` komutunu çalıştırın.
-- Keycloak kapsayıcısına `--add-host=host.docker.internal:host-gateway` seçeneğini ekleyin.
-- Keycloak doğrulama e-postasını bu kutuya gönderir. Gelen postayı `http://localhost:8025` adresinde açın.
+- `docker network create idpass-local` ile ayrı bir ağ açın.
+- Önce posta kutusunu başlatın.
+  `docker run --rm --network idpass-local --name idpass-mail -p 127.0.0.1:8025:8025 axllent/mailpit`
+- Ayrı bir terminalde kimlik sunucusunu başlatın.
+  `docker run --rm --network idpass-local -p 127.0.0.1:8080:8080 idpass-local`
+- Gelen postayı `http://localhost:8025` adresinde açın.
 - Adresler yalnız yerel deneme içindir. Üretimde kullanılmaz.
 
 Türkçe ve İngilizce giriş ve e-posta temaları aynı kuruluşun corecore deposundaki identity/keycloak/themes/identity dizininden alındı. Temel stil derleme sırasında ilgili Keycloak sürümünden üretilir. Kimlik sunucusu ve onun bileşenleri kendi lisanslarını korur.

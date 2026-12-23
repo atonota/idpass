@@ -10,6 +10,7 @@ export class Idpass {
   #registration
   #locale
   #reauth = false
+  #signedOut = false
   #identity = null
   #session = 0
 
@@ -66,6 +67,9 @@ export class Idpass {
       return
     }
     if (identity) {
+      if (this.#identity && (this.#identity.issuer !== identity.issuer || this.#identity.subject !== identity.subject)) {
+        this.#publish('guest')
+      }
       this.#identity = identity
       this.#publish('authenticated')
       return
@@ -89,7 +93,7 @@ export class Idpass {
     if (this.#closed) return
     if (status !== 'authenticated') this.#identity = null
 
-    if (status !== 'authenticated' && status !== 'refresh') this.#session++
+    if (status !== 'authenticated') this.#session++
     this.#state = Object.freeze({status, authenticated: status === 'authenticated'})
     for (const listener of [...this.#listeners]) listener(this.#state)
   }
@@ -106,7 +110,7 @@ export class Idpass {
       this.#publish('error')
       throw new Error('Kimlik hizmeti başlatılamadı')
     })
-    return this.#init
+    return this.#init.then(() => this.state)
   }
 
   // Keycloak ended the session, for example after the idle limit. Only a new login may continue.
@@ -119,20 +123,28 @@ export class Idpass {
     if (this.#closed) return Promise.reject(new Error('İstemci kapalı'))
     if (this.#pending) {
       if (this.#pending.action === action) return this.#pending.promise
-      return Promise.reject(new Error('Başka işlem sürüyor'))
+      if (action !== 'logout') return Promise.reject(new Error('Başka işlem sürüyor'))
     }
     const promise = this.start().then(async () => {
       if (this.#closed) return this.state
-      this.#publish(action)
+      if (this.#pending?.promise !== promise) throw new Error('Oturum değişti')
+      const renewal = action === 'refresh' || action === 'authorize'
+      const generation = this.#session
+      if (!renewal) this.#publish(action)
       if (this.#closed) return this.state
       try {
         await call()
-        if (this.state.status === action) {
+        if (this.#pending?.promise !== promise) throw new Error('Oturum değişti')
+        if (renewal ? generation === this.#session : this.state.status === action) {
           if (action === 'logout') this.#publish('guest')
-          else this.#settle('guest')
+          else {
+            this.#settle('guest')
+            if (action === 'login' && this.state.authenticated) this.#signedOut = false
+          }
         }
         return this.state
       } catch {
+        if (this.#pending?.promise !== promise || this.#closed) throw new Error('Oturum değişti')
         if (action === 'refresh' || action === 'authorize') {
           this.#client.clearToken?.()
           this.#expire()
@@ -141,7 +153,9 @@ export class Idpass {
         this.#publish('error')
         throw new Error('Kimlik işlemi tamamlanamadı')
       }
-    }).finally(() => { this.#pending = undefined })
+    }).finally(() => {
+      if (this.#pending?.promise === promise) this.#pending = undefined
+    })
     this.#pending = {action, promise}
     return promise
   }
@@ -152,6 +166,7 @@ export class Idpass {
   }
 
   #renew(action, minValidity) {
+    if (this.#signedOut) return Promise.reject(new Error('Giriş gerekli'))
     if (this.#reauth) return Promise.reject(new Error('Yeniden giriş gerekli'))
     return this.#run(action, () => this.#client.updateToken(minValidity))
   }
@@ -170,11 +185,16 @@ export class Idpass {
   // Call before every protected action. The forced refresh lets Keycloak check and reset its idle limit.
   authorize() {
     if (!this.#reauth && (!this.#client.authenticated || this.state.status === 'unverified' || this.state.status === 'rejected')) return Promise.reject(new Error('Giriş gerekli'))
-    return this.#renew('authorize', -1)
+    return this.#renew('authorize', -1).then(state => {
+      if (!state.authenticated || !this.state.authenticated) throw new Error('Giriş gerekli')
+      return this.state
+    })
   }
 
   // Ends only this device's Keycloak session via the registered post-logout address.
   logout() {
+    this.#signedOut = true
+    if (!this.#closed && this.#pending?.action !== 'logout') this.#publish('logout')
     return this.#run('logout', async () => {
       this.#session++
       try {
@@ -229,12 +249,14 @@ export class ProtectedPage {
 
   async open() {
     await this.#auth.start()
-    const ticket = this.#auth.ticket()
-    if (ticket === undefined) {
+    if (this.#auth.ticket() === undefined) {
       this.clear()
-      await this.#auth.login()
+      if (['guest', 'expired'].includes(this.#auth.state.status)) await this.#auth.login()
       return null
     }
+    await this.#auth.authorize()
+    const ticket = this.#auth.ticket()
+    if (ticket === undefined) return null
     const content = await this.#load()
     if (!this.#auth.isCurrent(ticket)) {
       this.clear()

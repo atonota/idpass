@@ -65,7 +65,7 @@ test('Yerel ayar e-posta doğrulamasını zorunlu tutar ve bağlantıyı yerel k
   assert.equal(realm.registrationEmailAsUsername, true)
   assert.equal(realm.editUsernameAllowed, false)
   assert.equal(realm.duplicateEmailsAllowed, false)
-  assert.equal(realm.smtpServer.host, 'host.docker.internal')
+  assert.equal(realm.smtpServer.host, 'idpass-mail')
   assert.equal(realm.smtpServer.port, '1025')
   assert.ok(realm.actionTokenGeneratedByUserLifespan > 0)
 })
