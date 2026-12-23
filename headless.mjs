@@ -8,7 +8,8 @@ import {GroupRoles} from './group-roles.mjs'
 import {LoginHelp} from './login-help.mjs'
 import {EnterpriseRegistry} from './enterprise.mjs'
 import {DirectoryAccounts} from './directory.mjs'
-export {LoginTimings, LoginLimit, RefreshRate, SecondFactorPolicy, GroupRoles, LoginHelp, EnterpriseRegistry, DirectoryAccounts}
+import {DomainLogin} from './domain-login.mjs'
+export {LoginTimings, LoginLimit, RefreshRate, SecondFactorPolicy, GroupRoles, LoginHelp, EnterpriseRegistry, DirectoryAccounts, DomainLogin}
 // Keycloak's required action that registers a passkey. The private key stays on the user's device.
 const PASSKEY_TYPE = 'webauthn-passwordless'
 const PASSKEY_ACTION = 'webauthn-register-passwordless'
@@ -2410,13 +2411,18 @@ export class Idpass {
 
   // The app reads the realm's identity providers outside the Keycloak adapter, for example from its own server.
   // Only enabled providers shown on the login page become options. Other fields never reach the view.
-  async #visibleProviders() {
+  async #providerRecords() {
     if (this.#closed) throw new Error('İstemci kapalı')
     const list = this.#identityProviders ? await this.#identityProviders() : []
+    return Array.isArray(list) ? list : []
+  }
+
+  async #visibleProviders(records) {
+    const list = records ?? await this.#providerRecords()
     const visible = new Map()
     // A provider closed or hidden in any entry stays closed, even if another entry says open.
     const closed = new Set()
-    for (const item of Array.isArray(list) ? list : []) {
+    for (const item of list) {
       const alias = item?.alias
       if (typeof alias !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(alias)) continue
       if (item.enabled !== true || item.hideOnLogin === true) { closed.add(alias); continue }
@@ -2429,10 +2435,26 @@ export class Idpass {
   }
 
   async identityProviders() {
-    const visible = await this.#visibleProviders()
-    // A paused provider leaves the list until its pause ends. The healthy ones stay.
-    if (this.#outages) for (const alias of [...visible.keys()]) if (this.#outages.status(alias) === 'paused') visible.delete(alias)
+    const visible = await this.#offeredProviders()
     return Object.freeze([...visible].map(([alias, label]) => Object.freeze({label, action: 'idp:' + alias})))
+  }
+
+  // A paused provider leaves the list until its pause ends. The healthy ones stay.
+  async #offeredProviders(records) {
+    const visible = await this.#visibleProviders(records)
+    if (this.#outages) for (const alias of [...visible.keys()]) if (this.#outages.status(alias) === 'paused') visible.delete(alias)
+    return visible
+  }
+
+  // Suggests the sign-in option whose verified domain equals the domain of the typed address.
+  // The suggestion is only a hint. It starts nothing, stores nothing and proves no identity.
+  // The organization still comes only from the verified token after Keycloak's sign-in.
+  async loginSuggestion(email) {
+    const records = await this.#providerRecords()
+    const visible = await this.#offeredProviders(records)
+    const alias = new DomainLogin(records, visible).providerFor(email)
+    if (alias === null) return null
+    return Object.freeze({label: visible.get(alias), action: 'idp:' + alias})
   }
 
   // No request goes to a paused provider. Only this provider is refused. The others stay open.
