@@ -506,6 +506,8 @@ export class Idpass {
   #identity = null
   #profile
   #session = 0
+  #sharedSession
+  #silentCheck
   #providers
   #organizations
   #expectedProvider
@@ -545,7 +547,7 @@ export class Idpass {
   #errorCode
   #identityProviders
 
-  constructor(client, {returnTo, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, clock, verificationCooldown = 60, identityProviders, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin'}) {
+  constructor(client, {returnTo, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, clock, verificationCooldown = 60, identityProviders, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin'}) {
     if (theme !== undefined || tokens !== undefined) {
       throw new TypeError('Tema yapılandırması durumdan ayrı verilmelidir')
     }
@@ -615,6 +617,15 @@ export class Idpass {
       ...(this.#resetPassword ? ['resetPassword'] : []),
       'logout',
     ])
+    if (typeof sharedSession !== 'boolean') throw new TypeError('Geçersiz ortak oturum ayarı')
+    if (silentCheckUri !== undefined) {
+      const silent = new URL(silentCheckUri)
+      if (!sharedSession || silent.origin !== new URL(home).origin || silent.username || silent.password || silent.hash || silent.search) {
+        throw new TypeError('Geçersiz sessiz denetim adresi')
+      }
+      this.#silentCheck = silent.href
+    }
+    this.#sharedSession = sharedSession
     this.#navigate = navigate
     this.#users = new KeycloakUsers(client, fetch)
     this.#account = new AccountSessions(client, fetch)
@@ -955,7 +966,7 @@ export class Idpass {
     if (this.#closed) return Promise.reject(new Error('İstemci kapalı'))
     this.#init ??= Promise.resolve().then(() => {
       if (this.#closed) return false
-      return initOnce(this.#client, {flow: 'standard', pkceMethod: 'S256', redirectUri: this.#returnTo})
+      return initOnce(this.#client, this.#initOptions())
     }).then(async () => {
       this.#scrubAddress()
       this.#listen()
@@ -980,6 +991,16 @@ export class Idpass {
       throw new Error('Kimlik hizmeti başlatılamadı')
     })
     return this.#init.then(() => this.state)
+  }
+
+  // With a shared session, Keycloak checks its own sign-in without showing a page (prompt=none).
+  // Another app of the same realm then opens without asking for the password again.
+  #initOptions() {
+    const options = {flow: 'standard', pkceMethod: 'S256', redirectUri: this.#returnTo}
+    if (!this.#sharedSession) return options
+    options.onLoad = 'check-sso'
+    if (this.#silentCheck) options.silentCheckSsoRedirectUri = this.#silentCheck
+    return options
   }
 
   #stopWait() {
