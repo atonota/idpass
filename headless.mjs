@@ -876,13 +876,17 @@ export class Idpass {
     if (this.#closed) throw new Error('İstemci kapalı')
     const list = this.#identityProviders ? await this.#identityProviders() : []
     const visible = new Map()
+    // A provider closed or hidden in any entry stays closed, even if another entry says open.
+    const closed = new Set()
     for (const item of Array.isArray(list) ? list : []) {
-      if (!item || item.enabled !== true || item.hideOnLogin === true) continue
-      const alias = item.alias
-      if (typeof alias !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(alias) || visible.has(alias)) continue
+      const alias = item?.alias
+      if (typeof alias !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(alias)) continue
+      if (item.enabled !== true || item.hideOnLogin === true) { closed.add(alias); continue }
+      if (visible.has(alias)) continue
       const name = typeof item.displayName === 'string' ? item.displayName.trim() : ''
       visible.set(alias, name || alias)
     }
+    for (const alias of closed) visible.delete(alias)
     return visible
   }
 
