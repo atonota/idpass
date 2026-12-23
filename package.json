@@ -43,6 +43,7 @@
     "./group-roles": "./group-roles.mjs",
     "./deletion": "./deletion.mjs",
     "./login-help": "./login-help.mjs",
+    "./enterprise": "./enterprise.mjs",
     "./directory": "./directory.mjs"
   }
 }
