@@ -1,0 +1,467 @@
+"""ID-207: Give a developer limited rights on one application only.
+
+The organization owner invites a developer to one application. The invitation is saved in Frappe
+and bound to that one client id. The organization is read from the application record, never
+from the request. Only an owner of that organization may invite.
+
+The developer accepts the invitation in their own signed-in session. Only then does the right
+start. The right has one scope: managing the connection of that one application. It never
+spreads to other applications or to the organization. Subscription and plan changes stay with
+the organization owner. Developer rights are never even consulted for them.
+
+Nothing here changes a plan or starts a payment. require_subscription_manager() only says
+whether a caller may go on to the billing step.
+
+Standalone use: the functions take injected session, access and store.
+Production use: the invite(), accept() and the two check endpoints wire the Frappe objects.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+
+try:  # Frappe is only present on a real site. The core logic runs without it.
+    import frappe as _frappe
+except ImportError:  # pragma: no cover - depends on the environment
+    _frappe = None
+    BACKEND_ERRORS = (LookupError, OSError, RuntimeError, TypeError, ValueError)
+else:
+    from .records import BACKEND_ERRORS
+
+ORGANIZATION_DOCTYPE = "Idpass Organization"
+MEMBER_DOCTYPE = "Idpass Organization Member"
+APPLICATION_DOCTYPE = "Idpass Application"
+DEVELOPER_DOCTYPE = "Idpass Application Developer"
+ADMIN_ROLE = "Admin"
+CONNECTION_SCOPE = "connection"
+INVITED = "Invited"
+ACCEPTED = "Accepted"
+ORGANIZATION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,139}$")
+CLIENT_ID = re.compile(r"^idpass-[0-9a-f]{32}$")
+EMAIL = re.compile(
+    r"^[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$"
+)
+MAX_EMAIL_LENGTH = 254
+
+
+class TeamError(Exception):
+    """Base error. The message is safe to show to the user."""
+
+
+class InvalidRequest(TeamError):
+    pass
+
+
+class NotSignedIn(TeamError):
+    pass
+
+
+class PermissionDenied(TeamError):
+    pass
+
+
+class SaveFailed(TeamError):
+    pass
+
+
+def _fields(body: object, allowed: frozenset) -> Mapping:
+    if not isinstance(body, Mapping):
+        raise InvalidRequest("İstek geçersiz")
+    if set(body) != allowed:
+        raise InvalidRequest("İstekte izin verilmeyen ya da eksik alan var")
+    return body
+
+
+def _client_id(value: object) -> str:
+    if not isinstance(value, str) or not CLIENT_ID.fullmatch(value):
+        raise InvalidRequest("Uygulama numarası geçersiz")
+    return value
+
+
+def _email(value: object) -> str:
+    if not isinstance(value, str):
+        raise InvalidRequest("E-posta adresi geçersiz")
+    email = value.strip().lower()
+    if len(email) > MAX_EMAIL_LENGTH or not EMAIL.fullmatch(email) or ".." in email:
+        raise InvalidRequest("E-posta adresi geçersiz")
+    return email
+
+
+def _user(session) -> str:
+    try:
+        user = session.current_user()
+    except NotSignedIn:
+        raise
+    except BACKEND_ERRORS:
+        raise NotSignedIn("Oturum doğrulanamadı") from None
+    if not isinstance(user, str) or user.strip() in ("", "Guest"):
+        raise NotSignedIn("Oturum doğrulanamadı")
+    return user
+
+
+def _organization_of(store, client_id: str, denied: Exception) -> str:
+    try:
+        organization = store.application_organization(client_id)
+    except BACKEND_ERRORS:
+        raise denied from None
+    if not isinstance(organization, str) or not ORGANIZATION_ID.fullmatch(organization):
+        # A missing application and a foreign one get the same answer.
+        raise denied
+    return organization
+
+
+def _is_owner(access, user: str, organization: str) -> bool:
+    try:
+        return access.is_owner(user, organization) is True
+    except BACKEND_ERRORS:
+        return False
+
+
+def invite_developer(body: object, *, session, access, store) -> dict:
+    """The organization owner invites a developer to manage one application's connection.
+
+    session.current_user() -> str
+    access.is_owner(user, organization) -> bool
+    store.application_organization(client_id) -> str | None
+    store.save_invitation(client_id=, organization=, email=, scope=) -> {client_id, email, scope, status}
+    """
+    body = _fields(body, frozenset({"client_id", "email"}))
+    client_id = _client_id(body["client_id"])
+    email = _email(body["email"])
+    user = _user(session)
+
+    denied = PermissionDenied("Bu uygulamaya geliştirici davet edemezsiniz")
+    organization = _organization_of(store, client_id, denied)
+    if not _is_owner(access, user, organization):
+        raise denied
+
+    try:
+        record = store.save_invitation(
+            client_id=client_id,
+            organization=organization,
+            email=email,
+            scope=CONNECTION_SCOPE,
+        )
+    except BACKEND_ERRORS:
+        raise SaveFailed("Davet kaydedilemedi") from None
+    if (
+        not isinstance(record, Mapping)
+        or record.get("client_id") != client_id
+        or record.get("email") != email
+        or record.get("scope") != CONNECTION_SCOPE
+        or record.get("status") not in (INVITED, ACCEPTED)
+    ):
+        raise SaveFailed("Davet kaydedilemedi")
+    return {
+        "client_id": client_id,
+        "email": email,
+        "scope": CONNECTION_SCOPE,
+        "status": record["status"],
+    }
+
+
+def accept_invitation(body: object, *, session, store) -> dict:
+    """The invited person accepts in their own session. The user comes from the session only.
+
+    store.accept_invitation(client_id, user) -> bool    True only if an invitation for user existed
+    """
+    body = _fields(body, frozenset({"client_id"}))
+    client_id = _client_id(body["client_id"])
+    user = _user(session)
+    try:
+        email = _email(user)
+    except InvalidRequest:
+        raise PermissionDenied("Bu davet size ait değil") from None
+    try:
+        accepted = store.accept_invitation(client_id, email)
+    except BACKEND_ERRORS:
+        raise SaveFailed("Davet kabul edilemedi") from None
+    if accepted is not True:
+        raise PermissionDenied("Bu davet size ait değil")
+    return {"client_id": client_id, "scope": CONNECTION_SCOPE, "status": ACCEPTED}
+
+
+def can_manage_connection(user: str, client_id: str, *, access, store) -> bool:
+    """True for the owner of the application's organization or an accepted developer of it."""
+    if (
+        not isinstance(user, str)
+        or user.strip() in ("", "Guest")
+        or not isinstance(client_id, str)
+        or not CLIENT_ID.fullmatch(client_id)
+    ):
+        return False
+    try:
+        organization = store.application_organization(client_id)
+    except BACKEND_ERRORS:
+        return False
+    if not isinstance(organization, str) or not ORGANIZATION_ID.fullmatch(organization):
+        return False
+    if _is_owner(access, user, organization):
+        return True
+    try:
+        grant = store.developer_grant(client_id, user.strip().lower())
+    except BACKEND_ERRORS:
+        return False
+    return _matches_grant(grant, client_id, organization)
+
+
+def _matches_grant(grant, client_id: str, organization: str) -> bool:
+    return (
+        isinstance(grant, Mapping)
+        and grant.get("client_id") == client_id
+        and grant.get("organization") == organization
+        and grant.get("scope") == CONNECTION_SCOPE
+        and grant.get("status") == ACCEPTED
+    )
+
+
+def require_connection_manager(body: object, *, session, access, store) -> dict:
+    """Gate for connection settings of one application (return addresses, client sync)."""
+    body = _fields(body, frozenset({"client_id"}))
+    client_id = _client_id(body["client_id"])
+    user = _user(session)
+    if not can_manage_connection(user, client_id, access=access, store=store):
+        raise PermissionDenied("Bu uygulamanın bağlantısını yönetemezsiniz")
+    return {"client_id": client_id, "scope": CONNECTION_SCOPE}
+
+
+def require_subscription_manager(body: object, *, session, access) -> dict:
+    """Gate for any subscription or plan change. Only the organization owner passes.
+
+    Application developer rights are not consulted here at all.
+    """
+    if not isinstance(body, Mapping) or "organization" not in body:
+        raise InvalidRequest("İstek geçersiz")
+    organization = body.get("organization")
+    if not isinstance(organization, str) or not ORGANIZATION_ID.fullmatch(organization):
+        raise InvalidRequest("Kurum numarası geçersiz")
+    user = _user(session)
+    if not _is_owner(access, user, organization):
+        raise PermissionDenied("Aboneliği yalnız kurum sahibi değiştirebilir")
+    return {"organization": organization}
+
+
+def _require_frappe(module):
+    module = module if module is not None else _frappe
+    if module is None:
+        raise RuntimeError("Frappe bulunamadı")
+    return module
+
+
+class FrappeSessionUser:
+    def __init__(self, frappe_module=None):
+        self._frappe = _require_frappe(frappe_module)
+
+    def current_user(self) -> str:
+        user = getattr(getattr(self._frappe, "session", None), "user", None)
+        if not isinstance(user, str) or user in ("", "Guest"):
+            raise NotSignedIn("Oturum açmanız gerekiyor")
+        return user
+
+
+class FrappeTeamAccess:
+    def __init__(self, frappe_module=None):
+        self._frappe = _require_frappe(frappe_module)
+
+    def is_owner(self, user: str, organization: str) -> bool:
+        f = self._frappe
+        return bool(
+            user == f.session.user
+            and f.has_permission(
+                ORGANIZATION_DOCTYPE, ptype="write", doc=organization, user=user
+            )
+            and f.db.get_value(ORGANIZATION_DOCTYPE, organization, "owner_user") == user
+            and f.db.exists(
+                MEMBER_DOCTYPE,
+                {"organization": organization, "user": user, "role": ADMIN_ROLE},
+            )
+        )
+
+
+class FrappeTeamStore:
+    def __init__(self, frappe_module=None):
+        self._frappe = _require_frappe(frappe_module)
+
+    def _application(self, client_id: str, for_update: bool = False):
+        return self._frappe.db.get_value(
+            APPLICATION_DOCTYPE,
+            {"client_id": client_id},
+            ["name", "organization"],
+            as_dict=True,
+            for_update=for_update,
+        )
+
+    def application_organization(self, client_id: str):
+        row = self._application(client_id)
+        return row.get("organization") if row else None
+
+    def save_invitation(
+        self, *, client_id: str, organization: str, email: str, scope: str
+    ) -> dict:
+        f = self._frappe
+        row = self._application(client_id, for_update=True)
+        if not row or row.get("organization") != organization:
+            raise LookupError("application")
+        existing = f.db.get_value(
+            DEVELOPER_DOCTYPE,
+            {"application": row["name"], "user": email},
+            ["client_id", "user", "scope", "status"],
+            as_dict=True,
+        )
+        if existing:
+            return {
+                "client_id": existing.get("client_id"),
+                "email": existing.get("user"),
+                "scope": existing.get("scope"),
+                "status": existing.get("status"),
+            }
+        doc = f.get_doc(
+            {
+                "doctype": DEVELOPER_DOCTYPE,
+                "application": row["name"],
+                "client_id": client_id,
+                "organization": organization,
+                "user": email,
+                "scope": scope,
+                "status": INVITED,
+            }
+        )
+        from .records import insert_record
+
+        insert_record(doc)
+        return {
+            "client_id": doc.get("client_id"),
+            "email": doc.get("user"),
+            "scope": doc.get("scope"),
+            "status": doc.get("status"),
+        }
+
+    def accept_invitation(self, client_id: str, user: str) -> bool:
+        f = self._frappe
+        account = f.session.user
+        if not account or account == "Guest" or account.lower() != user:
+            return False
+        app = self._application(client_id, for_update=True)
+        if not app:
+            return False
+        name = f.db.get_value(
+            DEVELOPER_DOCTYPE,
+            {
+                "application": app["name"],
+                "organization": app["organization"],
+                "client_id": client_id,
+                "user": user,
+                "scope": CONNECTION_SCOPE,
+                "status": INVITED,
+            },
+            "name",
+            for_update=True,
+        )
+        if not name:
+            return False
+        # The invited account can accept only its own pending invitation. It has
+        # no general write access to records belonging to the application owner.
+        f.db.set_value(
+            DEVELOPER_DOCTYPE, name, {"status": ACCEPTED, "accepted_by": account}
+        )
+        return f.db.get_value(DEVELOPER_DOCTYPE, name, "status") == ACCEPTED
+
+    def developer_grant(self, client_id: str, user: str):
+        f = self._frappe
+        account = f.session.user
+        if not account or account == "Guest" or account.lower() != user:
+            return None
+        app = self._application(client_id)
+        if not app:
+            return None
+        return f.db.get_value(
+            DEVELOPER_DOCTYPE,
+            {
+                "application": app["name"],
+                "organization": app["organization"],
+                "client_id": client_id,
+                "user": user,
+                "accepted_by": account,
+            },
+            ["client_id", "organization", "scope", "status"],
+            as_dict=True,
+        )
+
+
+def is_accepted_developer(
+    frappe_module, user: str, client_id: str, organization: str
+) -> bool:
+    """Allow only an accepted grant for this session, application and organization."""
+    if (
+        not organization
+        or not user
+        or user == "Guest"
+        or user != frappe_module.session.user
+    ):
+        return False
+    grant = FrappeTeamStore(frappe_module).developer_grant(client_id, user.lower())
+    return _matches_grant(grant, client_id, organization)
+
+
+def _endpoint(methods):
+    def wrap(fn):
+        if _frappe is None:
+            return fn
+        return _frappe.whitelist(methods=methods)(fn)
+
+    return wrap
+
+
+def _call(fn, body, **deps):
+    body.pop("cmd", None)
+    f = _require_frappe(None)
+    try:
+        return fn(body, **deps)
+    except (NotSignedIn, PermissionDenied) as error:
+        f.throw(str(error), f.PermissionError)
+    except TeamError as error:
+        f.throw(str(error), f.ValidationError)
+
+
+@_endpoint(["POST"])
+def invite(**body):
+    """Frappe endpoint: idpass_cloud.team.invite"""
+    return _call(
+        invite_developer,
+        body,
+        session=FrappeSessionUser(),
+        access=FrappeTeamAccess(),
+        store=FrappeTeamStore(),
+    )
+
+
+@_endpoint(["POST"])
+def accept(**body):
+    """Frappe endpoint: idpass_cloud.team.accept"""
+    return _call(
+        accept_invitation, body, session=FrappeSessionUser(), store=FrappeTeamStore()
+    )
+
+
+@_endpoint(["GET"])
+def connection_access(**body):
+    """Frappe endpoint: idpass_cloud.team.connection_access"""
+    return _call(
+        require_connection_manager,
+        body,
+        session=FrappeSessionUser(),
+        access=FrappeTeamAccess(),
+        store=FrappeTeamStore(),
+    )
+
+
+@_endpoint(["GET"])
+def subscription_access(**body):
+    """Frappe endpoint: idpass_cloud.team.subscription_access"""
+    return _call(
+        require_subscription_manager,
+        body,
+        session=FrappeSessionUser(),
+        access=FrappeTeamAccess(),
+    )
