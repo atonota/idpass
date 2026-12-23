@@ -3,7 +3,8 @@ import {LoginTimings} from './timings.mjs'
 import {ProviderOutages} from './outages.mjs'
 import {LoginLimit} from './login-limit.mjs'
 import {RefreshRate} from './refresh-rate.mjs'
-export {LoginTimings, LoginLimit, RefreshRate}
+import {SecondFactorPolicy} from './second-factor.mjs'
+export {LoginTimings, LoginLimit, RefreshRate, SecondFactorPolicy}
 // Keycloak's required action that registers a passkey. The private key stays on the user's device.
 const PASSKEY_TYPE = 'webauthn-passwordless'
 const PASSKEY_ACTION = 'webauthn-register-passwordless'
@@ -948,7 +949,7 @@ export class Idpass {
   #page
   #onVisible
   #cancelled = false
-  #adminRole
+  #secondFactor
   #app
   #appState
   #extension
@@ -984,7 +985,7 @@ export class Idpass {
   #refreshingDepth = 0
   #refreshHookFired = false
 
-  constructor(client, {returnTo, desktop, extension, logoutReceiver, network, sessionStore, timings, refreshRate, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, loginLimit, clock, verificationCooldown = 60, identityProviders, outages, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin', verificationPolicy = VerificationPolicy.DEFAULT, now}) {
+  constructor(client, {returnTo, desktop, extension, logoutReceiver, network, sessionStore, timings, refreshRate, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, loginLimit, clock, verificationCooldown = 60, identityProviders, outages, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin', organizationPolicies = {}, verificationPolicy = VerificationPolicy.DEFAULT, now}) {
     if (theme !== undefined || tokens !== undefined) {
       throw new TypeError('Tema yapılandırması durumdan ayrı verilmelidir')
     }
@@ -1044,7 +1045,8 @@ export class Idpass {
     if (typeof adminRole !== 'string' || adminRole === '') throw new TypeError('Geçersiz yönetici rolü')
     const resolvedNow = now ?? clock?.now ?? (() => Date.now())
     if (typeof resolvedNow !== 'function') throw new TypeError('Geçersiz saat kaynağı')
-    this.#adminRole = adminRole
+    // Per-organization sign-in rule, for example {'<idp_tenant>': {secondFactor: true}}.
+    this.#secondFactor = new SecondFactorPolicy({adminRole, organizations: organizationPolicies})
     this.#now = resolvedNow
     this.#verificationPolicy = verificationPolicy instanceof VerificationPolicy
       ? verificationPolicy
@@ -1476,15 +1478,12 @@ export class Idpass {
     return Object.freeze(claims)
   }
 
-  // Login and app permission are separate checks. An admin token counts only after
-  // Keycloak reports both the password and the authenticator app code (RFC 8176 amr).
-  // Linking the app runs as a required action and does not add "otp", so that sign-in
-  // is refused and the next one must enter the password and a fresh code.
+  // Login and app permission are separate checks. An admin token, or a token of an organization
+  // whose policy asks for a second factor, counts only after Keycloak reports both the password
+  // and the authenticator app code (RFC 8176 amr). Linking the app runs as a required action and
+  // does not add "otp", so that sign-in is refused and the next one must enter the password and a fresh code.
   #secondFactorMet(access) {
-    const roles = access.realm_access?.roles
-    if (!Array.isArray(roles) || !roles.includes(this.#adminRole)) return true
-    const amr = Array.isArray(access.amr) ? access.amr : []
-    return amr.includes('pwd') && amr.includes('otp')
+    return this.#secondFactor.met(access)
   }
 
   #verificationClaims() {

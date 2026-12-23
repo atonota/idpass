@@ -719,6 +719,28 @@ Hatalı kod girilirse Keycloak oturum açmaz.
 Biri eksikse istemci belirteci siler. Durum `rejected` olur ve sonraki giriş parolayı yeniden ister.
 Rol adı farklıysa kurucuya `adminRole: 'rol-adi'` seçeneğini verin.
 
+## Kurum kuralına bağlı ikinci doğrulama
+
+Her kurum kendi giriş kuralını seçer. Örneğin "kurum-a" normal üyeden de kod ister. "kurum-b" yalnız parolayla girişe izin verir.
+Kurum, kullanıcı kaydındaki `idp_tenant` alanıdır. Bu alanı yalnız yönetici değiştirebilir.
+
+Sunucuda kuralı `IDPASS_SECOND_FACTOR_ORGANIZATIONS` değişkeni belirler. Değişken, ek doğrulama isteyen kurumları düzenli ifade olarak tutar. Örnek: `kurum-a|kurum-c`.
+Keycloak bu değeri gerçek ayarı içe aktarırken okur. Değişken yoksa hiçbir kurum ek doğrulama istemez.
+Kural geçerli kurumun üyesi parolayı girince Keycloak kod ister. Doğrulama uygulaması bağlı değilse Keycloak önce uygulamayı bağlatır. Bu ilk giriş uygulamayı açmaz.
+Başka kurumun üyesi için mevcut akış sürer. Doğrulama uygulaması bağlı üyeden kod yine istenir. Yönetici kuralı her kurumda geçerlidir.
+
+İstemciye aynı kuralı `organizationPolicies` seçeneğiyle verin:
+
+```js
+const auth = new Idpass(keycloak, {
+  returnTo,
+  organizationPolicies: {'kurum-a': {secondFactor: true}, 'kurum-b': {secondFactor: false}},
+})
+```
+
+İstemci, doğrulanmış belirteçteki `idp_tenant` değerini bu kuralla eşleştirir. Kural kod istiyorsa `amr` değerinde `pwd` ve `otp` birlikte olmalıdır.
+Biri eksikse istemci belirteci siler. Durum `rejected` olur. Bu kural yönetici şartını hiçbir zaman azaltmaz.
+
 Ekran kapanınca `page.close()` çağırın. Yükleme işlevi `{signal}` alır. `close()` bu sinyali iptal eder. Kapanan ekrana geç gelen sonuç gitmez.
 
 ## Tarayıcı eklentisinde giriş
