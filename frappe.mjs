@@ -1,9 +1,39 @@
 import {Idpass, ThemeCatalog, ThemeConfig} from './headless.mjs'
 
+// Keep Frappe cleanup separate from the identity provider and from boot data.
+class FrappeSession extends Idpass {
+  #endLocal
+
+  constructor(client, options, onLocalLogout) {
+    if (typeof onLocalLogout !== 'function') throw new TypeError('Yerel çıkış işlevi geçersiz')
+    super(client, options)
+    let active = false
+    let ending = false
+    this.#endLocal = () => {
+      if (!active) return
+      active = false
+      // An application callback must not interrupt the provider's logout.
+      try { Promise.resolve(onLocalLogout()).catch(() => {}) } catch {}
+    }
+    this.subscribe(state => {
+      if (state.authenticated) active = true
+      if (state.status === 'guest' && (ending || state.reason === 'signed-out')) this.#endLocal()
+      ending = state.status === 'logout' || state.status === 'logoutAll'
+    })
+  }
+
+  receiveLogout(event) {
+    const accepted = super.receiveLogout(event)
+    if (accepted) this.#endLocal()
+    return accepted
+  }
+}
+
 // Treat boot as a display preference, never as proof of identity.
-export function fromFrappe(client, boot, {returnTo, errorLog, registration = true, resetPassword = true, navigate, logoutReceiver, tabs, fetch, storage, profile, loginHelp, organization, providers, organizations, organizationPolicies, verificationPolicy, riskPolicy, maxAge, now, clock}) {
+export function fromFrappe(client, boot, {returnTo, onLocalLogout, errorLog, registration = true, resetPassword = true, navigate, logoutReceiver, tabs, fetch, storage, profile, loginHelp, organization, providers, organizations, organizationPolicies, verificationPolicy, riskPolicy, maxAge, now, clock}) {
   const locale = typeof boot?.lang === 'string' ? boot.lang.replace('_', '-') : undefined
-  return new Idpass(client, {returnTo, errorLog, registration, resetPassword, locale, navigate, logoutReceiver, tabs, fetch, storage, profile, loginHelp, organization, providers, organizations, organizationPolicies, verificationPolicy, riskPolicy, maxAge, now, clock})
+  const options = {returnTo, errorLog, registration, resetPassword, locale, navigate, logoutReceiver, tabs, fetch, storage, profile, loginHelp, organization, providers, organizations, organizationPolicies, verificationPolicy, riskPolicy, maxAge, now, clock}
+  return onLocalLogout === undefined ? new Idpass(client, options) : new FrappeSession(client, options, onLocalLogout)
 }
 
 // Extracts Frappe's visual theme preference into a separate ThemeConfig without entering auth state.
