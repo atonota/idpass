@@ -196,13 +196,24 @@ export class Idpass {
     return this.#run(action, () => this.#client.updateToken(minValidity))
   }
 
-  login() {
+  // Keycloak alone checks the password. This library never takes credentials,
+  // so a direct password request gets no session and never reaches the adapter.
+  #refuseCredentials(args) {
+    if (args.length === 0 || args.every(arg => arg === undefined)) return null
+    return Promise.reject(new Error('Doğrudan parola girişi kapalı'))
+  }
+
+  login(...args) {
+    const refused = this.#refuseCredentials(args)
+    if (refused) return refused
     return this.#run('login', async () => {
       await this.#client.login(this.#entryOptions())
       if (this.#client.authenticated) this.#reauth = false
     })
   }
-  register() {
+  register(...args) {
+    const refused = this.#refuseCredentials(args)
+    if (refused) return refused
     if (!this.#registration) return Promise.reject(new Error('Kayıt kapalı'))
     return this.#run('register', () => this.#client.register(this.#entryOptions()))
   }
