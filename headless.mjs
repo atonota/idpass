@@ -15,8 +15,9 @@ export class Idpass {
   #signedOut = false
   #identity = null
   #session = 0
+  #sessions
 
-  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate}) {
+  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate, fetch}) {
     const url = new URL(returnTo)
     if (url.username || url.password || url.hash || url.search ||
         !(url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === 'localhost'))) {
@@ -30,6 +31,7 @@ export class Idpass {
     this.#registration = registration
     this.#resetPassword = resetPassword
     this.#navigate = navigate
+    this.#sessions = new KeycloakSessions(client, fetch)
     if (locale !== undefined) {
       const lang = typeof locale === 'string' && /^(tr|en)(-[a-z]{2})?$/i.test(locale) ? locale.slice(0,2).toLowerCase() : 'tr'
       this.#locale = lang
@@ -143,7 +145,7 @@ export class Idpass {
         await call()
         if (this.#pending?.promise !== promise) throw new Error('Oturum değişti')
         if (renewal ? generation === this.#session : this.state.status === action) {
-          if (action === 'logout') this.#publish('guest')
+          if (action === 'logout' || action === 'logoutAll') this.#publish('guest')
           else {
             this.#settle('guest')
             if (action === 'login' && this.state.authenticated) this.#signedOut = false
@@ -250,6 +252,26 @@ export class Idpass {
     })
   }
 
+  // Ends every Keycloak session of the signed-in person, then this device's session.
+  // Keycloak takes the person from the access token, so other accounts stay signed in.
+  logoutAll() {
+    if (this.#closed) return Promise.reject(new Error('İstemci kapalı'))
+    if (!this.state.authenticated) return Promise.reject(new Error('Giriş gerekli'))
+    return this.#run('logoutAll', async () => {
+      await this.#client.updateToken(-1)
+      const identity = this.#verified()
+      if (!identity) throw new Error('Giriş gerekli')
+      await this.#sessions.endOthers()
+      this.#signedOut = true
+      this.#session++
+      try {
+        await this.#client.logout({redirectUri: this.#returnTo})
+      } finally {
+        this.#client.clearToken?.()
+      }
+    })
+  }
+
   // Opaque marker for the current sign-in. It changes when the session ends.
   ticket() { return this.state.authenticated ? this.#session : undefined }
   isCurrent(ticket) { return ticket !== undefined && this.ticket() === ticket }
@@ -263,6 +285,35 @@ export class Idpass {
     this.#listeners.clear()
     for (const key of ['onAuthLogout','onAuthRefreshError','onTokenExpired']) this.#client[key] = undefined
     for (const listener of listeners) listener(this.#state)
+  }
+}
+
+// Keycloak Account REST API for the signed-in person's sessions. Keycloak resolves the
+// person from the bearer token, so a call can never reach another account's sessions.
+export class KeycloakSessions {
+  #client
+  #fetch
+
+  constructor(client, fetch) {
+    if (fetch !== undefined && typeof fetch !== 'function') throw new TypeError('Geçersiz istek işlevi')
+    this.#client = client
+    this.#fetch = fetch ?? (typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : undefined)
+  }
+
+  // Ends every session of this person except the current one. The caller ends the current one.
+  async endOthers() {
+    const client = this.#client
+    if (!this.#fetch) throw new Error('İstek işlevi bulunamadı')
+    const base = typeof client.authServerUrl === 'string' ? client.authServerUrl.replace(/\/+$/, '') : ''
+    if (!base || typeof client.realm !== 'string' || !client.realm ||
+        typeof client.token !== 'string' || !client.token) throw new Error('Giriş gerekli')
+    const url = base + '/realms/' + encodeURIComponent(client.realm) + '/account/sessions'
+    const response = await this.#fetch(url, {
+      method: 'DELETE',
+      headers: {Authorization: 'Bearer ' + client.token, Accept: 'application/json'},
+      credentials: 'omit',
+    })
+    if (!response?.ok) throw new Error('Hesap hizmeti yanıt vermedi')
   }
 }
 

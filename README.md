@@ -76,3 +76,15 @@ Giriş ve kayıtta dil seçmek için kurucu seçeneklerine `locale: 'tr-TR'` vey
 Görünüm yalnız `status` ve `authenticated` değerlerini alır. Kişiyi eşleştirmek için `auth.identity` değerini okuyun. Bu değer yalnız sağlayıcı adresini (`issuer`) ve kalıcı kullanıcı numarasını (`subject`) taşır. Uygulama yetkisini sunucuda ayrıca denetleyin.
 
 Çıkış yalnız bu cihazın oturumunu kapatır. `auth.logout()` önce yerel oturumu geçersiz kılar. Sonra Keycloak çıkışını kayıtlı dönüş adresiyle tamamlar. Korunan sayfayı `new ProtectedPage(auth, yukle)` ile açın. Oturum kapanınca sayfa içeriği silinir. Eski oturumla gelen geç yanıt gösterilmez.
+
+## Tüm cihazlardan çıkış
+
+Kullanıcı bütün cihazlarındaki oturumları tek işlemle kapatabilir.
+Uygulama `auth.logoutAll()` çağrısını yapar.
+İstemci önce oturumu Keycloak'ta yeniler.
+Sonra Keycloak hesap hizmetine `DELETE /realms/<alan>/account/sessions` isteği gönderir.
+Keycloak kişiyi isteğin erişim anahtarından bulur. Bu yüzden başka hesabın oturumu kapanmaz.
+Son olarak istemci bu cihazın oturumunu normal çıkışla kapatır.
+Diğer cihazlar sonraki `auth.authorize()` çağrısında "Yeniden giriş gerekli" hatası alır.
+Hesap hizmeti hata verirse çağrı "Kimlik işlemi tamamlanamadı" hatası verir. Bu durumda oturumlar açık kalır.
+Erişim anahtarında `account` hizmetinin `manage-account` yetkisi olmalıdır. Keycloak bu yetkiyi varsayılan olarak verir.
