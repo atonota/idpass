@@ -3,8 +3,48 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "exports": {".": "./headless.mjs", "./frappe": "./frappe.mjs"},
-  "scripts": {"test": "node --test tests/*.test.mjs"},
-  "peerDependencies": {"keycloak-js": ">=26 <27"},
-  "license": "MIT"
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "trial:cluster": "node cluster.mjs",
+    "trial:failover": "node failover.mjs",
+    "trial:restore": "node restore.mjs",
+    "trial:upgrade": "node upgrade.mjs"
+  },
+  "peerDependencies": {
+    "keycloak-js": ">=26 <27"
+  },
+  "license": "MIT",
+  "exports": {
+    ".": "./headless.mjs",
+    "./frappe": "./frappe.mjs",
+    "./notices": "./notices.mjs",
+    "./alerts": "./alerts.mjs",
+    "./registration": "./registration.mjs",
+    "./logout": "./logout.mjs",
+    "./account": "./account.mjs",
+    "./phone": "./phone.mjs",
+    "./consent": "./consent.mjs",
+    "./browser": "./browser.mjs",
+    "./history": "./history.mjs",
+    "./devices": "./devices.mjs",
+    "./servers": "./servers.mjs",
+    "./cluster": "./cluster.mjs",
+    "./failover": "./failover.mjs",
+    "./restore": "./restore.mjs",
+    "./upgrade": "./upgrade.mjs",
+    "./timings": "./timings.mjs",
+    "./metrics": "./metrics.mjs",
+    "./desktop": "./desktop.mjs",
+    "./outages": "./outages.mjs",
+    "./keys": "./keys.mjs",
+    "./login-limit": "./login-limit.mjs",
+    "./mailqueue": "./mailqueue.mjs",
+    "./refresh-rate": "./refresh-rate.mjs",
+    "./closures": "./closures.mjs",
+    "./group-roles": "./group-roles.mjs",
+    "./deletion": "./deletion.mjs",
+    "./login-help": "./login-help.mjs",
+    "./enterprise": "./enterprise.mjs",
+    "./directory": "./directory.mjs"
+  }
 }
