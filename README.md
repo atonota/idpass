@@ -50,6 +50,12 @@ Kullanıcı bir seçeneği seçince `auth.loginWith(action)` çağırın.
 İstemci tarayıcıyı Keycloak sayfasına yönlendirir. Keycloak kullanıcıyı seçilen sağlayıcıya gönderir.
 Sağlayıcı kapalıysa ya da listede yoksa çağrı "Sağlayıcı kullanılamıyor" hatası verir.
 İstemci parola almaz.
+## Dönüş adresi
+
+Keycloak girişten sonra adrese tek kullanımlık değerler ekler. Örneğin yetki kodu `code` ve `state` değerleriyle gelir.
+`auth.start()` bu değerleri adres çubuğundan ve tarayıcı geçmişinden siler.
+İstemci uygulamanın kendi parametrelerini silmez. Örneğin `?theme=dark` adreste kalır.
+İstemci yalnız `returnTo` yolundaki adresi temizler. Başka sayfalara dokunmaz.
 
 ## E-posta doğrulaması
 
