@@ -1,3 +1,42 @@
+// Known Keycloak error codes map to plain texts. Provider details never reach the screen.
+const SESSION_CODES = ['session_expired', 'invalid_grant', 'expired_code', 'token_expired', 'login_required']
+const TEXTS = Object.freeze({
+  tr: Object.freeze({
+    session_expired: 'Oturumunuzun süresi doldu. Devam etmek için yeniden giriş yapın.',
+    access_denied: 'Giriş tamamlanmadı. İsterseniz yeniden deneyin.',
+    temporarily_unavailable: 'Giriş hizmeti şu anda yanıt vermiyor. Biraz sonra yeniden deneyin.',
+    unknown: 'Bir sorun oluştu. Lütfen yeniden deneyin.',
+  }),
+  en: Object.freeze({
+    session_expired: 'Your session has expired. Sign in again to continue.',
+    access_denied: 'Sign-in was not completed. You can try again.',
+    temporarily_unavailable: 'The sign-in service is not responding. Try again shortly.',
+    unknown: 'Something went wrong. Please try again.',
+  }),
+})
+
+export class ErrorMessages {
+  #texts
+
+  constructor(locale = 'tr') {
+    this.#texts = TEXTS[locale] ?? TEXTS.tr
+  }
+
+  // Unknown or malformed codes get the generic text, never the code itself.
+  describe(code) {
+    const key = SESSION_CODES.includes(code) ? 'session_expired' : code
+    return typeof key === 'string' && key !== 'unknown' && Object.hasOwn(this.#texts, key)
+      ? this.#texts[key]
+      : this.#texts.unknown
+  }
+}
+
+// keycloak-js reports errors as {error, error_description}. Only the code is kept.
+function errorCode(reason) {
+  const code = typeof reason === 'string' ? reason : reason?.error
+  return typeof code === 'string' && /^[a-z_]{1,64}$/.test(code) ? code : undefined
+}
+
 // The caller owns a dedicated Keycloak adapter. Secrets never enter the view model.
 export class Idpass {
   #client
@@ -15,6 +54,8 @@ export class Idpass {
   #signedOut = false
   #identity = null
   #session = 0
+  #messages
+  #errorCode
 
   constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate}) {
     const url = new URL(returnTo)
@@ -34,12 +75,21 @@ export class Idpass {
       const lang = typeof locale === 'string' && /^(tr|en)(-[a-z]{2})?$/i.test(locale) ? locale.slice(0,2).toLowerCase() : 'tr'
       this.#locale = lang
     }
+    this.#messages = new ErrorMessages(this.#locale)
+    client.onAuthError = reason => { this.#errorCode = errorCode(reason) }
     client.onAuthLogout = () => this.#publish('guest')
     client.onAuthRefreshError = () => this.#expire()
     client.onTokenExpired = () => this.#publish('expired')
   }
 
   get state() { return this.#state }
+
+  // Text for the current failure in the user's language, or null when nothing failed.
+  get notice() {
+    if (this.#state.status === 'expired') return this.#messages.describe('session_expired')
+    if (this.#state.status === 'error') return this.#messages.describe(this.#errorCode)
+    return null
+  }
 
   // Issuer and subject together identify the person. Never part of the view state.
   get identity() { return this.#identity }
@@ -99,6 +149,7 @@ export class Idpass {
   #publish(status) {
     if (this.#closed) return
     if (status !== 'authenticated') this.#identity = null
+    if (status !== 'error') this.#errorCode = undefined
 
     if (status !== 'authenticated') this.#session++
     this.#state = Object.freeze({status, authenticated: status === 'authenticated'})
@@ -113,11 +164,16 @@ export class Idpass {
     }).then(() => {
       this.#settle('guest')
       return this.state
-    }).catch(() => {
-      this.#publish('error')
+    }).catch(reason => {
+      this.#fail(reason)
       throw new Error('Kimlik hizmeti başlatılamadı')
     })
     return this.#init.then(() => this.state)
+  }
+
+  #fail(reason) {
+    this.#errorCode = errorCode(reason) ?? this.#errorCode
+    this.#publish('error')
   }
 
   // Keycloak ended the session, for example after the idle limit. Only a new login may continue.
@@ -150,14 +206,14 @@ export class Idpass {
           }
         }
         return this.state
-      } catch {
+      } catch (reason) {
         if (this.#pending?.promise !== promise || this.#closed) throw new Error('Oturum değişti')
         if (action === 'refresh' || action === 'authorize') {
           this.#client.clearToken?.()
           this.#expire()
           throw new Error('Yeniden giriş gerekli')
         }
-        this.#publish('error')
+        this.#fail(reason)
         throw new Error('Kimlik işlemi tamamlanamadı')
       }
     }).finally(() => {
@@ -261,7 +317,8 @@ export class Idpass {
     this.#state = Object.freeze({status: 'closed', authenticated: false})
     const listeners = [...this.#listeners]
     this.#listeners.clear()
-    for (const key of ['onAuthLogout','onAuthRefreshError','onTokenExpired']) this.#client[key] = undefined
+    this.#errorCode = undefined
+    for (const key of ['onAuthLogout','onAuthRefreshError','onTokenExpired','onAuthError']) this.#client[key] = undefined
     for (const listener of listeners) listener(this.#state)
   }
 }
