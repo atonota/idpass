@@ -226,6 +226,14 @@ export class Idpass {
       await navigate(target)
     })
   }
+  // Opens Keycloak's own page for a new set of recovery codes (application initiated action).
+  // Keycloak shows the codes once, stores only hashes and deletes the old set when the new one is saved.
+  // The codes never reach this client or its view state.
+  recoveryCodes() {
+    if (!this.state.authenticated) return Promise.reject(new Error('Giriş gerekli'))
+    return this.#run('recoveryCodes', () =>
+      this.#client.login({...this.#baseOptions(), action: 'CONFIGURE_RECOVERY_AUTHN_CODES'}))
+  }
   refresh() { return this.#renew('refresh', 30) }
   // Call before every protected action. The forced refresh lets Keycloak check and reset its idle limit.
   authorize() {

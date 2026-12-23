@@ -76,3 +76,14 @@ Giriş ve kayıtta dil seçmek için kurucu seçeneklerine `locale: 'tr-TR'` vey
 Görünüm yalnız `status` ve `authenticated` değerlerini alır. Kişiyi eşleştirmek için `auth.identity` değerini okuyun. Bu değer yalnız sağlayıcı adresini (`issuer`) ve kalıcı kullanıcı numarasını (`subject`) taşır. Uygulama yetkisini sunucuda ayrıca denetleyin.
 
 Çıkış yalnız bu cihazın oturumunu kapatır. `auth.logout()` önce yerel oturumu geçersiz kılar. Sonra Keycloak çıkışını kayıtlı dönüş adresiyle tamamlar. Korunan sayfayı `new ProtectedPage(auth, yukle)` ile açın. Oturum kapanınca sayfa içeriği silinir. Eski oturumla gelen geç yanıt gösterilmez.
+
+## Kurtarma kodları
+
+Kullanıcı giriş yaptıktan sonra `auth.recoveryCodes()` çağırın. Bu çağrı Keycloak'un kendi kurtarma kodu sayfasını açar.
+Keycloak 12 kodu bu sayfada yalnız bir kez gösterir. Kodlar uygulamaya ve ekran durumuna gelmez.
+Keycloak kodların yalnız özetini saklar.
+`keycloak.json` içindeki `idpass browser` akışı girişte kurtarma kodunu da kabul eder.
+Keycloak her girişte sıradaki kodu ister. Kod doğruysa Keycloak bu kodu girişte siler.
+Aynı kodla ikinci giriş reddedilir.
+Kullanıcı yeni kodlar üretip kaydederse Keycloak eski kodların hepsini iptal eder.
+Kodları destek görevlisine göstermeyin. İstemcide kodları okuyan bir yol yoktur.
