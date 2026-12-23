@@ -85,6 +85,21 @@ Aynı sağlayıcı listede bir kez kapalı görünürse istemci onu kapalı saya
 Liste okunamazsa çağrı hata verir. Bu durumda hiçbir sağlayıcı çağrılmaz.
 İstemci parola almaz.
 
+## Alan adına göre giriş önerisi
+
+Kullanıcı e-posta adresini yazınca `await auth.loginSuggestion(adres)` çağırın.
+İstemci adresin alan adını sağlayıcı kaydındaki alan adlarıyla karşılaştırır.
+Sağlayıcı kaydı, bağlı olduğu Keycloak kurumunun alan adlarını `domains` alanında taşır.
+Yalnız `verified: true` olan alan adı sayılır.
+Kayıtta `kc.org.domain` ayarı varsa yalnız o alan adı sayılır.
+Alan adı birebir aynıysa çağrı `{label, action}` döner. Örneğin `{label: 'Microsoft', action: 'idp:microsoft'}` döner.
+Benzer yazılmış alan adı, alt alan adı ya da başka alfabeden harf eşleşmez. Bu durumda çağrı `null` döner.
+İki sağlayıcı aynı alan adını taşırsa istemci öneri vermez.
+Öneri yalnız bir ipucudur. Öneri girişi başlatmaz ve kimlik kanıtı sayılmaz.
+Kullanıcı öneriyi seçerse `auth.loginWith(action)` çağırın.
+Kurum bilgisi yalnız Keycloak'ın doğruladığı anahtardan gelir.
+Keycloak'ın kendiliğinden yönlendirmesi kapalıdır. Bunu `kc.org.broker.redirect.mode.email-matches` ayarı belirler.
+
 ## Sağlayıcı kesintisi
 
 Bir sağlayıcı yanıt vermeyebilir. Bu durumda yalnız o sağlayıcı durur. Öteki sağlayıcılar çalışmaya devam eder.

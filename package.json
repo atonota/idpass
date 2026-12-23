@@ -33,6 +33,7 @@
     "./restore": "./restore.mjs",
     "./upgrade": "./upgrade.mjs",
     "./timings": "./timings.mjs",
+    "./metrics": "./metrics.mjs",
     "./desktop": "./desktop.mjs",
     "./outages": "./outages.mjs",
     "./keys": "./keys.mjs",
@@ -42,6 +43,8 @@
     "./closures": "./closures.mjs",
     "./group-roles": "./group-roles.mjs",
     "./deletion": "./deletion.mjs",
-    "./login-help": "./login-help.mjs"
+    "./login-help": "./login-help.mjs",
+    "./enterprise": "./enterprise.mjs",
+    "./directory": "./directory.mjs"
   }
 }

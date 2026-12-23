@@ -6,7 +6,10 @@ import {RefreshRate} from './refresh-rate.mjs'
 import {SecondFactorPolicy} from './second-factor.mjs'
 import {GroupRoles} from './group-roles.mjs'
 import {LoginHelp} from './login-help.mjs'
-export {LoginTimings, LoginLimit, RefreshRate, SecondFactorPolicy, GroupRoles, LoginHelp}
+import {EnterpriseRegistry} from './enterprise.mjs'
+import {DirectoryAccounts} from './directory.mjs'
+import {DomainLogin} from './domain-login.mjs'
+export {LoginTimings, LoginLimit, RefreshRate, SecondFactorPolicy, GroupRoles, LoginHelp, EnterpriseRegistry, DirectoryAccounts, DomainLogin}
 // Keycloak's required action that registers a passkey. The private key stays on the user's device.
 const PASSKEY_TYPE = 'webauthn-passwordless'
 const PASSKEY_ACTION = 'webauthn-register-passwordless'
@@ -1182,11 +1185,13 @@ export class Idpass {
   #lastIdentity = null
   #userProfile
   #profile
+  #directory
   #session = 0
   #sharedSession
   #silentCheck
   #providers
   #organizations
+  #enterprises
   #expectedProvider
   #messageLimit
   #actionStatus = null
@@ -1267,7 +1272,7 @@ export class Idpass {
   #lastProvider = null
   #staleAuth = false
 
-  constructor(client, {returnTo, desktop, extension, logoutReceiver, network, sessionStore, timings, refreshRate, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, loginLimit, loginHelp, organization, maxAge, clock, verificationCooldown = 60, identityProviders, outages, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin', organizationPolicies = {}, groupRoles, verificationPolicy = VerificationPolicy.DEFAULT, riskPolicy = RiskPolicy.DEFAULT, now}) {
+  constructor(client, {returnTo, desktop, extension, logoutReceiver, network, sessionStore, timings, refreshRate, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, loginLimit, loginHelp, organization, maxAge, clock, verificationCooldown = 60, identityProviders, outages, providers = [], organizations = {}, enterprises = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin', organizationPolicies = {}, groupRoles, directory, verificationPolicy = VerificationPolicy.DEFAULT, riskPolicy = RiskPolicy.DEFAULT, now}) {
     if (theme !== undefined || tokens !== undefined) {
       throw new TypeError('Tema yapılandırması durumdan ayrı verilmelidir')
     }
@@ -1304,6 +1309,12 @@ export class Idpass {
       throw new TypeError('Geçersiz sağlayıcı')
     }
     this.#providers = new Set(providers)
+    // Enterprise (SAML) sign-in: each organization has its own provider, for example {'kurum-a': 'kurum-a-saml'}.
+    this.#enterprises = enterprises instanceof EnterpriseRegistry ? enterprises : new EnterpriseRegistry(enterprises)
+    for (const alias of this.#enterprises.aliases) {
+      if (Object.hasOwn(organizations ?? {}, alias)) throw new TypeError('Geçersiz kuruluş')
+      this.#providers.add(alias)
+    }
     // Allowed organizations per provider, for example {microsoft: ['<Entra tenant id>']}.
     if (!organizations || typeof organizations !== 'object' || Array.isArray(organizations) ||
         Object.entries(organizations).some(([alias, list]) => !this.#providers.has(alias) ||
@@ -1340,6 +1351,10 @@ export class Idpass {
     } else {
       throw new TypeError('Geçersiz grup rolü eşlemesi')
     }
+    if (directory !== undefined && !(directory instanceof DirectoryAccounts)) {
+      throw new TypeError('Geçersiz dizin bağlantısı')
+    }
+    this.#directory = directory ?? null
     this.#now = resolvedNow
     this.#verificationPolicy = verificationPolicy instanceof VerificationPolicy
       ? verificationPolicy
@@ -1481,7 +1496,7 @@ export class Idpass {
     Object.assign(client, this.#hooks)
     owners.set(client, this)
     this.#messages = new ErrorMessages(this.#locale)
-    this.#userProfile = new UserProfile(this, new KeycloakAccountGateway(client, {fetch}))
+    this.#userProfile = new UserProfile(this, new KeycloakAccountGateway(client, {fetch}), {directory: this.#directory})
     this.#profile = profile !== undefined ? new ProfileSummary(this, profile) : null
     // The user may confirm the email in another tab. Coming back only triggers a server read.
     if (typeof page?.addEventListener === 'function') {
@@ -1705,6 +1720,8 @@ export class Idpass {
   // Permitted account profile snapshot or configured display summary, kept separate from session state and tokens.
   get profile() { return this.#profile ? this.#profile.view : this.#userProfile.data }
   get userProfile() { return this.#userProfile }
+  // Corporate directory whose allowed fields Keycloak imports, or null when none is configured.
+  get directory() { return this.#directory }
   get allowedProfileFields() { return this.#userProfile.allowedFields }
   get editableProfileFields() { return this.#userProfile.editableFields }
 
@@ -1806,6 +1823,12 @@ export class Idpass {
     if (provider === undefined) return Object.freeze({issuer, subject: access.sub})
     if (typeof provider !== 'string' || (!this.#providers.has(provider) && provider !== this.#brokeredProvider)) return null
     // idp_tenant comes from the Keycloak user record. Keycloak copies it from the provider at each login.
+    // A registered enterprise provider may only sign in its own organization.
+    const fixed = this.#enterprises.organizationOf(provider)
+    if (fixed !== undefined) {
+      if (access.idp_tenant !== fixed) return null
+      return Object.freeze({issuer, subject: access.sub, provider, organization: fixed})
+    }
     const allowed = this.#organizations.get(provider)
     if (!allowed) return Object.freeze({issuer, subject: access.sub, provider})
     const organization = access.idp_tenant
@@ -2720,13 +2743,18 @@ export class Idpass {
 
   // The app reads the realm's identity providers outside the Keycloak adapter, for example from its own server.
   // Only enabled providers shown on the login page become options. Other fields never reach the view.
-  async #visibleProviders() {
+  async #providerRecords() {
     if (this.#closed) throw new Error('İstemci kapalı')
     const list = this.#identityProviders ? await this.#identityProviders() : []
+    return Array.isArray(list) ? list : []
+  }
+
+  async #visibleProviders(records) {
+    const list = records ?? await this.#providerRecords()
     const visible = new Map()
     // A provider closed or hidden in any entry stays closed, even if another entry says open.
     const closed = new Set()
-    for (const item of Array.isArray(list) ? list : []) {
+    for (const item of list) {
       const alias = item?.alias
       if (typeof alias !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(alias)) continue
       if (item.enabled !== true || item.hideOnLogin === true) { closed.add(alias); continue }
@@ -2739,10 +2767,26 @@ export class Idpass {
   }
 
   async identityProviders() {
-    const visible = await this.#visibleProviders()
-    // A paused provider leaves the list until its pause ends. The healthy ones stay.
-    if (this.#outages) for (const alias of [...visible.keys()]) if (this.#outages.status(alias) === 'paused') visible.delete(alias)
+    const visible = await this.#offeredProviders()
     return Object.freeze([...visible].map(([alias, label]) => Object.freeze({label, action: 'idp:' + alias})))
+  }
+
+  // A paused provider leaves the list until its pause ends. The healthy ones stay.
+  async #offeredProviders(records) {
+    const visible = await this.#visibleProviders(records)
+    if (this.#outages) for (const alias of [...visible.keys()]) if (this.#outages.status(alias) === 'paused') visible.delete(alias)
+    return visible
+  }
+
+  // Suggests the sign-in option whose verified domain equals the domain of the typed address.
+  // The suggestion is only a hint. It starts nothing, stores nothing and proves no identity.
+  // The organization still comes only from the verified token after Keycloak's sign-in.
+  async loginSuggestion(email) {
+    const records = await this.#providerRecords()
+    const visible = await this.#offeredProviders(records)
+    const alias = new DomainLogin(records, visible).providerFor(email)
+    if (alias === null) return null
+    return Object.freeze({label: visible.get(alias), action: 'idp:' + alias})
   }
 
   // No request goes to a paused provider. Only this provider is refused. The others stay open.
@@ -2834,6 +2878,24 @@ export class Idpass {
     }
     if (this.#identityProviders) throw new Error('Sağlayıcı kullanılamıyor')
     throw new Error('Sağlayıcı izinli değil')
+  }
+
+  // The organization picks its provider from the fixed record. The answer must come back from that provider.
+  loginToOrganization(organization) {
+    if (this.#closed) return Promise.reject(new Error('İstemci kapalı'))
+    const alias = this.#enterprises.providerFor(organization)
+    if (alias === undefined) return Promise.reject(new Error('Kuruluş kayıtlı değil'))
+    return this.loginWith(alias).then(state => {
+      // A live session of another organization may answer. #settle drops its token and reports "rejected".
+      if (state.status === 'rejected') throw new Error('Kurumsal giriş doğrulanamadı')
+      if (state.authenticated && this.#identity?.organization !== organization) {
+        this.#identity = null
+        this.#dropToken()
+        this.#publish('rejected')
+        throw new Error('Kurumsal giriş doğrulanamadı')
+      }
+      return state
+    })
   }
 
   register(...args) {
@@ -4383,11 +4445,24 @@ export class UserProfile {
   #pending = null
   #closed = false
   #unsubscribe
+  #editable = EDITABLE_PROFILE_FIELDS
+  #owned = new Set()
+  #fields = PROFILE_FIELD_SPECS
 
-  constructor(auth, gateway) {
+  // directory: the corporate directory that owns some fields. Those fields are updated only in the directory.
+  constructor(auth, gateway, {directory} = {}) {
     if (!(auth instanceof Idpass)) throw new TypeError('Geçersiz kimlik istemcisi')
     if (!gateway || typeof gateway.read !== 'function' || typeof gateway.write !== 'function') {
       throw new TypeError('Geçersiz hesap bağlantısı')
+    }
+    if (directory !== undefined && directory !== null && !(directory instanceof DirectoryAccounts)) {
+      throw new TypeError('Geçersiz dizin bağlantısı')
+    }
+    if (directory) {
+      this.#owned = new Set(directory.owned)
+      this.#editable = Object.freeze(EDITABLE_PROFILE_FIELDS.filter(field => !this.#owned.has(field)))
+      this.#fields = Object.freeze(Object.fromEntries(Object.entries(PROFILE_FIELD_SPECS).map(([field, spec]) =>
+        [field, this.#owned.has(field) ? Object.freeze({...spec, editable: false}) : spec])))
     }
     this.#auth = auth
     this.#gateway = gateway
@@ -4397,8 +4472,8 @@ export class UserProfile {
   }
 
   get allowedFields() { return ALLOWED_PROFILE_FIELDS }
-  get editableFields() { return EDITABLE_PROFILE_FIELDS }
-  get fields() { return PROFILE_FIELD_SPECS }
+  get editableFields() { return this.#editable }
+  get fields() { return this.#fields }
   get data() { return this.#data }
 
   subscribe(listener) {
@@ -4482,6 +4557,9 @@ export class UserProfile {
       await this.#auth.authorize()
       if (this.#closed) throw new Error('Profil kapalı')
       const shape = validateUpdateShape(changes)
+      if (Object.keys(changes).some(field => this.#owned.has(field))) {
+        throw new Error('Bu alan kurum dizininden gelir')
+      }
       if (ticket === undefined || !before) throw new Error('Giriş gerekli')
 
       const current = await this.#callProvider(ticket, before, () => this.#gateway.read(before))
