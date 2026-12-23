@@ -22,6 +22,8 @@
     "./phone": "./phone.mjs",
     "./consent": "./consent.mjs",
     "./browser": "./browser.mjs",
+    "./history": "./history.mjs",
+    "./devices": "./devices.mjs",
     "./cluster": "./cluster.mjs"
   }
 }
