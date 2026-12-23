@@ -10,7 +10,15 @@
     <#if section = "header">
         ${msg("emailForgotTitle")}
     <#elseif section = "form">
-        <form id="at-reset-password-form" class="${properties.kcFormClass!}" action="${url.loginAction}" method="post">
+        <#if !realm.loginWithEmailAllowed>
+            <#assign atEmptyUsername = msg("atEmptyUsername")>
+        <#elseif !realm.registrationEmailAsUsername>
+            <#assign atEmptyUsername = msg("atEmptyUsernameOrEmail")>
+        <#else>
+            <#assign atEmptyUsername = msg("atEmptyEmail")>
+        </#if>
+        <form id="at-reset-password-form" class="${properties.kcFormClass!}" action="${url.loginAction}" method="post" novalidate="novalidate"
+              data-at-required="username" data-at-empty-username="${atEmptyUsername}">
             <#assign label>
                 <#if !realm.loginWithEmailAllowed>${msg("username")}<#elseif !realm.registrationEmailAsUsername>${msg("usernameOrEmail")}<#else>${msg("email")}</#if>
             </#assign>

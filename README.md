@@ -70,6 +70,8 @@ Türkçe ve İngilizce giriş ve e-posta temaları aynı kuruluşun corecore dep
 
 Giriş ve kayıtta dil seçmek için kurucu seçeneklerine `locale: 'tr-TR'` veya `locale: 'en-GB'` ekleyin. Desteklenmeyen bir değer Türkçeye döner. Dil belirtilmezse seçimi Keycloak yapar.
 
+Giriş ekranındaki tüm alan, düğme ve bağlantılara pozitif `tabindex` kullanılmadan doğal `Tab` sırasıyla ulaşılır. Alan içinden `Enter` veya gönder düğmesinde `Enter`/`Space` ile form gönderilir; boş alan ya da sunucu doğrulama hatasında odak ilgili alanda kalır ve belge başına kaçmaz.
+
 ## Giriş yanıtının doğrulanması
 
 İstemci keycloak-js kitaplığının çözdüğü belirteçleri denetler. Belirteç bu kimlik alanından ve bu istemci için verilmiş olmalıdır. Süresi de geçmemiş olmalıdır. Başka uygulama için verilen yanıt oturum açmaz. Bu durumda istemci belirteçleri siler ve durumu `rejected` yapar.
