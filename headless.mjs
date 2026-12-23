@@ -529,6 +529,7 @@ export class Idpass {
   #sessions
   #clock
   #waitTimer
+  #callbackFailed = false
   #adminRole
   #app
   #appState
@@ -640,7 +641,14 @@ export class Idpass {
     }
     // keycloak-js reports the application initiated action result after the redirect back.
     this.#hooks = {
-      onAuthError: reason => { this.#errorCode = errorCode(reason) },
+      // keycloak-js reports a failed return from the sign-in page here, before init rejects.
+      // Examples: the form timed out, or old form data brought back a used code.
+      onAuthError: reason => {
+        this.#errorCode = errorCode(reason)
+        if (reason === undefined || SESSION_CODES.includes(this.#errorCode) || reason?.error_description === 'authentication_expired') {
+          this.#callbackFailed = true
+        }
+      },
       onAuthLogout: () => this.#publish('guest'),
       onAuthRefreshError: () => this.#expire(),
       onTokenExpired: () => this.#publish('expired'),
@@ -940,6 +948,12 @@ export class Idpass {
       return this.state
     }, error => {
       // Keycloak returned an OAuth error to the redirect address. The adapter is ready for a new login.
+      if (this.#callbackFailed && !this.#closed) {
+        this.#scrubAddress()
+        try { this.#client.clearToken?.() } catch {}
+        this.#expire()
+        return this.state
+      }
       const status = callbackStatus(error)
       if (!status || typeof this.#client.login !== 'function') throw error
       this.#scrubAddress()
@@ -1857,6 +1871,7 @@ export class Idpass {
     // Release only this instance's callbacks. A later owner of the adapter keeps its own.
     for (const key of HOOKS) if (this.#client[key] === this.#hooks[key]) this.#client[key] = undefined
     if (owners.get(this.#client) === this) owners.delete(this.#client)
+    this.#callbackFailed = false
     this.#errorCode = undefined
     const channel = this.#channel
     this.#channel = null

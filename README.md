@@ -154,6 +154,15 @@ Her cihazda `current` alanı vardır. Bu alan mevcut cihazı gösterir.
 `lastAccess` alanı son etkinlik zamanını milisaniye olarak verir.
 Liste oturum numarası ya da jeton içermez.
 Listeyi `new ProtectedPage(auth, () => auth.sessions())` ile gösterin. Hesap değişince liste ekrandan silinir.
+## Süresi geçen giriş sayfası
+
+Giriş formu uzun süre açık kalırsa Keycloak formu kabul etmez.
+Keycloak sayfası süre dolduğunu ve bilgilerin kullanılmadığını söyler.
+Sayfadaki ilk seçenek girişi baştan başlatır.
+Uygulamaya hatalı dönüş gelirse `auth.start()` durumu `expired` yapar.
+Bu durumda `auth.login()` çağırın. İstemci yeni bir giriş akışı açar.
+Eski dönüş adresi veya eski kod yeniden kullanılmaz.
+
 ## Hatalı giriş sınırı
 
 Keycloak hatalı girişleri her hesap için ayrı sayar. Eşikler `keycloak.json` dosyasındadır.
