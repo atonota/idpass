@@ -1,3 +1,38 @@
+// Keycloak sets the wait after failed sign-ins. The adapter passes it as error.retryAfter
+// (seconds) or as a Retry-After header. The text never names the account or the provider error.
+const MAX_WAIT_SECONDS = 86_400
+
+export class RetryWait {
+  static TEXT = {
+    tr: (n, unit) => `Çok sayıda deneme yaptınız. ${n} ${unit === 's' ? 'saniye' : 'dakika'} bekleyin. Sonra yeniden deneyin.`,
+    en: (n, unit) => `Too many attempts. Wait ${n} ${unit === 's' ? (n === 1 ? 'second' : 'seconds') : (n === 1 ? 'minute' : 'minutes')}. Then try again.`,
+  }
+
+  // Returns whole seconds, or undefined when the failure carries no usable wait.
+  static read(failure, now) {
+    if (!failure || typeof failure !== 'object') return undefined
+    let raw = failure.retryAfter
+    if (raw === undefined) {
+      const headers = failure.headers ?? failure.response?.headers
+      try { raw = typeof headers?.get === 'function' ? headers.get('retry-after') : undefined } catch { raw = undefined }
+    }
+    let seconds
+    if (typeof raw === 'number') seconds = raw
+    else if (typeof raw === 'string' && /^\s*\d+\s*$/.test(raw)) seconds = Number(raw)
+    else if (typeof raw === 'string' && raw.trim()) {
+      const date = Date.parse(raw)
+      if (Number.isFinite(date)) seconds = (date - now) / 1000
+    }
+    if (!Number.isFinite(seconds) || seconds <= 0) return undefined
+    return Math.min(Math.ceil(seconds), MAX_WAIT_SECONDS)
+  }
+
+  static text(seconds, locale) {
+    const format = RetryWait.TEXT[locale] ?? RetryWait.TEXT.tr
+    return seconds < 120 ? format(seconds, 's') : format(Math.ceil(seconds / 60), 'm')
+  }
+}
+
 // The caller owns a dedicated Keycloak adapter. Secrets never enter the view model.
 export class Idpass {
   #client
@@ -15,8 +50,10 @@ export class Idpass {
   #signedOut = false
   #identity = null
   #session = 0
+  #clock
+  #waitTimer
 
-  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate}) {
+  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate, clock}) {
     const url = new URL(returnTo)
     if (url.username || url.password || url.hash || url.search ||
         !(url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === 'localhost'))) {
@@ -30,6 +67,11 @@ export class Idpass {
     this.#registration = registration
     this.#resetPassword = resetPassword
     this.#navigate = navigate
+    this.#clock = {
+      now: clock?.now ?? (() => Date.now()),
+      setTimeout: clock?.setTimeout ?? ((fn, ms) => globalThis.setTimeout(fn, ms)),
+      clearTimeout: clock?.clearTimeout ?? (id => globalThis.clearTimeout(id)),
+    }
     if (locale !== undefined) {
       const lang = typeof locale === 'string' && /^(tr|en)(-[a-z]{2})?$/i.test(locale) ? locale.slice(0,2).toLowerCase() : 'tr'
       this.#locale = lang
@@ -96,12 +138,13 @@ export class Idpass {
     return () => this.#listeners.delete(listener)
   }
 
-  #publish(status) {
+  #publish(status, extra) {
     if (this.#closed) return
     if (status !== 'authenticated') this.#identity = null
+    if (status !== 'throttled') this.#stopWait()
 
     if (status !== 'authenticated') this.#session++
-    this.#state = Object.freeze({status, authenticated: status === 'authenticated'})
+    this.#state = Object.freeze({status, authenticated: status === 'authenticated', ...extra})
     for (const listener of [...this.#listeners]) listener(this.#state)
   }
 
@@ -118,6 +161,27 @@ export class Idpass {
       throw new Error('Kimlik hizmeti başlatılamadı')
     })
     return this.#init.then(() => this.state)
+  }
+
+  #stopWait() {
+    if (this.#waitTimer === undefined) return
+    this.#clock.clearTimeout(this.#waitTimer)
+    this.#waitTimer = undefined
+  }
+
+  // Shows the wait in an accessible live region. When it ends, sign-in opens again.
+  #throttle(seconds) {
+    const retryAt = this.#clock.now() + seconds * 1000
+    this.#publish('throttled', {retryAfter: seconds, retryAt, announce: 'polite',
+      message: RetryWait.text(seconds, this.#locale)})
+    this.#waitTimer = this.#clock.setTimeout(() => {
+      this.#waitTimer = undefined
+      if (this.state.status === 'throttled' && this.state.retryAt === retryAt) this.#publish('guest')
+    }, seconds * 1000)
+  }
+
+  #waiting() {
+    return this.state.status === 'throttled' && this.#clock.now() < this.state.retryAt
   }
 
   // Keycloak ended the session, for example after the idle limit. Only a new login may continue.
@@ -150,12 +214,17 @@ export class Idpass {
           }
         }
         return this.state
-      } catch {
+      } catch (failure) {
         if (this.#pending?.promise !== promise || this.#closed) throw new Error('Oturum değişti')
         if (action === 'refresh' || action === 'authorize') {
           this.#client.clearToken?.()
           this.#expire()
           throw new Error('Yeniden giriş gerekli')
+        }
+        const wait = action === 'login' ? RetryWait.read(failure, this.#clock.now()) : undefined
+        if (wait !== undefined) {
+          this.#throttle(wait)
+          throw new Error('Yeniden denemeden önce bekleyin')
         }
         this.#publish('error')
         throw new Error('Kimlik işlemi tamamlanamadı')
@@ -197,6 +266,7 @@ export class Idpass {
   }
 
   login() {
+    if (!this.#closed && this.#waiting()) return Promise.reject(new Error('Yeniden denemeden önce bekleyin'))
     return this.#run('login', async () => {
       await this.#client.login(this.#entryOptions())
       if (this.#client.authenticated) this.#reauth = false
@@ -255,6 +325,7 @@ export class Idpass {
   isCurrent(ticket) { return ticket !== undefined && this.ticket() === ticket }
   close() {
     if (this.#closed) return
+    this.#stopWait()
     this.#closed = true
     this.#navigate = undefined
     this.#identity = null
