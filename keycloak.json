@@ -277,5 +277,6 @@
         "default.reference.value": "otp"
       }
     }
-  ]
+  ],
+  "passwordPolicy": "length(12) and maxLength(64) and notUsername and notEmail"
 }
