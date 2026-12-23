@@ -42,6 +42,7 @@ export class IdentityTokenVerifier {
   #kids = new Set()
   #pending = null
   #lastRefresh = -Infinity
+  #validUntil = -Infinity
   #listeners = new Set()
 
   // library: {jwtVerify, createLocalJWKSet} from the jose package.
@@ -109,7 +110,7 @@ export class IdentityTokenVerifier {
     this.#lastRefresh = this.#now()
     let jwks, keySet
     try {
-      const response = await fetchFn(this.certsUrl, {headers: {accept: 'application/json'}})
+      const response = await fetchFn(this.certsUrl, {redirect: 'error', headers: {accept: 'application/json'}})
       if (!response?.ok) throw new Error('certs')
       jwks = await response.json()
       if (!isPlainObject(jwks) || !Array.isArray(jwks.keys) || jwks.keys.length === 0) throw new Error('certs')
@@ -122,6 +123,7 @@ export class IdentityTokenVerifier {
     const added = [...next].filter(kid => !this.#kids.has(kid))
     const removed = [...this.#kids].filter(kid => !next.has(kid))
     const first = this.#keySet === null
+    this.#validUntil = this.#now() + 60_000
     this.#keySet = keySet
     this.#kids = next
     if (!first && (added.length > 0 || removed.length > 0)) {
@@ -134,7 +136,10 @@ export class IdentityTokenVerifier {
   }
 
   async #resolveKey(header, token) {
-    if (this.#keySet === null) await this.refresh()
+    if (this.#keySet === null || this.#now() >= this.#validUntil) {
+      if (!this.#pending && this.#now() - this.#lastRefresh < this.#cooldownMs) throw new Error(KEYS_UNAVAILABLE)
+      await this.refresh()
+    }
     const keySet = this.#keySet
     try {
       return await keySet(header, token)
@@ -169,10 +174,11 @@ export class IdentityTokenVerifier {
     if (!isPlainObject(payload) || payload.iss !== this.#issuer) throw new Error(INVALID)
     const audience = Array.isArray(payload.aud) ? payload.aud : [payload.aud]
     if (!audience.includes(this.#clientId)) throw new Error(INVALID)
-    if (audience.length > 1 && payload.azp !== this.#clientId) throw new Error(INVALID)
+    if ((audience.length > 1 || payload.azp !== undefined) && payload.azp !== this.#clientId) throw new Error(INVALID)
     if (typeof payload.sub !== 'string' || payload.sub === '') throw new Error(INVALID)
     if (nonce !== undefined && payload.nonce !== nonce) throw new Error(INVALID)
     const now = Math.floor(this.#now() / 1000)
+    if (payload.typ !== 'ID' || !Number.isFinite(payload.iat) || payload.iat > now) throw new Error(INVALID)
     if (!Number.isFinite(payload.exp) || payload.exp <= now) throw new Error(INVALID)
     return Object.freeze({issuer: this.#issuer, subject: payload.sub})
   }

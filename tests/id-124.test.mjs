@@ -62,7 +62,7 @@ class TrialProvider {
   async sign(key, claims) {
     const now = Math.floor(Date.now() / 1000)
     const head = json({alg: 'RS256', typ: 'JWT', kid: key.kid})
-    const body = json({iss: issuer, aud: clientId, azp: clientId, sub: 'user-124', iat: now, exp: now + 300, ...claims})
+    const body = json({typ: 'ID', iss: issuer, aud: clientId, azp: clientId, sub: 'user-124', iat: now, exp: now + 300, ...claims})
     const signature = await crypto.subtle.sign(RS256, key.pair.privateKey, new TextEncoder().encode(`${head}.${body}`))
     return `${head}.${body}.${b64(new Uint8Array(signature))}`
   }
@@ -142,5 +142,13 @@ test('ID-124 refresh is rate limited and other clients are rejected', async () =
 
   await assert.rejects(verifier.verify(await provider.sign(known, {aud: 'other-client'})), /Geçersiz kimlik yanıtı/)
   await assert.rejects(verifier.verify(await provider.sign(known, {nonce: 'a'}), {nonce: 'b'}), /Geçersiz kimlik yanıtı/)
+  for (const claims of [{azp: 'other'}, {typ: 'Bearer'}, {iat: null}]) {
+    await assert.rejects(verifier.verify(await provider.sign(known, claims)))
+  }
+  const valid = await provider.sign(known)
+  now += 61_000
+  provider.publish(unknown)
+  await assert.rejects(verifier.verify(valid))
+  assert.deepEqual(verifier.keyIds, ['unknown'])
   assert.throws(() => new IdentityTokenVerifier({issuer: 'http://id.example.test/realms/r', clientId, library: jose}))
 })
