@@ -697,6 +697,7 @@ export class MessageLimit {
 export {AccountClosureNotifier, KeycloakClosedAccountSessions, LogoutReceiver} from './logout.mjs'
 // Server side: verifies identity responses with the provider's current signing keys.
 export {IdentityTokenVerifier} from './keys.mjs'
+export {OrganizationClosures, KeycloakClosureDirectory} from './closures.mjs'
 
 // Maps provider failures to known view states. The provider's raw text never leaves this module.
 const GUEST_ERRORS = new Set(['login_required', 'interaction_required', 'consent_required', 'account_selection_required'])

@@ -62,16 +62,22 @@ export class KeycloakClosureDirectory {
   #realm
   #token
   #fetch
+  #enterprises
 
   // token() returns the service account access token. It is read for each request and never kept.
-  constructor({url, realm, token, fetch = globalThis.fetch} = {}) {
+  // enterprises: optional EnterpriseRegistry. A provider listed there has one fixed organization number,
+  // written by its hardcoded Keycloak mapper. That number decides the match, not the user's idp_tenant,
+  // because idp_tenant is rewritten at each sign-in and names only the last organization.
+  constructor({url, realm, token, fetch = globalThis.fetch, enterprises} = {}) {
     const base = trustedUrl(url, 'Geçersiz Keycloak adresi')
     if (!nonEmpty(realm) || realm === '.' || realm === '..') throw new TypeError('Geçersiz kimlik alanı')
     if (typeof token !== 'function' || typeof fetch !== 'function') throw new TypeError('Eksik Keycloak bağlantısı')
+    if (enterprises !== undefined && typeof enterprises?.organizationOf !== 'function') throw new TypeError('Geçersiz kurum kaydı')
     this.#base = base.href.replace(/\/+$/, '')
     this.#realm = realm
     this.#token = token
     this.#fetch = fetch
+    this.#enterprises = enterprises
   }
 
   async #call(method, path, {query, body} = {}) {
@@ -101,8 +107,12 @@ export class KeycloakClosureDirectory {
   // Returns 'closed', 'unlinked' or 'not-found'. An account of another organization counts as not found.
   // An account that also has its own sign-in (password, passkey) is the person's independent account:
   // only the organization link is removed, so its own sign-in and sessions stay.
+  // An account that is also linked to another provider (an employee of two organizations) keeps
+  // that link: only this organization's link is removed, so sign-in through the other one goes on.
   async close({provider, subject, organization}) {
     if (![provider, subject, organization].every(nonEmpty)) throw new TypeError('Geçersiz kapatma isteği')
+    const fixed = this.#enterprises?.organizationOf(provider)
+    if (fixed !== undefined && fixed !== organization) return 'not-found'
     const found = await this.#json('/users', {idpAlias: provider, idpUserId: subject, briefRepresentation: false})
     if (!Array.isArray(found)) throw new Error('Geçersiz kullanıcı yanıtı')
     let result = 'not-found'
@@ -115,14 +125,22 @@ export class KeycloakClosureDirectory {
         throw new Error('Geçersiz kullanıcı yanıtı')
       }
       const tenant = user.attributes?.idp_tenant
-      if (!Array.isArray(tenant) || tenant.length !== 1 || tenant[0] !== organization) continue
+      const named = Array.isArray(tenant) && tenant.length === 1 && tenant[0] === organization
+      if (fixed === undefined && !named) continue
+      const others = links.filter(link => nonEmpty(link?.identityProvider) && link.identityProvider !== provider)
       const credentials = await this.#json(path + '/credentials')
       if (!Array.isArray(credentials)) throw new Error('Geçersiz kullanıcı yanıtı')
-      if (credentials.length > 0) {
+      if (credentials.length > 0 || others.length > 0) {
         await this.#call('DELETE', path + '/federated-identity/' + encodeURIComponent(provider))
         const after = await this.#json(path + '/federated-identity')
         if (!Array.isArray(after) || after.some(link => link?.identityProvider === provider)) {
           throw new Error('Kurum bağlantısı kaldırılamadı')
+        }
+        // Tokens must not keep naming the organization that closed the link.
+        // The next sign-in through another provider writes its own organization again.
+        if (named && others.length > 0) {
+          const {idp_tenant: _, ...attributes} = user.attributes
+          await this.#call('PUT', path, {body: {...user, attributes}})
         }
         result = 'unlinked'
         continue
