@@ -37,6 +37,7 @@
   "eventsExpiration": 604800,
   "enabledEventTypes": [
     "LOGIN",
+    "LOGIN_ERROR",
     "REFRESH_TOKEN",
     "UPDATE_EMAIL",
     "SEND_VERIFY_EMAIL"
@@ -341,6 +342,17 @@
       "directAccessGrantsEnabled": false
     },
     {
+      "clientId": "idpass-closures",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false
+    },
+    {
       "clientId": "idpass-local-second",
       "enabled": true,
       "protocol": "openid-connect",
@@ -371,6 +383,18 @@
           "view-users"
         ]
       }
+    },
+    {
+      "username": "service-account-idpass-closures",
+      "enabled": true,
+      "serviceAccountClientId": "idpass-closures",
+      "clientRoles": {
+        "realm-management": [
+          "query-users",
+          "view-users",
+          "manage-users"
+        ]
+      }
     }
   ],
   "roles": {
@@ -378,6 +402,10 @@
       {
         "name": "idpass-admin",
         "description": "Yönetici. Girişte parola ve doğrulama uygulaması kodu gerekir."
+      },
+      {
+        "name": "idpass-org-auditor",
+        "description": "Kurum denetçisi. Yalnız kendi kurumunun giriş geçmişini görür."
       }
     ],
     "client": {
@@ -458,6 +486,13 @@
         },
         {
           "authenticatorFlow": true,
+          "flowAlias": "idpass organization second factor",
+          "requirement": "CONDITIONAL",
+          "priority": 25,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticatorFlow": true,
           "flowAlias": "idpass browser second step",
           "requirement": "CONDITIONAL",
           "priority": 30,
@@ -491,6 +526,39 @@
       ]
     },
     {
+      "alias": "idpass organization second factor",
+      "description": "Kurum kuralı ek doğrulama istiyorsa normal üyeden de kod istenir. Kurum, yalnız yöneticinin değiştirebildiği idp_tenant alanından okunur. Uygulama bağlı değilse önce bağlanır.",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "conditional-user-role",
+          "authenticatorConfig": "idpass not admin",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "conditional-user-attribute",
+          "authenticatorConfig": "idpass organization requires otp",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "auth-otp-form",
+          "authenticatorConfig": "idpass organization otp amr",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 30,
+          "userSetupAllowed": false
+        }
+      ]
+    },
+    {
       "alias": "idpass browser second step",
       "description": "Doğrulama kodu veya tek kullanımlık kurtarma kodu. Keycloak kullanılan kurtarma kodunu siler.",
       "providerId": "basic-flow",
@@ -510,6 +578,14 @@
           "authenticatorFlow": false,
           "requirement": "REQUIRED",
           "priority": 20,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "conditional-user-attribute",
+          "authenticatorConfig": "idpass organization without otp rule",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 25,
           "userSetupAllowed": false
         },
         {
@@ -583,6 +659,30 @@
     },
     {
       "alias": "idpass admin otp amr",
+      "config": {
+        "default.reference.value": "otp"
+      }
+    },
+    {
+      "alias": "idpass organization requires otp",
+      "config": {
+        "attribute_name": "idp_tenant",
+        "attribute_expected_value": "${IDPASS_SECOND_FACTOR_ORGANIZATIONS:(?!)}",
+        "regex": "true",
+        "not": "false"
+      }
+    },
+    {
+      "alias": "idpass organization without otp rule",
+      "config": {
+        "attribute_name": "idp_tenant",
+        "attribute_expected_value": "${IDPASS_SECOND_FACTOR_ORGANIZATIONS:(?!)}",
+        "regex": "true",
+        "not": "true"
+      }
+    },
+    {
+      "alias": "idpass organization otp amr",
       "config": {
         "default.reference.value": "otp"
       }

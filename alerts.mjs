@@ -89,6 +89,20 @@ export class KeycloakAdmin {
     return typeof info?.sub === 'string' && info.sub ? info.sub : null
   }
 
+  // Successful and failed sign-ins of the whole realm, newest first. Keycloak cannot filter by organization.
+  async signInEvents({first = 0, max = 100} = {}) {
+    if (!Number.isInteger(first) || first < 0 || !Number.isInteger(max) || max < 1) throw new TypeError('Geçersiz sayfa')
+    const events = await this.#get('/events', {type: ['LOGIN', 'LOGIN_ERROR'], first, max})
+    return Array.isArray(events) ? events : []
+  }
+
+  // Realm role names of one account, including roles from groups and composite roles.
+  async realmRoles(id) {
+    if (typeof id !== 'string' || !id) throw new TypeError('Geçersiz kullanıcı numarası')
+    const roles = await this.#get('/users/' + encodeURIComponent(id) + '/role-mappings/realm/composite')
+    return Array.isArray(roles) ? roles.map(role => role?.name).filter(name => typeof name === 'string') : []
+  }
+
   async user(id) { return this.#get('/users/' + encodeURIComponent(id)) }
 }
 

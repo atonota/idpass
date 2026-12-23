@@ -1,4 +1,5 @@
 import test from 'node:test'
+import {userAttributeCondition} from './support/keycloak-conditions.mjs'
 import assert from 'node:assert/strict'
 import {createHash, randomInt} from 'node:crypto'
 import {readFileSync} from 'node:fs'
@@ -49,6 +50,9 @@ function keycloakServer(users) {
       if (step.authenticator === 'conditional-user-role') {
         const config = configs.get(step.authenticatorConfig) ?? {}
         return Boolean(user.roles?.includes(config.condUserRole)) !== (config.negate === 'true')
+      }
+      if (step.authenticator === 'conditional-user-attribute') {
+        return userAttributeCondition(configs.get(step.authenticatorConfig) ?? {}, user)
       }
       throw new Error('Bilinmeyen koşul ' + step.authenticator)
     })) return null

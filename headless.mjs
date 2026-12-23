@@ -3,8 +3,9 @@ import {LoginTimings} from './timings.mjs'
 import {ProviderOutages} from './outages.mjs'
 import {LoginLimit} from './login-limit.mjs'
 import {RefreshRate} from './refresh-rate.mjs'
+import {SecondFactorPolicy} from './second-factor.mjs'
 import {GroupRoles} from './group-roles.mjs'
-export {LoginTimings, LoginLimit, RefreshRate, GroupRoles}
+export {LoginTimings, LoginLimit, RefreshRate, SecondFactorPolicy, GroupRoles}
 // Keycloak's required action that registers a passkey. The private key stays on the user's device.
 const PASSKEY_TYPE = 'webauthn-passwordless'
 const PASSKEY_ACTION = 'webauthn-register-passwordless'
@@ -926,6 +927,8 @@ export class Idpass {
   #users
   #tabs
   #channel = null
+  // Organization of the last verified sign-in. Tab events carry it, and only the same organization acts on them.
+  #eventScope = null
   #passwordChange = null
 
   #brokeredProvider
@@ -949,7 +952,7 @@ export class Idpass {
   #page
   #onVisible
   #cancelled = false
-  #adminRole
+  #secondFactor
   #groupRoles
   #roles = null
   #app
@@ -987,7 +990,7 @@ export class Idpass {
   #refreshingDepth = 0
   #refreshHookFired = false
 
-  constructor(client, {returnTo, desktop, extension, logoutReceiver, network, sessionStore, timings, refreshRate, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, loginLimit, clock, verificationCooldown = 60, identityProviders, outages, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin', groupRoles, verificationPolicy = VerificationPolicy.DEFAULT, now}) {
+  constructor(client, {returnTo, desktop, extension, logoutReceiver, network, sessionStore, timings, refreshRate, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, loginLimit, clock, verificationCooldown = 60, identityProviders, outages, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin', organizationPolicies = {}, groupRoles, verificationPolicy = VerificationPolicy.DEFAULT, now}) {
     if (theme !== undefined || tokens !== undefined) {
       throw new TypeError('Tema yapılandırması durumdan ayrı verilmelidir')
     }
@@ -1047,7 +1050,8 @@ export class Idpass {
     if (typeof adminRole !== 'string' || adminRole === '') throw new TypeError('Geçersiz yönetici rolü')
     const resolvedNow = now ?? clock?.now ?? (() => Date.now())
     if (typeof resolvedNow !== 'function') throw new TypeError('Geçersiz saat kaynağı')
-    this.#adminRole = adminRole
+    // Per-organization sign-in rule, for example {'<idp_tenant>': {secondFactor: true}}.
+    this.#secondFactor = new SecondFactorPolicy({adminRole, organizations: organizationPolicies})
     // Approved group-role pairs or live membership filter.
     if (groupRoles === undefined) {
       this.#groupRoles = undefined
@@ -1505,15 +1509,12 @@ export class Idpass {
     return Object.freeze(claims)
   }
 
-  // Login and app permission are separate checks. An admin token counts only after
-  // Keycloak reports both the password and the authenticator app code (RFC 8176 amr).
-  // Linking the app runs as a required action and does not add "otp", so that sign-in
-  // is refused and the next one must enter the password and a fresh code.
+  // Login and app permission are separate checks. An admin token, or a token of an organization
+  // whose policy asks for a second factor, counts only after Keycloak reports both the password
+  // and the authenticator app code (RFC 8176 amr). Linking the app runs as a required action and
+  // does not add "otp", so that sign-in is refused and the next one must enter the password and a fresh code.
   #secondFactorMet(access) {
-    const roles = access.realm_access?.roles
-    if (!Array.isArray(roles) || !roles.includes(this.#adminRole)) return true
-    const amr = Array.isArray(access.amr) ? access.amr : []
-    return amr.includes('pwd') && amr.includes('otp')
+    return this.#secondFactor.met(access)
   }
 
   #verificationClaims() {
@@ -1592,6 +1593,7 @@ export class Idpass {
       this.#identity = identity
       this.#sessionId = sid ?? null
       this.#lastIdentity = identity
+      this.#eventScope = identity.organization ?? null
       this.#shared = this.#captureDisclosure()
       this.#roles = this.#groupRoles?.resolve(this.#client.tokenParsed) ?? Object.freeze([])
       verifiedProfiles.set(this, this.#extractProfileClaims())
@@ -2994,9 +2996,15 @@ export class Idpass {
   }
 
   // Another tab of this application signed out. Its Keycloak session is already gone.
+  // Two organizations can share one device and one application. Each event names its organization,
+  // and a tab acts only on events of its own organization. An event without one is not organization-bound.
   #heard(data) {
-    if (this.#closed || !data || typeof data !== 'object' || Object.keys(data).length !== 2 ||
-        data.type !== 'idpass:state' || data.status !== 'guest') return
+    if (this.#closed || !data || typeof data !== 'object' || data.type !== 'idpass:state' || data.status !== 'guest') return
+    const keys = Object.keys(data).length
+    const scoped = Object.hasOwn(data, 'organization')
+    if (keys !== (scoped ? 3 : 2)) return
+    if (scoped && (typeof data.organization !== 'string' || data.organization === '')) return
+    if ((scoped ? data.organization : null) !== this.#eventScope) return
     if (this.#pending?.action === 'logout') return
     this.#signedOut = true
     this.#identity = null
@@ -3005,9 +3013,11 @@ export class Idpass {
     if (this.state.status !== 'guest') this.#publish('guest')
   }
 
-  // Sends only the state. Tokens and identity never leave this tab.
+  // Sends only the state and the organization. Tokens and identity never leave this tab.
   #announce() {
-    try { this.#channel?.postMessage({type: 'idpass:state', status: 'guest'}) } catch {}
+    const message = {type: 'idpass:state', status: 'guest'}
+    if (this.#eventScope !== null) message.organization = this.#eventScope
+    try { this.#channel?.postMessage(message) } catch {}
   }
 
   // A requested address is used only when it exactly matches a registered one. Anything else goes home.

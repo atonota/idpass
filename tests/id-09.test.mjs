@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {createHmac, randomBytes} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import {Idpass} from '@atonota/idpass'
+import {userAttributeCondition} from './support/keycloak-conditions.mjs'
 
 const realm = JSON.parse(readFileSync(new URL('../keycloak.json', import.meta.url), 'utf8'))
 const issuer = 'http://localhost:8080/realms/idpass-local'
@@ -27,6 +28,7 @@ function keycloakServer(users) {
     const config = configs.get(step.authenticatorConfig) ?? {}
     if (step.authenticator === 'conditional-user-configured') return Boolean(user.secret)
     if (step.authenticator === 'conditional-user-role') return user.roles.includes(config.condUserRole) !== (config.negate === 'true')
+    if (step.authenticator === 'conditional-user-attribute') return userAttributeCondition(config, user)
     throw new Error('Bilinmeyen koşul ' + step.authenticator)
   }
   const run = (step, user, input, amr, actions) => {
