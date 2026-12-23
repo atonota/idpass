@@ -160,7 +160,28 @@ Başka kurumların hesapları ve bağımsız hesaplar değişmez. Aynı bildirim
 Keycloak yanıt vermezse alıcı 503 yanıtı verir. Kurum bildirimi sonra yeniden gönderir.
 Hizmet hesabı `idpass-closures` istemcisidir. Bu hesap yalnız kullanıcı arama, görme ve yönetme yetkisi taşır.
 İstemci sırrı Keycloak'ta durur ve depoya yazılmaz. Alıcı jetonu, parolayı ve kişisel bilgiyi günlüğe yazmaz.
+## Kurum gruplarına bağlı roller
 
+Keycloak, rolü kullanıcıya grup üyeliğiyle verir.
+Onaylı grup ve rol çiftleri `keycloak.json` dosyasındadır.
+Deneme kurumunda tek çift vardır: `/deneme-kurumu/okuyucular` grubu `okuma` rolünü alır.
+`/deneme-kurumu/genel` grubunun rolü yoktur.
+
+```js
+import {Idpass, GroupRoles} from '@atonota/idpass'
+const auth = new Idpass(adapter, {
+  returnTo:'http://localhost:5173/',
+  groupRoles:new GroupRoles({'/deneme-kurumu/okuyucular':['okuma']}),
+})
+```
+
+Keycloak, erişim jetonuna `idpass_groups` ve `idpass_roles` alanlarını yazar.
+İstemci bir rolü yalnız iki koşulda iletir. Jetonda onaylı grup ve o grubun rolü birlikte bulunmalıdır.
+Uygulama onaylı çiftlerin rollerini `auth.approvedRoles` ile okur.
+`await auth.roles()` çağrısı çiftler tanımlıysa aynı listeyi döndürür.
+Diğer durumlarda bu çağrı mevcut alan rollerini ve varsa üyelik denetimini korur. Girişte rol yoksa değer boş listedir. Giriş yoksa değer `null` olur.
+Yönetici çalışanı gruba ekleyebilir. Bu durumda `auth.refresh()` yeni rolü getirir.
+Rol yalnız kimlik bilgisidir. Uygulama içi veri yetkisini uygulama kendisi verir.
 ## Dönüş adresi
 
 Keycloak girişten sonra adrese tek kullanımlık değerler ekler. Örneğin yetki kodu `code` ve `state` değerleriyle gelir.
@@ -534,6 +555,12 @@ Keycloak hesap ekranı da aynı kurulum seçeneğini gösterir.
 Keycloak üzerinde ortak çıkışa katılan uygulamaların arka kanal çıkış adresini (`backchannel.logout.url`) kaydedin ve `backchannel.logout.session.required` ayarını açık tutun.
 Her uygulamada `LogoutReceiver.forClient(realm, clientId, {authServerUrl})` veya `new LogoutReceiver({issuer, clientId, logoutUrl})` ile ayrı bir alıcı oluşturun ve `new Idpass(adapter, {returnTo, logoutReceiver})` ile istemciye bağlayın.
 Alıcı Keycloak `certs` uç noktasındaki anahtarlarla `logout_token` imzasını, hedef uygulamayı ve oturum kimliğini doğrular; yalnız aynı oturuma katılan uygulamaların ilgili kullanıcı oturumunu kapatır, başka kullanıcının oturumuna dokunmaz ve oturum anahtarlarını günlüğe yazmaz.
+
+### Kapatılan hesabın oturumlarını uygulamalara bildirme
+
+Bir hesap kapatıldığında (`enabled: false`), `@atonota/idpass/logout` (veya `@atonota/idpass`) yolundan `KeycloakClosedAccountSessions` ve `AccountClosureNotifier` sınıflarını kullanın.
+`KeycloakClosedAccountSessions` kapatılan hesabı ve ona bağlı açık oturumları Keycloak yönetim uç noktasından (`view-users` yetkili hizmet anahtarıyla) okur.
+`AccountClosureNotifier.forRealm(realm, {authServerUrl, sessions, signingKey})` yalnız kapatılan hesabın katıldığı hedef uygulamalara ve kendi kurum sınırına (`idp_tenant`) uyan alıcılara o uygulamanın kendi `logout_token` çıkış bildirimini tek seferde gönderir; başka kurumun uygulamasına bildirim göndermez, başarısız bildirimi yeniden denemez ve belirteç veya oturum anahtarını günlüğe yazmaz.
 
 ## Tüm cihazlardan çıkış
 

@@ -135,3 +135,17 @@ test('ID-41 oturum yokken rol iletilmez ve geçersiz grup ayarı reddedilir', as
   assert.throws(() => new Idpass(scenario.realm.createAdapter('x'), {returnTo, groupRoles: {}}), TypeError)
   scenario.auth.close()
 })
+
+test('Grup ayarı yokken roles() doğrudan verilen rolleri korur', async () => {
+  const realm = new Id41Realm()
+  realm.direct.set('direct-user', ['id41-report'])
+  const auth = new Idpass(realm.createAdapter('direct-user'), {returnTo})
+  try {
+    await auth.start()
+    assert.equal(await auth.roles(), null)
+    await auth.login()
+    assert.deepEqual(await auth.roles(), ['id41-report'])
+  } finally {
+    auth.close()
+  }
+})
