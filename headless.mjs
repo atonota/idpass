@@ -202,6 +202,26 @@ export class Idpass {
       if (this.#client.authenticated) this.#reauth = false
     })
   }
+  // Keycloak shows its own account chooser. Only a newly issued token counts as a new choice.
+  // A cancelled or failed choice keeps the old session, but the call reports no selection.
+  switchAccount() {
+    let selected = false
+    return this.#run('switchAccount', async () => {
+      const client = this.#client
+      const token = client.token, parsed = client.tokenParsed
+      try {
+        await client.login({...this.#baseOptions(), prompt: 'select_account'})
+      } catch {
+        return
+      }
+      selected = client.authenticated === true && (client.token !== token || client.tokenParsed !== parsed)
+      if (selected) this.#reauth = false
+    }).then(state => {
+      if (!selected || !state.authenticated) throw new Error('Hesap seçilmedi')
+      this.#signedOut = false
+      return state
+    })
+  }
   register() {
     if (!this.#registration) return Promise.reject(new Error('Kayıt kapalı'))
     return this.#run('register', () => this.#client.register(this.#entryOptions()))

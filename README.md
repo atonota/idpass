@@ -21,7 +21,7 @@ const adapter = new Keycloak({url:'http://localhost:8080', realm:'idpass-local',
 const auth = new Idpass(adapter, {returnTo:'http://localhost:5173/'})
 const unsubscribe = auth.subscribe(state => console.log(state.status))
 await auth.start()
-// auth.login(), auth.register(), auth.resetPassword(), auth.refresh(), auth.logout()
+// auth.login(), auth.register(), auth.switchAccount(), auth.resetPassword(), auth.refresh(), auth.logout()
 // Korunan her işlemden önce: await auth.authorize()
 // unsubscribe(), auth.close()
 ```
@@ -44,6 +44,15 @@ Kullanıcı parolasını Keycloak ekranında belirler.
 Aynı adresle yeni kayıt gelirse Keycloak hesap açmaz.
 
 Oturum 5 dakika boş kalırsa Keycloak oturumu kapatır. Korunan işlemden önce `auth.authorize()` çağırın. Bu çağrı oturumu sunucuda yeniler ve boş kalma süresini sıfırlar. Süre dolduysa çağrı "Yeniden giriş gerekli" hatası verir. O zaman `auth.login()` çağırın. İstemci yeni girişte kullanıcıdan yeniden doğrulama ister. Toplam oturum süresi Keycloak varsayılanında kalır.
+
+## Hesap değiştirme
+
+Kullanıcı başka bir hesaba geçmek isterse `auth.switchAccount()` çağırın.
+İstemci kullanıcıyı Keycloak'ın hesap seçme ekranına gönderir.
+Hesabı Keycloak seçtirir. İstemci parola almaz.
+Kullanıcı bir hesap seçerse oturum o hesapla sürer.
+Kullanıcı seçimi iptal ederse çağrı "Hesap seçilmedi" hatası verir.
+Bu durumda eski oturum sürer. Eski hesap yeni seçim sayılmaz.
 
 ## Parola sıfırlama
 
