@@ -532,6 +532,52 @@
   font-weight: var(--at-font-weight-md);
 }
 
+/* Parola kuralları (ID-76). Liste parola alanının altında durur.
+   Durum renkle birlikte "Sağlandı" ya da "Eksik" yazısıyla da görünür. */
+.at-html .at-c-password-rules {
+  margin-block-start: var(--at-space-xs);
+}
+
+.at-html .at-c-password-rules__title {
+  color: var(--at-color-text);
+  font-size: var(--at-font-min);
+  font-weight: var(--at-font-weight-md);
+  line-height: var(--at-line-height);
+  margin: 0 0 var(--at-space-xxs);
+}
+
+.at-html .at-c-password-rules__list {
+  display: grid;
+  gap: var(--at-space-xxs);
+  list-style: disc;
+  margin: 0;
+  padding-inline-start: var(--at-space-lg);
+}
+
+.at-html .at-c-password-rules__item {
+  color: var(--at-color-text-quiet);
+  font-size: var(--at-font-min);
+  line-height: var(--at-line-height);
+  overflow-wrap: break-word;
+}
+
+.at-html .at-c-password-rules__state:not(:empty) {
+  font-weight: var(--at-font-weight-md);
+  margin-inline-start: var(--at-space-xs);
+}
+
+.at-html .at-c-password-rules__item[data-at-state="met"] .at-c-password-rules__state {
+  color: var(--at-color-ok);
+}
+
+.at-html .at-c-password-rules__item[data-at-state="missing"] {
+  color: var(--at-color-text);
+}
+
+.at-html .at-c-password-rules__item[data-at-state="missing"] .at-c-password-rules__state {
+  color: var(--at-color-error);
+}
+
 .at-html label.at-c-check {
   align-content: center;
   align-items: center;

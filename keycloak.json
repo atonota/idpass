@@ -25,6 +25,7 @@
   },
   "resetPasswordAllowed": true,
   "bruteForceProtected": true,
+  "passwordPolicy": "length(12) and maxLength(64) and notUsername and notEmail",
   "components": {
     "org.keycloak.userprofile.UserProfileProvider": [
       {
