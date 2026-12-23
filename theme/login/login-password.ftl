@@ -15,7 +15,8 @@
     <#elseif section = "form">
         <div id="at-form">
             <div id="at-form-wrapper">
-                <form id="at-form-login" class="${properties.kcFormClass!}" onsubmit="login.disabled = true; return true;" action="${url.loginAction}" method="post">
+                <form id="at-form-login" class="${properties.kcFormClass!}" action="${url.loginAction}" method="post" novalidate="novalidate"
+                      data-at-required="password" data-at-empty-password="${msg("atEmptyPassword")}">
                     <@account.usernameField/>
                     <@field.password name="password" label=msg("password") forgotPassword=realm.resetPasswordAllowed autofocus=true autocomplete="current-password" />
                     <@buttons.loginButton />
