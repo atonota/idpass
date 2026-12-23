@@ -37,6 +37,7 @@
   "eventsExpiration": 604800,
   "enabledEventTypes": [
     "LOGIN",
+    "LOGIN_ERROR",
     "REFRESH_TOKEN",
     "UPDATE_EMAIL",
     "SEND_VERIFY_EMAIL"
@@ -348,6 +349,10 @@
       {
         "name": "idpass-admin",
         "description": "Yönetici. Girişte parola ve doğrulama uygulaması kodu gerekir."
+      },
+      {
+        "name": "idpass-org-auditor",
+        "description": "Kurum denetçisi. Yalnız kendi kurumunun giriş geçmişini görür."
       }
     ]
   },

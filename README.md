@@ -772,6 +772,19 @@ Sunucu yalnız bu hesabın `LOGIN` olaylarını döndürür. Adresteki `user` de
 Her kayıtta yalnız zaman ve kısa cihaz adı bulunur. Örneğin "23 Aralık 2026 Çarşamba 14:05" ve "Chrome, Windows".
 IP adresi, oturum numarası ve anahtar yanıtta yer almaz.
 
+## Kurum giriş geçmişi
+
+Kurum denetçisi kendi kurumunun girişlerini görebilir. Bu iş de sunucuda çalışır.
+Aynı yoldan `OrganizationLoginHistory` ve `organizationHistoryHandler` alın.
+Denetçi hesabında `idpass-org-auditor` rolü bulunmalıdır.
+Kurum, Keycloak kullanıcı kaydındaki `idp_tenant` değeridir.
+Sunucu kurumu denetçinin kendi kaydından okur. Adresteki kurum değeri dikkate alınmaz.
+Keycloak başarısız girişleri yalnız `LOGIN_ERROR` olayı açıksa kaydeder. Bu olay `keycloak.json` içinde açıktır.
+Hizmet hesabı `view-events` ve `view-users` yetkisini kullanır.
+Her kayıtta kurum, zaman, uygulama ve sonuç bulunur. Sonuç `success` ya da `failure` olur.
+Kullanıcı adı, IP adresi, parola, doğrulama kodu ve oturum anahtarı yanıtta yer almaz.
+Rolü olmayan hesap 403 yanıtı alır. Bu durumda sunucu olayları hiç okumaz.
+
 ## Tanınan cihazı unutma
 
 Keycloak, açık oturumu olan tarayıcıyı tanır. Bu tarayıcı yeniden girişte parola sormaz.
