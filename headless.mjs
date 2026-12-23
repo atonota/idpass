@@ -13,6 +13,8 @@ export class Idpass {
 
   #identity = null
 
+  #session = 0
+
   constructor(client, {returnTo, registration = true, locale}) {
     const url = new URL(returnTo)
     if (url.username || url.password || url.hash || url.search ||
@@ -80,6 +82,8 @@ export class Idpass {
   #publish(status) {
     if (this.#closed) return
     if (status !== 'authenticated') this.#identity = null
+
+    if (status !== 'authenticated' && status !== 'refresh') this.#session++
     this.#state = Object.freeze({status, authenticated: status === 'authenticated'})
     for (const listener of [...this.#listeners]) listener(this.#state)
   }
@@ -156,18 +160,79 @@ export class Idpass {
     if (!this.#registration) return Promise.reject(new Error('Kayıt kapalı'))
     return this.#run('register', () => this.#client.register(this.#entryOptions()))
   }
-  logout() { return this.#run('logout', () => this.#client.logout({redirectUri: this.#returnTo})) }
   refresh() { return this.#renew('refresh', 30) }
   // Call before every protected action. The forced refresh lets Keycloak check and reset its idle limit.
   authorize() {
     if (!this.#reauth && !this.#client.authenticated) return Promise.reject(new Error('Giriş gerekli'))
     return this.#renew('authorize', -1)
   }
+
+  // Ends only this device's Keycloak session via the registered post-logout address.
+  logout() {
+    return this.#run('logout', async () => {
+      this.#session++
+      try {
+        await this.#client.logout({redirectUri: this.#returnTo})
+      } finally {
+        this.#client.clearToken?.()
+      }
+    })
+  }
+
+  // Opaque marker for the current sign-in. It changes when the session ends.
+  ticket() { return this.state.authenticated ? this.#session : undefined }
+  isCurrent(ticket) { return ticket !== undefined && this.ticket() === ticket }
   close() {
     this.#closed = true
     this.#identity = null
     this.#state = Object.freeze({status: 'closed', authenticated: false})
     this.#listeners.clear()
     for (const key of ['onAuthLogout','onAuthRefreshError','onTokenExpired']) this.#client[key] = undefined
+  }
+}
+
+// Holds a protected page's content only while the session that loaded it is live.
+export class ProtectedPage {
+  #auth
+  #load
+  #content = null
+  #listeners = new Set()
+
+  constructor(auth, load) {
+    this.#auth = auth
+    this.#load = load
+    auth.subscribe(state => { if (!state.authenticated) this.clear() })
+  }
+
+  get content() { return this.#content }
+
+  subscribe(listener) {
+    this.#listeners.add(listener)
+    listener(this.#content)
+    return () => this.#listeners.delete(listener)
+  }
+
+  clear() {
+    if (this.#content === null) return
+    this.#content = null
+    for (const listener of [...this.#listeners]) listener(null)
+  }
+
+  async open() {
+    await this.#auth.start()
+    const ticket = this.#auth.ticket()
+    if (ticket === undefined) {
+      this.clear()
+      await this.#auth.login()
+      return null
+    }
+    const content = await this.#load()
+    if (!this.#auth.isCurrent(ticket)) {
+      this.clear()
+      return null
+    }
+    this.#content = content
+    for (const listener of [...this.#listeners]) listener(content)
+    return content
   }
 }
