@@ -24,6 +24,7 @@
     "starttls": "false"
   },
   "resetPasswordAllowed": true,
+  "eventsListeners": ["jboss-logging", "idpass-session-reset"],
   "bruteForceProtected": true,
   "components": {
     "org.keycloak.userprofile.UserProfileProvider": [

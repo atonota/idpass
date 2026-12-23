@@ -51,6 +51,7 @@ Oturum 5 dakika boş kalırsa Keycloak oturumu kapatır. Korunan işlemden önce
 İstemci e-posta ya da parola almaz; kullanıcıyı Keycloak `forgot-credentials` akışına (`login-reset-password.ftl`) yönlendirir.
 Keycloak kayıtlı ve kayıtsız adres başvurularına aynı yansız yanıtı gösterir.
 Süreli sıfırlama bağlantısı (15 dakika) yalnız kayıtlı adrese gönderilir. E-posta ile parola gönderilmez.
+Parola yenileme başarıyla tamamlanınca `idpass-session-reset` olay dinleyicisi yalnız ilgili hesabın önceki oturumlarını kapatır. İkinci bir cihazdan korunan sayfa tekrar istendiğinde içerik temizlenir ve istemci yeni giriş (`prompt: 'login'`) ister. Başarısız yenilemeler veya başka hesapların oturumları etkilenmez.
 
 ## Yerel deneme
 
