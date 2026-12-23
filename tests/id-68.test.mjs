@@ -115,7 +115,7 @@ test('ID-68-A zaman aşımına uğramış form yeni işlem başlatabilir', async
   app.subscribe(state => seen.push(state.status))
   const state = await app.start()
 
-  assert.deepEqual(state, {status: 'expired', authenticated: false})
+  assert.deepEqual(state, {status: 'expired', authenticated: false, reason: 'session-expired', relogin: true})
   assert.equal(seen.includes('error'), false, 'a timed-out form is not a service failure')
   await assert.rejects(app.authorize(), {message: 'Yeniden giriş gerekli'})
 
@@ -148,7 +148,7 @@ test('ID-68-B eski form verisinin gönderilmesi önceki isteği yeniden oynatmaz
 
   const client = keycloak.adapter({...oldCallback})
   const app = new Idpass(client, {returnTo})
-  assert.deepEqual(await app.start(), {status: 'expired', authenticated: false})
+  assert.deepEqual(await app.start(), {status: 'expired', authenticated: false, reason: 'session-expired', relogin: true})
   assert.equal(app.identity, null)
   assert.equal(client.authenticated, false)
   assert.equal(keycloak.flows.get(oldState).used, true)

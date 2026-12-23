@@ -651,9 +651,9 @@ export class Idpass {
           this.#callbackFailed = true
         }
       },
-      onAuthLogout: () => this.#publish('guest'),
-      onAuthRefreshError: () => this.#expire(),
-      onTokenExpired: () => this.#publish('expired'),
+      onAuthLogout: () => this.#end('signed-out'),
+      onAuthRefreshError: () => this.#end('session-expired'),
+      onTokenExpired: () => this.#end('token-expired'),
       // keycloak-js reports the application initiated action result after the redirect back.
       onActionUpdate: (status, action) => {
         if (!this.#closed && (action === undefined || action === 'UPDATE_PASSWORD')) {
@@ -943,7 +943,11 @@ export class Idpass {
       verifiedProfiles.delete(this)
       this.#session++
     }
-    this.#state = Object.freeze({status, authenticated: status === 'authenticated', ...extra})
+    const reason = typeof extra === 'string' ? extra : undefined
+    const state = {status, authenticated: status === 'authenticated', ...(reason ? {} : extra)}
+    // relogin tells the client that only a new login continues. A token-only expiry can still refresh.
+    if (reason) Object.assign(state, {reason, relogin: reason !== 'token-expired'})
+    this.#state = Object.freeze(state)
     for (const listener of [...this.#listeners]) listener(this.#state)
   }
 
@@ -1028,10 +1032,23 @@ export class Idpass {
     } catch {}
   }
 
-  // Keycloak ended the session, for example after the idle limit. Only a new login may continue.
-  #expire() {
-    this.#reauth = true
-    this.#publish('expired')
+  // Turns a Keycloak session event into local state. Each end reaches subscribers once.
+  // Reasons: 'token-expired' (refresh may renew), 'session-expired' (idle limit or failed refresh)
+  // and 'signed-out' (Keycloak reported a logout for a live session).
+  #expire() { this.#end('session-expired') }
+
+  #end(reason) {
+    if (this.#closed) return
+    const state = this.#state
+    if (reason === 'signed-out') {
+      const live = state.authenticated || state.status === 'unverified' ||
+        (state.status === 'expired' && state.reason === 'token-expired')
+      if (live) this.#publish('guest', reason)
+      return
+    }
+    if (reason === 'session-expired') this.#reauth = true
+    if (state.status === 'expired' && (state.reason === reason || state.reason === 'session-expired')) return
+    this.#publish('expired', reason)
   }
 
   #run(action, call) {
@@ -1066,7 +1083,7 @@ export class Idpass {
         if (action === 'checkEmail') throw new Error('E-posta durumu okunamadı')
         if (action === 'refresh' || action === 'authorize') {
           this.#dropToken()
-          this.#expire()
+          this.#end('session-expired')
           throw new Error('Yeniden giriş gerekli')
         }
         if (action === 'registerPasskey') throw new Error('Geçiş anahtarı kaydedilemedi')
@@ -1767,7 +1784,7 @@ export class Idpass {
       try { this.#client.clearToken?.() } catch {}
       this.#publish('guest')
     } else {
-      this.#expire()
+      this.#end('session-expired')
     }
     return true
   }

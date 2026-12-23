@@ -169,6 +169,17 @@ Sayfadaki ilk seçenek girişi baştan başlatır.
 Uygulamaya hatalı dönüş gelirse `auth.start()` durumu `expired` yapar.
 Bu durumda `auth.login()` çağırın. İstemci yeni bir giriş akışı açar.
 Eski dönüş adresi veya eski kod yeniden kullanılmaz.
+## Oturum bitişi
+
+İstemci Keycloak oturum olaylarını yerel duruma çevirir. Aboneler bitiş nedenini durumdan okur.
+Durumda `reason` ve `relogin` alanları bulunur. Bu iki alan yalnız oturum bitince eklenir.
+
+- Oturum bitince neden `session-expired` olur. Durum `expired` olur. `relogin` değeri `true` olur. Bu durumda `auth.login()` çağırın.
+- Yalnız erişim anahtarının süresi dolarsa neden `token-expired` olur. `relogin` değeri `false` olur. Bu durumda `auth.authorize()` oturumu yenileyebilir.
+- Keycloak açık oturumun kapandığını bildirirse neden `signed-out` olur. Durum `guest` olur. `relogin` değeri `true` olur.
+
+Keycloak aynı bitişi birden çok kez bildirebilir. İstemci her bitişi abonelere bir kez iletir.
+Durum parola, anahtar veya kullanıcı numarası taşımaz.
 
 ## Hatalı giriş sınırı
 

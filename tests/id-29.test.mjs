@@ -59,7 +59,7 @@ test('id-29.test.mjs#iki: boş kalan oturum yeni giriş olmadan yenilenmez', asy
   const app = await open(client)
   server.now = 5 * minute + 1
   await assert.rejects(app.authorize(), {message: 'Yeniden giriş gerekli'})
-  assert.deepEqual(app.state, {status: 'expired', authenticated: false})
+  assert.deepEqual(app.state, {status: 'expired', authenticated: false, reason: 'session-expired', relogin: true})
   await assert.rejects(app.refresh(), {message: 'Yeniden giriş gerekli'})
   await assert.rejects(app.authorize(), {message: 'Yeniden giriş gerekli'})
   assert.equal(client.refreshes, 1)
