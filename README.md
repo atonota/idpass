@@ -128,6 +128,39 @@ Kiracıya konuk olarak eklenen kişi o kiracının numarasıyla gelir. Microsoft
 Hesap, Keycloak'ın kalıcı kullanıcı numarasıyla eşleşir. Aynı e-postalı başka hesap varsa Keycloak yeni hesap açmaz.
 Kiracı numarası `IDPASS_MICROSOFT_TENANT_ID`, uygulama numarası `IDPASS_MICROSOFT_CLIENT_ID` ortam değişkeninden gelir.
 Uygulama sırrı Keycloak kasasında `idpass_microsoft_client_secret` adıyla durur. Sır depoya yazılmaz.
+## Kurumsal kimliği kapatma
+
+Kurum bir kişinin kurumsal kimliğini kapatabilir. Kurum bunu imzalı bir bildirimle haber verir.
+Bildirim bir güvenlik olayı jetonudur (RFC 8417). Kurum jetonu `application/secevent+jwt` türüyle gönderir (RFC 8935).
+Olay türü `account-disabled` ya da `account-purged` olur. Konu biçimi `complex` olur.
+Konu, kişinin `iss_sub` kimliğini ve kurumun `opaque` numarasını taşır.
+
+```js
+import {OrganizationClosures, KeycloakClosureDirectory} from '@atonota/idpass/closures'
+
+const closures = new OrganizationClosures({
+  directory: new KeycloakClosureDirectory({url, realm, token: hizmetJetonu}),
+  sources: [{
+    provider: 'microsoft',
+    organization: '<kiracı numarası>',
+    issuer: 'https://login.microsoftonline.com/<kiracı numarası>/v2.0',
+    audience: '<bildirim adresi>',
+    verify: (token, {issuer, audience, maxTokenAge}) => jwtVerify(token, kurumAnahtarlari, {issuer, audience, maxTokenAge}),
+  }],
+})
+const yanit = await closures.handle(istek)
+```
+
+Alıcı önce bildirimi denetler. İmza, yayıncı, alıcı adresi, süre ve kurum numarası uymalıdır.
+Bildirim denetimden geçmezse alıcı 400 yanıtı verir. Bu durumda alıcı Keycloak'a hiç istek göndermez.
+Bildirim geçerliyse alıcı Keycloak'ta yalnız bir hesabı arar. Bu hesap kurumsal kimliğe bağlıdır ve `idp_tenant` değeri aynı kurumdur.
+Hesabın kendi parolası ya da geçiş anahtarı yoksa alıcı hesabı kapatır. Keycloak hesabın açık oturumlarını da sonlandırır.
+Hesabın kendi giriş yöntemi varsa bu hesap kişinin bağımsız hesabıdır. Alıcı bu durumda yalnız kurum bağlantısını kaldırır.
+Başka kurumların hesapları ve bağımsız hesaplar değişmez. Aynı bildirim ikinci kez gelirse alıcı yeni işlem yapmaz.
+Keycloak yanıt vermezse alıcı 503 yanıtı verir. Kurum bildirimi sonra yeniden gönderir.
+Hizmet hesabı `idpass-closures` istemcisidir. Bu hesap yalnız kullanıcı arama, görme ve yönetme yetkisi taşır.
+İstemci sırrı Keycloak'ta durur ve depoya yazılmaz. Alıcı jetonu, parolayı ve kişisel bilgiyi günlüğe yazmaz.
+
 ## Dönüş adresi
 
 Keycloak girişten sonra adrese tek kullanımlık değerler ekler. Örneğin yetki kodu `code` ve `state` değerleriyle gelir.
