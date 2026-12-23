@@ -1212,6 +1212,16 @@ export class Idpass {
     return this.#run('regenerateRecoveryCodes', () =>
       this.#client.login({...this.#baseOptions(), action: 'CONFIGURE_RECOVERY_AUTHN_CODES', prompt: 'login'}))
   }
+
+  // Opens Keycloak's own authenticator app setup page (application initiated action CONFIGURE_TOTP).
+  // Keycloak saves the method only after the first valid code. Closing or cancelling adds nothing.
+  // The secret and the codes stay in Keycloak and never reach this client or its view state.
+  configureAuthenticator() {
+    if (!this.state.authenticated) return Promise.reject(new Error('Giriş gerekli'))
+    this.#action = null
+    return this.#run('configureAuthenticator', () =>
+      this.#client.login({...this.#baseOptions(), action: 'CONFIGURE_TOTP'}))
+  }
   refresh() { return this.#renew('refresh', 30) }
   // Call before every protected action. The forced refresh lets Keycloak check and reset its idle limit.
   authorize() {

@@ -272,6 +272,19 @@ Kapanan cihaz bir sonraki korunan işlemde yeniden giriş ister.
 Bu cihazdan çıkmak için `auth.logout()` kullanın.
 Parola değişikliği zorunlu değildir.
 Testte istek işlevini `fetch` seçeneğiyle verin.
+## Doğrulama uygulaması
+
+Üye giriş yaptıktan sonra `auth.configureAuthenticator()` çağırın.
+Bu çağrı Keycloak'un kendi kurulum sayfasını açar.
+Üye uygulamayı bağlar ve üretilen kodu girer.
+Keycloak yöntemi ancak ilk geçerli koddan sonra kaydeder.
+Sonraki girişte Keycloak bu uygulamanın kodunu ister.
+Üye sayfayı kapatırsa hesaba yeni yöntem eklenmez.
+Üye "İptal" düğmesine basarsa da yöntem eklenmez.
+Dönüşte `auth.lastAction` değeri sonucu gösterir.
+Örneğin `{action: 'CONFIGURE_TOTP', status: 'cancelled'}` döner.
+Gizli anahtar ve kodlar uygulamaya gelmez.
+Keycloak hesap ekranı da aynı kurulum seçeneğini gösterir.
 
 ## Adres değişikliği uyarısı
 
