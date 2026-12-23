@@ -909,3 +909,47 @@ Rapordaki `withinTarget` değeri hedef sürede biten başarılı girişlerin say
 `UserProfile` arayüz modelini `KeycloakAccountGateway` üzerinden Keycloak Hesap API'sinden (`/realms/<alan>/account`) ayırır.
 `auth.allowedProfileFields` yalnız izinli hesap alanlarını (`firstName`, `lastName`, `displayName`, `email`), `auth.editableProfileFields` ise düzenlenebilir ad alanlarını (`firstName`, `lastName`, `displayName`) sunar.
 `await auth.loadProfile()` ve `await auth.updateProfile({displayName: 'Yeni Ad'})` (veya `{firstName, lastName}`) çağrıları oturumu `authorize()` ile doğrular, izin dışı alanları (`role`, `roles`, `password` vb.) reddeder ve ad değişikliğini sağlayıcıdan yeniden okuyarak doğrular. Oturum kapanınca `auth.profile` temizlenir.
+
+## Giriş sınırı her uygulama için ayrıdır
+
+İstemci giriş başlangıçlarını uygulamaya göre sayar. Her Keycloak istemcisinin kendi sayacı vardır.
+
+1. Sınırı `loginLimit: {max, windowSeconds}` seçeneğiyle verin.
+2. Örneğin `{max: 10, windowSeconds: 60}` bir dakikada 10 giriş demektir.
+3. İsterseniz `new LoginLimit(...)` ile tek bir sayaç açın. Bu sayacı birden çok istemciye verin.
+
+Bir uygulamanın sınırı dolunca öteki uygulamanın girişi sürer. Sınırı dolan uygulama Keycloak sayfasını açmaz. Durum `throttled` olur.
+
+İstemci bekleme bilgisini iki yerde verir. Durumdaki `retryAfter` bekleme süresidir ve saniye cinsindendir. `retryAt` girişin yeniden açılacağı andır. Reddedilen sözün hatasında da `retryAfter` bulunur. Süre bitince durum `guest` olur.
+
+Sayaç yalnız zaman bilgisini tarayıcı deposunda tutar. Hesap, parola ve oturum anahtarı sayaca girmez. Bu sayaç tarayıcıdaki bir sınırdır. Sunucu tarafı sınır için ayrı Keycloak ayarı gerekir.
+## E-posta kuyruğu
+
+Keycloak postayı doğrudan posta sunucusuna gönderir. Posta sunucusu kapalıysa ileti bekler.
+Bekleyen iletideki bağlantının süresi dolabilir. `MailRelay` bu iletiyi kişiye göndermez.
+
+1. Aktarıcıyı Keycloak ile aynı makinede çalıştırın.
+2. Keycloak ayarında `smtpServer.host` değerine `127.0.0.1` yazın.
+3. Aktarıcıya gerçek posta sunucusunu `SmtpMailer` ile verin.
+
+```js
+import {SmtpMailer} from '@atonota/idpass/alerts'
+import {MailQueue, MailRelay} from '@atonota/idpass/mailqueue'
+const transport = new SmtpMailer({host:'posta.ornek.test', port:465, secure:true, from:'no-reply@ornek.test'})
+const relay = new MailRelay({queue: new MailQueue({transport})})
+await relay.listen(1025)
+```
+
+Aktarıcı yalnız yerel bağlantıları kabul eder. Yalnız güvenilir işlemlerle aynı ağ alanını paylaşın.
+Her iletide tek alıcı bulunur. Kuyruk en çok 100 ileti ve 8 MiB tutar.
+Kuyruk dolunca aktarıcı 452 yanıtı verir. Gönderen daha sonra tekrar deneyebilir.
+Aktarıcı her gönderimden önce bağlantının bitiş zamanını denetler.
+Bağlantısız sayısal kodlar bu denetimin dışındadır.
+Süre Keycloak bağlantısındaki `key` değerinin `exp` alanından gelir.
+Süre dolmadıysa ileti olduğu gibi gider. Örneğin 15 dakikalık bağlantı 10 dakika bekleyince yine gider.
+Süre dolduysa ileti kuyruktan silinir ve gönderilmez.
+Süresi okunamayan bağlantı da gönderilmez. Bağlantısız iletiler her zaman gider.
+Gönderim başarısız olursa ileti kuyrukta kalır. Aktarıcı 60 saniye sonra yeniden dener.
+Aktarıcı ileti gövdesini, bağlantıyı ve anahtarı kayda yazmaz.
+Keycloak bağlantı açılınca süreyi yine kendisi denetler.
+`MailQueue` iletileri bellekte tutar. Aktarıcı yeniden başlarsa bekleyen iletiler silinir.

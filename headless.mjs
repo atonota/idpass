@@ -1,7 +1,8 @@
 import {accountOrigin} from './account-origin.mjs'
 import {LoginTimings} from './timings.mjs'
 import {ProviderOutages} from './outages.mjs'
-export {LoginTimings}
+import {LoginLimit} from './login-limit.mjs'
+export {LoginTimings, LoginLimit}
 // Keycloak's required action that registers a passkey. The private key stays on the user's device.
 const PASSKEY_TYPE = 'webauthn-passwordless'
 const PASSKEY_ACTION = 'webauthn-register-passwordless'
@@ -965,6 +966,8 @@ export class Idpass {
   #timings
   #loginTimeout
   #measuredLogin
+  // Per-application sign-in counter. A shared LoginLimit keeps one count for each client.
+  #loginQuota
   #loginStartKey() { return 'idpass:login-started:' + this.#providerKey() }
 
   #servers
@@ -978,7 +981,7 @@ export class Idpass {
   #refreshingDepth = 0
   #refreshHookFired = false
 
-  constructor(client, {returnTo, desktop, extension, logoutReceiver, network, sessionStore, timings, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, clock, verificationCooldown = 60, identityProviders, outages, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin', verificationPolicy = VerificationPolicy.DEFAULT, now}) {
+  constructor(client, {returnTo, desktop, extension, logoutReceiver, network, sessionStore, timings, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, loginLimit, clock, verificationCooldown = 60, identityProviders, outages, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin', verificationPolicy = VerificationPolicy.DEFAULT, now}) {
     if (theme !== undefined || tokens !== undefined) {
       throw new TypeError('Tema yapılandırması durumdan ayrı verilmelidir')
     }
@@ -1132,6 +1135,8 @@ export class Idpass {
     let store = storage
     if (store === undefined) { try { store = globalThis.localStorage } catch { store = undefined } }
     this.#messageLimit = new MessageLimit(recoveryLimit, {storage: store, now: clock?.now})
+    if (loginLimit instanceof LoginLimit) this.#loginQuota = loginLimit
+    else if (loginLimit !== undefined) this.#loginQuota = new LoginLimit(loginLimit, {storage: store, now: this.#clock.now})
     if (locale !== undefined) {
     const lang = typeof locale === 'string' && LOCALES.test(locale) ? locale.slice(0,2).toLowerCase() : 'tr'
     this.#locale = lang
@@ -2093,9 +2098,14 @@ export class Idpass {
     this.#dropRemoval()
     const refused = this.#refuseCredentials(args)
     if (refused) return refused
-    if (!this.#closed && this.#waiting()) return Promise.reject(new Error('Yeniden denemeden önce bekleyin'))
+    if (!this.#closed && this.#waiting()) {
+      const retryAfter = Math.max(1, Math.ceil((this.state.retryAt - this.#clock.now()) / 1000))
+      return Promise.reject(Object.assign(new Error('Yeniden denemeden önce bekleyin'), {retryAfter}))
+    }
     const missing = this.#redirect('login')
     if (missing) return missing
+    const over = this.#takeLoginQuota()
+    if (over) return over
     let started, timedOut
     const promise = this.#run('login', async () => {
       this.#expectedProvider = undefined
@@ -2125,6 +2135,20 @@ export class Idpass {
     })
     this.#measuredLogin = {run: promise, result}
     return result
+  }
+
+  // Counts a new sign-in start for this application. A repeated call joins the running
+  // sign-in and is not counted again. Over the limit Keycloak is not called and the
+  // client gets the wait in the state and in the rejection.
+  #takeLoginQuota() {
+    if (!this.#loginQuota || this.#closed || this.#pending?.action === 'login') return undefined
+    const {authServerUrl, realm, clientId} = this.#client
+    const result = this.#loginQuota.take(LoginLimit.keyFor({authServerUrl, realm, clientId}))
+    if (result.allowed) return undefined
+    if (!this.#pending) this.#throttle(result.retryAfter)
+    const error = new Error('Yeniden denemeden önce bekleyin')
+    error.retryAfter = result.retryAfter
+    return Promise.reject(error)
   }
 
   // The start time survives the redirect to Keycloak. Only a number is stored, never account data.

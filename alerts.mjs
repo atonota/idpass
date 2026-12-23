@@ -105,6 +105,17 @@ export class SmtpMailer {
   }
 
   async send({to, subject, text}) {
+    return this.#deliver(to, from => message({from, to, subject, text}))
+  }
+
+  // Forwards a message that another sender already wrote, for example Keycloak.
+  // The envelope sender stays this mailer's address. Lines that start with a dot are escaped.
+  async relay({to, data}) {
+    if (typeof data !== 'string' || !data) throw new Error('Boş ileti')
+    return this.#deliver(to, () => data.replace(/\r?\n/g, '\r\n').replace(/\r\n$/, '').replace(/^\./gm, '..'))
+  }
+
+  async #deliver(to, body) {
     to = verifiedAddress({email: to, emailVerified: true})
     if (!to) throw new Error('Geçersiz alıcı adresi')
     const {host, port, from, secure, timeout} = this.#options
@@ -123,7 +134,7 @@ export class SmtpMailer {
       await step(`MAIL FROM:<${from}>`, 250)
       await step(`RCPT TO:<${to}>`, 250, 251)
       await step('DATA', 354)
-      await step(message({from, to, subject, text}) + '\r\n.', 250)
+      await step(body(from) + '\r\n.', 250)
       socket.write('QUIT\r\n')
     } finally {
       socket.end()
