@@ -1,7 +1,10 @@
 <#--
   ATONOTA: Source Keycloak 26.8.2, keycloak.v2/login/login-username.ftl.
-  One difference: stock class names carry the "at-" prefix and the ids start with "at-" (AJA-5436, white label).
-  The rename list is in login-style/build.sh.
+  Differences:
+  1. Stock class names carry the "at-" prefix and the ids start with "at-" (AJA-5436, white label).
+     The rename list is in login-style/build.sh.
+  2. The forgot-password link stays under the sign-in button, also after a failed attempt.
+     The page then looks the same for a known and an unknown address (ID-31).
 -->
 <#import "template.ftl" as layout>
 <#import "field.ftl" as field>
@@ -35,6 +38,12 @@
                         </div>
 
                         <@buttons.loginButton />
+                        <#-- ATONOTA 2: recovery stays visible, as on login.ftl. -->
+                        <#if realm.resetPasswordAllowed>
+                        <p class="at-forgot">
+                            <a id="at-forgot-password" href="${url.loginResetCredentialsUrl}" data-at-standalone>${msg("doForgotPassword")}</a>
+                        </p>
+                        </#if>
                     </form>
                 </#if>
             </div>
