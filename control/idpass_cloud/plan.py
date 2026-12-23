@@ -24,12 +24,17 @@ import hmac
 import json
 import re
 from collections.abc import Mapping
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 try:  # Frappe is only present on a real site. The core logic runs without it.
     import frappe as _frappe
 except ImportError:  # pragma: no cover - depends on the environment
     _frappe = None
+
+if _frappe is None:
+    BACKEND_ERRORS = (LookupError, OSError, RuntimeError, TypeError, ValueError)
+else:
+    from .records import BACKEND_ERRORS
 
 ORGANIZATION_DOCTYPE = "Idpass Organization"
 MEMBER_DOCTYPE = "Idpass Organization Member"
@@ -127,7 +132,7 @@ def _verified(record: object, organization: str, verifier) -> dict:
         raise bad
     try:
         ok = verifier.verify(canonical_quote(record), signature) is True
-    except Exception:
+    except BACKEND_ERRORS:
         ok = False
     if not ok:
         raise bad
@@ -135,7 +140,7 @@ def _verified(record: object, organization: str, verifier) -> dict:
 
 
 def monthly_quote(body: object, *, session, access, store, verifier,
-                  clock=lambda: datetime.now(timezone.utc)) -> dict:
+                  clock=lambda: datetime.now(UTC)) -> dict:
     """Return the verified quote for one of the session user's organizations.
 
     session.current_user() -> str
@@ -158,7 +163,7 @@ def monthly_quote(body: object, *, session, access, store, verifier,
         user = session.current_user()
     except NotSignedIn:
         raise
-    except Exception:
+    except BACKEND_ERRORS:
         raise NotSignedIn("Oturum doğrulanamadı") from None
     if not isinstance(user, str) or user.strip() in ("", "Guest"):
         raise NotSignedIn("Oturum doğrulanamadı")
@@ -166,7 +171,7 @@ def monthly_quote(body: object, *, session, access, store, verifier,
     denied = PermissionDenied("Bu kurumun teklifini göremezsiniz")
     try:
         memberships = access.member_organizations(user)
-    except Exception:
+    except BACKEND_ERRORS:
         raise denied from None
     if not isinstance(memberships, (list, tuple)) or not all(isinstance(m, str) for m in memberships):
         raise denied
@@ -181,7 +186,7 @@ def monthly_quote(body: object, *, session, access, store, verifier,
         raise denied
     try:
         allowed = access.can_view_billing(user, organization) is True
-    except Exception:
+    except BACKEND_ERRORS:
         allowed = False
     if not allowed:
         raise denied
@@ -192,7 +197,7 @@ def monthly_quote(body: object, *, session, access, store, verifier,
 
     try:
         record = store.latest_quote(organization)
-    except Exception:
+    except BACKEND_ERRORS:
         raise QuoteUnavailable("Teklif okunamadı") from None
     if record is None:
         return {"organization": organization, "status": "missing", "can_confirm": False,
@@ -215,7 +220,7 @@ def monthly_quote(body: object, *, session, access, store, verifier,
         "currency": CURRENCY,
         "lines": [{"kind": kind, "amount": money(quote["lines"][kind])} for kind, _ in LINES],
         "total": money(quote["total"]),
-        "expires_at": quote["expires_at"].astimezone(timezone.utc).isoformat(),
+        "expires_at": quote["expires_at"].astimezone(UTC).isoformat(),
     }
 
 
@@ -267,7 +272,7 @@ class FrappeQuoteStore:
         if not rows:
             return None
         # The original offset belongs to the signature. Compare instants without altering the signed text.
-        row = dict(max(rows, key=lambda item: _moment(item["issued_at"]).astimezone(timezone.utc)))
+        row = dict(max(rows, key=lambda item: _moment(item["issued_at"]).astimezone(UTC)))
         for field in ("usage_cents", "branding_cents", "connection_cents", "total_cents"):
             # Frappe Int fields come back as int. Anything else is left for the check to refuse.
             if isinstance(row.get(field), str) and row[field].isdigit():

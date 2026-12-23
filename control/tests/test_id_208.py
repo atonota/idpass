@@ -6,13 +6,13 @@ import json
 import pathlib
 import sys
 import unittest
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 
-from control.idpass_cloud.plan import (  # noqa: E402
-    HmacQuoteVerifier,
+from control.idpass_cloud.plan import (
     FrappeQuoteStore,
+    HmacQuoteVerifier,
     InvalidRequest,
     NotSignedIn,
     PermissionDenied,
@@ -25,7 +25,7 @@ KEY = b"k" * 32  # Test key only.
 MANAGER = "yonetici@ada.example"
 ADA = "ORG-ADA"
 BORA = "ORG-BORA"
-NOW = datetime(2026, 12, 23, 10, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 23, 10, 0, tzinfo=UTC)
 
 
 def signed(**changes):
@@ -111,7 +111,7 @@ class Id208Test(unittest.TestCase):
         ])
 
     def test_id_208_b_expired_quote(self):
-        result = run(clock=lambda: datetime(2026, 12, 23, 11, 0, tzinfo=timezone.utc))
+        result = run(clock=lambda: datetime(2026, 12, 23, 11, 0, tzinfo=UTC))
         self.assertEqual(result["status"], "expired")
         self.assertFalse(result["can_confirm"])
         self.assertIn("Güncel teklif isteyin", result["message"])
