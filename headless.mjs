@@ -1,3 +1,51 @@
+// Counts outgoing account messages per action type in this browser. Only timestamps are kept,
+// never an address, link or token. Over the limit the caller keeps its neutral reply.
+export class MessageLimit {
+  static DEFAULT = Object.freeze({max: 3, windowSeconds: 900})
+  static PREFIX = 'idpass.messages.'
+  #max
+  #window
+  #storage
+  #now
+  #memory = new Map()
+
+  constructor({max = MessageLimit.DEFAULT.max, windowSeconds = MessageLimit.DEFAULT.windowSeconds} = {}, {storage, now} = {}) {
+    if (!Number.isInteger(max) || max < 1 || !Number.isFinite(windowSeconds) || windowSeconds <= 0) {
+      throw new TypeError('Geçersiz ileti sınırı')
+    }
+    this.#max = max
+    this.#window = windowSeconds * 1000
+    this.#storage = storage
+    this.#now = typeof now === 'function' ? now : () => Date.now()
+  }
+
+  #read(key) {
+    let raw = null
+    try { raw = this.#storage?.getItem(key) ?? null } catch {}
+    let list = this.#memory.get(key) ?? []
+    if (raw !== null) {
+      try {
+        const parsed = JSON.parse(raw)
+        if (Array.isArray(parsed)) list = [...list, ...parsed.filter(Number.isFinite)]
+      } catch {}
+    }
+    return list
+  }
+
+  // Returns true and records one message when the action is still under its limit.
+  take(action) {
+    if (typeof action !== 'string' || !/^[A-Za-z][A-Za-z0-9]*$/.test(action)) throw new TypeError('Geçersiz işlem türü')
+    const key = MessageLimit.PREFIX + action
+    const now = this.#now()
+    const recent = [...new Set(this.#read(key))].filter(time => time > now - this.#window && time <= now).sort((a, b) => a - b)
+    if (recent.length >= this.#max) return false
+    recent.push(now)
+    this.#memory.set(key, recent)
+    try { this.#storage?.setItem(key, JSON.stringify(recent)) } catch {}
+    return true
+  }
+}
+
 // The caller owns a dedicated Keycloak adapter. Secrets never enter the view model.
 export class Idpass {
   #client
@@ -15,8 +63,9 @@ export class Idpass {
   #signedOut = false
   #identity = null
   #session = 0
+  #messages
 
-  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate}) {
+  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate, recoveryLimit, storage, clock}) {
     const url = new URL(returnTo)
     if (url.username || url.password || url.hash || url.search ||
         !(url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === 'localhost'))) {
@@ -30,6 +79,9 @@ export class Idpass {
     this.#registration = registration
     this.#resetPassword = resetPassword
     this.#navigate = navigate
+    let store = storage
+    if (store === undefined) { try { store = globalThis.localStorage } catch { store = undefined } }
+    this.#messages = new MessageLimit(recoveryLimit, {storage: store, now: clock?.now})
     if (locale !== undefined) {
       const lang = typeof locale === 'string' && /^(tr|en)(-[a-z]{2})?$/i.test(locale) ? locale.slice(0,2).toLowerCase() : 'tr'
       this.#locale = lang
@@ -211,6 +263,7 @@ export class Idpass {
     return this.#run('resetPassword', async () => {
       const options = this.#baseOptions()
       if (typeof this.#client.resetPassword === 'function') {
+        if (!this.#messages.take('resetPassword')) return
         await this.#client.resetPassword(options)
         return
       }
@@ -223,6 +276,8 @@ export class Idpass {
         ? url => globalThis.location.assign(url)
         : undefined)
       if (!navigate) throw new Error('Yönlendirici bulunamadı')
+      // Over the limit no new recovery message may start. The reply stays the same neutral guest state.
+      if (!this.#messages.take('resetPassword')) return
       await navigate(target)
     })
   }

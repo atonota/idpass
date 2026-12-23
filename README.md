@@ -51,6 +51,10 @@ Oturum 5 dakika boş kalırsa Keycloak oturumu kapatır. Korunan işlemden önce
 İstemci e-posta ya da parola almaz; kullanıcıyı Keycloak `forgot-credentials` akışına (`login-reset-password.ftl`) yönlendirir.
 Keycloak kayıtlı ve kayıtsız adres başvurularına aynı yansız yanıtı gösterir.
 Süreli sıfırlama bağlantısı (15 dakika) yalnız kayıtlı adrese gönderilir. E-posta ile parola gönderilmez.
+İstemci kurtarma iletilerini işlem türüne göre sayar. Varsayılan sınır 15 dakikada 3 istektir.
+Sınır aşılınca istemci Keycloak formunu açmaz. Bu yüzden yeni ileti gitmez. Yanıt yine aynı `guest` durumudur.
+Sınırı `recoveryLimit: {max, windowSeconds}` ayarıyla değiştirebilirsiniz. Sayaç yalnız zaman bilgisini tarayıcı deposunda tutar.
+Keycloak giriş ekranındaki bağlantı bu sayaçtan geçmez. Sunucu tarafı sınır için ayrı Keycloak ayarı gerekir.
 
 ## Yerel deneme
 
