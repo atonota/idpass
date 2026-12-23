@@ -1,3 +1,14 @@
+// Only plain https addresses (or http on localhost) without query, fragment or credentials.
+function registeredAddress(value) {
+  if (typeof value !== 'string') throw new TypeError('Geçersiz dönüş adresi')
+  const url = new URL(value)
+  if (url.username || url.password || url.hash || url.search ||
+      !(url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === 'localhost'))) {
+    throw new TypeError('Geçersiz dönüş adresi')
+  }
+  return url.href
+}
+
 // The caller owns a dedicated Keycloak adapter. Secrets never enter the view model.
 export class Idpass {
   #client
@@ -7,6 +18,7 @@ export class Idpass {
   #pending
   #closed = false
   #returnTo
+  #logoutTargets
   #registration
   #resetPassword
   #locale
@@ -16,17 +28,16 @@ export class Idpass {
   #identity = null
   #session = 0
 
-  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate}) {
-    const url = new URL(returnTo)
-    if (url.username || url.password || url.hash || url.search ||
-        !(url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === 'localhost'))) {
-      throw new TypeError('Geçersiz dönüş adresi')
-    }
+  constructor(client, {returnTo, logoutTargets = [], registration = true, resetPassword = true, locale, navigate}) {
+    const home = registeredAddress(returnTo)
+    if (!Array.isArray(logoutTargets)) throw new TypeError('Geçersiz çıkış adresleri')
+    // Every address here must also be in the Keycloak client's post.logout.redirect.uris.
+    this.#logoutTargets = Object.freeze([home, ...logoutTargets.map(registeredAddress)])
     if (navigate !== undefined && typeof navigate !== 'function') {
       throw new TypeError('Geçersiz yönlendirici')
     }
     this.#client = client
-    this.#returnTo = url.href
+    this.#returnTo = home
     this.#registration = registration
     this.#resetPassword = resetPassword
     this.#navigate = navigate
@@ -236,14 +247,26 @@ export class Idpass {
     })
   }
 
-  // Ends only this device's Keycloak session via the registered post-logout address.
-  logout() {
+  // A requested address is used only when it exactly matches a registered one. Anything else goes home.
+  #logoutTarget(requested) {
+    if (typeof requested !== 'string') return this.#returnTo
+    try {
+      const href = registeredAddress(requested)
+      return this.#logoutTargets.includes(href) ? href : this.#returnTo
+    } catch {
+      return this.#returnTo
+    }
+  }
+
+  // Ends only this device's Keycloak session via a registered post-logout address.
+  logout(requested) {
+    const target = this.#logoutTarget(requested)
     this.#signedOut = true
     if (!this.#closed && this.#pending?.action !== 'logout') this.#publish('logout')
     return this.#run('logout', async () => {
       this.#session++
       try {
-        await this.#client.logout({redirectUri: this.#returnTo})
+        await this.#client.logout({redirectUri: target})
       } finally {
         this.#client.clearToken?.()
       }

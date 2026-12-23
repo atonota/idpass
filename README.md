@@ -75,4 +75,8 @@ Giriş ve kayıtta dil seçmek için kurucu seçeneklerine `locale: 'tr-TR'` vey
 İstemci keycloak-js kitaplığının çözdüğü belirteçleri denetler. Belirteç bu kimlik alanından ve bu istemci için verilmiş olmalıdır. Süresi de geçmemiş olmalıdır. Başka uygulama için verilen yanıt oturum açmaz. Bu durumda istemci belirteçleri siler ve durumu `rejected` yapar.
 Görünüm yalnız `status` ve `authenticated` değerlerini alır. Kişiyi eşleştirmek için `auth.identity` değerini okuyun. Bu değer yalnız sağlayıcı adresini (`issuer`) ve kalıcı kullanıcı numarasını (`subject`) taşır. Uygulama yetkisini sunucuda ayrıca denetleyin.
 
-Çıkış yalnız bu cihazın oturumunu kapatır. `auth.logout()` önce yerel oturumu geçersiz kılar. Sonra Keycloak çıkışını kayıtlı dönüş adresiyle tamamlar. Korunan sayfayı `new ProtectedPage(auth, yukle)` ile açın. Oturum kapanınca sayfa içeriği silinir. Eski oturumla gelen geç yanıt gösterilmez.
+Çıkış yalnız bu cihazın oturumunu kapatır. `auth.logout()` önce yerel oturumu geçersiz kılar. Sonra Keycloak çıkışını kayıtlı dönüş adresiyle tamamlar.
+
+Çıkıştan sonra açılacak adres kayıtlı listeden seçilir. Liste `returnTo` adresiyle başlar. Ek adresleri kurucuya `logoutTargets: ['https://ornek.com/hosca-kal']` biçiminde verin. Bu adresleri Keycloak istemcisinin `post.logout.redirect.uris` ayarına da ekleyin. `auth.logout(adres)` yalnız listedeki adresle birebir eşleşen adresi açar. Listede olmayan adres istenirse ana sayfa açılır. Örneğin `https://kotu.example/` istenirse tarayıcı `returnTo` adresine döner.
+
+Korunan sayfayı `new ProtectedPage(auth, yukle)` ile açın. Oturum kapanınca sayfa içeriği silinir. Eski oturumla gelen geç yanıt gösterilmez.
