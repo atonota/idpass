@@ -503,3 +503,14 @@ Keycloak bu anahtarı doğrular ve hesap numarasını verir.
 Sunucu yalnız bu hesabın `LOGIN` olaylarını döndürür. Adresteki `user` değeri dikkate alınmaz.
 Her kayıtta yalnız zaman ve kısa cihaz adı bulunur. Örneğin "23 Aralık 2026 Çarşamba 14:05" ve "Chrome, Windows".
 IP adresi, oturum numarası ve anahtar yanıtta yer almaz.
+
+## Tanınan cihazı unutma
+
+Keycloak, açık oturumu olan tarayıcıyı tanır. Bu tarayıcı yeniden girişte parola sormaz.
+Cihaz ekranı için `@atonota/idpass/devices` yolundaki iki sınıfı kullanın.
+`new RecognizedDevices(auth, new KeycloakDevices(adapter))` ile ekranı kurun.
+`await devices.load()` yalnız giriş yapan hesabın cihazlarını getirir.
+`await devices.forget(cihazNo)` o cihazın Keycloak oturumlarını kapatır.
+Sonra o cihazda girişte Keycloak yeniden parola ister. Diğer cihazların kaydı korunur.
+Kullandığınız cihaz için `forget` çağrısı `CURRENT_DEVICE` hatası verir. Bu cihazda çıkış yapın.
+Ekran durumunda oturum numarası ve erişim anahtarı bulunmaz.
