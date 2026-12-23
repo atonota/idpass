@@ -764,6 +764,7 @@
         "useJwksUrl": "true",
         "pkceEnabled": "true",
         "pkceMethod": "S256",
+        "passMaxAge": "true",
         "defaultScope": "openid profile email",
         "syncMode": "IMPORT"
       }

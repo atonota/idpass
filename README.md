@@ -929,6 +929,28 @@ const auth = new Idpass(keycloak, {
 İstemci, doğrulanmış belirteçteki `idp_tenant` değerini bu kuralla eşleştirir. Kural kod istiyorsa `amr` değerinde `pwd` ve `otp` birlikte olmalıdır.
 Biri eksikse istemci belirteci siler. Durum `rejected` olur. Bu kural yönetici şartını hiçbir zaman azaltmaz.
 
+## Kurum için zorunlu yeniden giriş
+
+Kurum, oturum yenilemelerle açık kalsa bile belirli bir doğrulama yaşını (`maxAge`, saniye) aşan kullanıcılardan yeniden kimlik doğrulaması isteyebilir.
+İstemci politikasını `OrganizationPolicy` sınıfıyla veya `organizationPolicies` seçeneğiyle tanımlayın:
+
+```js
+import {Idpass, OrganizationPolicy} from '@atonota/idpass'
+
+const auth = new Idpass(keycloak, {
+  returnTo,
+  providers: ['microsoft'],
+  organizations: {microsoft: ['11111111-1111-4111-8111-111111111111']},
+  organizationPolicies: new OrganizationPolicy({
+    '11111111-1111-4111-8111-111111111111': {maxAge: 900},
+  }),
+})
+```
+
+1. İstemci doğrulama yaşını (`auth.maxAge()` / `view.maxAge()`) kurum politikasından okur ve giriş yönlendirmesinde sağlayıcıya `maxAge` (`max_age`) olarak iletir.
+2. `keycloak.json` içindeki kurumsal OIDC sağlayıcı ayarı (`"passMaxAge": "true"`) bu azami yaşı dış kurumsal sağlayıcıya da aktarır.
+3. Mevcut oturumun `auth_time` değeri azami yaşı aştığında yeniden doğrulama ekranı açılır; doğrulama taze iken gereksiz giriş ekranı gösterilmez.
+
 Ekran kapanınca `page.close()` çağırın. Yükleme işlevi `{signal}` alır. `close()` bu sinyali iptal eder. Kapanan ekrana geç gelen sonuç gitmez.
 
 ## Tarayıcı eklentisinde giriş
