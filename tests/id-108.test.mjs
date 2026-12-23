@@ -86,8 +86,11 @@ test('Dinamik sağlayıcı dönüşü yalnız seçilen adı kabul eder', async (
       await auth.loginWith('idp:google')
       if (redirect) {
         auth.close()
-        const next = {...claims('member'), authenticated: true, init: async () => true}
-        next.tokenParsed.identity_provider = provider
+        const next = {init: async () => {
+          Object.assign(next, claims('member'), {authenticated: true})
+          next.tokenParsed.identity_provider = provider
+          return true
+        }}
         auth = new Idpass(next, {...options, location: {href: options.returnTo + '#code=a&state=b'}})
         await auth.start()
       }

@@ -990,11 +990,10 @@ export class Idpass {
     else this.#storage.setItem(this.#providerKey(), JSON.stringify({alias, at: Date.now()}))
   }
 
-  async #restoreProvider() {
+  async #restoreProvider(href) {
     if (!this.#storage) return
     const saved = this.#storage.getItem(this.#providerKey())
     if (!saved) return
-    const href = (this.#location ?? globalThis.location)?.href
     if (!href) return
     const url = new URL(href), target = new URL(this.#returnTo)
     if (url.origin !== target.origin || url.pathname !== target.pathname) return
@@ -1021,13 +1020,25 @@ export class Idpass {
 
   start() {
     if (this.#closed) return Promise.reject(new Error('İstemci kapalı'))
+    let callbackHref
     this.#init ??= Promise.resolve().then(() => {
       if (this.#closed) return false
-      const ready = this.#restoreProvider()
-      return ready.then(() => this.#closed ? false : initOnce(this.#client, this.#initOptions()))
+      if (this.#storage && (this.#providers.size || this.#identityProviders)) {
+        callbackHref = (this.#location ?? globalThis.location)?.href
+      }
+      return initOnce(this.#client, this.#initOptions())
     }).then(async () => {
       if (this.#closed) return this.state
       this.#scrubAddress()
+      if (callbackHref) {
+        try {
+          await this.#restoreProvider(callbackHref)
+        } catch (error) {
+          if (!this.#closed && owners.get(this.#client) === this) this.#dropToken()
+          throw error
+        }
+        if (this.#closed) return this.state
+      }
       this.#listen()
       this.#settle('guest')
       await this.#finishPasskey()
