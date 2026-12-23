@@ -95,3 +95,18 @@ test('Switching accounts while reading a user prevents the write', async () => {
   await assert.rejects(users.disable('s'))
   assert.deepEqual(requests, ['GET'])
 })
+
+test('Reject non-string session identifiers before making any request', async () => {
+  const {RemoteSessions} = await import('../headless.mjs')
+  const {KeycloakDevices} = await import('../devices.mjs')
+  const client = {authServerUrl: 'https://id.example.test', realm: 'r', token: 'test'}
+  let sent = 0
+  const fetch = async () => { sent++; throw new Error('network') }
+  const sessions = new RemoteSessions(client, fetch)
+  const devices = new KeycloakDevices(client, {fetch})
+  for (const id of [[], ['..'], {}, '..', '.', '']) {
+    await assert.rejects(async () => sessions.end(id))
+    await assert.rejects(async () => devices.endSession(id))
+  }
+  assert.equal(sent, 0)
+})

@@ -453,7 +453,9 @@ Hatalı kod girilirse Keycloak oturum açmaz.
 İstemci de yönetici belirtecini ayrıca denetler. Belirteçteki `amr` değerinde `pwd` ve `otp` birlikte olmalıdır.
 Biri eksikse istemci belirteci siler. Durum `rejected` olur ve sonraki giriş parolayı yeniden ister.
 Rol adı farklıysa kurucuya `adminRole: 'rol-adi'` seçeneğini verin.
+
 Ekran kapanınca `page.close()` çağırın. Yükleme işlevi `{signal}` alır. `close()` bu sinyali iptal eder. Kapanan ekrana geç gelen sonuç gitmez.
+
 ## Uygulamaya göre logo
 
 Giriş sayfası logoyu kayıtlı istemciden seçer. İstemcinin `idpass.brand` özniteliğine bir marka anahtarı yazın. Örneğin `"idpass.brand": "idpass"` yazın.
@@ -493,3 +495,17 @@ Cihaz ekranı için `@atonota/idpass/devices` yolundaki iki sınıfı kullanın.
 Sonra o cihazda girişte Keycloak yeniden parola ister. Diğer cihazların kaydı korunur.
 Kullandığınız cihaz için `forget` çağrısı `CURRENT_DEVICE` hatası verir. Bu cihazda çıkış yapın.
 Ekran durumunda oturum numarası ve erişim anahtarı bulunmaz.
+## Doğrulama cihazını değiştirme
+
+Kullanıcı doğrulama uygulamasını yeni bir telefona taşıyabilir.
+
+1. Kullanıcı giriş yapar.
+2. Uygulama eski bağın numarasını Keycloak hesap hizmetinden alır.
+3. Uygulama `auth.changeAuthenticator(eskiNumara)` çağrısını yapar.
+4. Keycloak kendi kurulum sayfasını açar. Kullanıcı yeni cihazdan gelen kodu girer.
+5. Dönüşte uygulama `auth.completeAuthenticatorChange()` çağrısını yapar.
+
+Keycloak yeni cihazı önce doğrular. Kod doğruysa istemci eski bağı Keycloak hesap hizmetinden siler. Bu durumda çağrı `replaced` döner.
+Kod yanlışsa ya da kullanıcı vazgeçerse eski bağ kalır. Bu durumda çağrı `kept` döner.
+Değişiklik başlamadıysa çağrı `none` döner.
+İstemci yalnız eski bağın numarasını oturum deposunda tutar. Gizli anahtar, kod ve oturum anahtarı bu depoya yazılmaz.

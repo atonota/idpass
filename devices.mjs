@@ -32,7 +32,7 @@ export class KeycloakDevices {
     const response = await this.#fetch(this.#url(path), {
       method, redirect: 'error',
       headers: {Authorization: 'Bearer ' + token, Accept: 'application/json'},
-      credentials: 'omit', redirect: 'error',
+      credentials: "omit",
       cache: 'no-store',
     })
     // A session that already ended needs no further action.
@@ -65,7 +65,7 @@ export class KeycloakDevices {
 
   // Ends one Keycloak session of this account. The browser's SSO cookie stops counting as proof.
   endSession(sessionId) {
-    if (!sessionId || sessionId === '.' || sessionId === '..') throw new Error('Geçersiz oturum')
+    if (typeof sessionId !== "string" || !sessionId || sessionId === '.' || sessionId === '..') throw new Error('Geçersiz oturum')
     return this.#request('DELETE', '/sessions/' + encodeURIComponent(sessionId))
   }
 }
