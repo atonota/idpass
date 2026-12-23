@@ -118,8 +118,9 @@ export class Idpass {
   #identity = null
   #account
   #session = 0
+  #adminRole
 
-  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate, fetch}) {
+  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate, fetch, adminRole = 'idpass-admin'}) {
     const url = new URL(returnTo)
     if (url.username || url.password || url.hash || url.search ||
         !(url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === 'localhost'))) {
@@ -131,6 +132,8 @@ export class Idpass {
     if (fetch !== undefined && typeof fetch !== 'function') {
       throw new TypeError('Geçersiz ağ istemcisi')
     }
+    if (typeof adminRole !== 'string' || adminRole === '') throw new TypeError('Geçersiz yönetici rolü')
+    this.#adminRole = adminRole
     this.#client = client
     this.#returnTo = url.href
     this.#registration = registration
@@ -179,9 +182,27 @@ export class Idpass {
     return Object.freeze({issuer, subject: access.sub})
   }
 
+  // Login and app permission are separate checks. An admin token counts only after
+  // Keycloak reports both the password and the authenticator app code (RFC 8176 amr).
+  // Linking the app runs as a required action and does not add "otp", so that sign-in
+  // is refused and the next one must enter the password and a fresh code.
+  #secondFactorMet(access) {
+    const roles = access.realm_access?.roles
+    if (!Array.isArray(roles) || !roles.includes(this.#adminRole)) return true
+    const amr = Array.isArray(access.amr) ? access.amr : []
+    return amr.includes('pwd') && amr.includes('otp')
+  }
+
   #settle(fallback) {
     if (this.#closed) return
     const identity = this.#verified()
+    if (identity && !this.#secondFactorMet(this.#client.tokenParsed)) {
+      this.#reauth = true
+      this.#identity = null
+      try { this.#client.clearToken?.() } catch {}
+      this.#publish('rejected')
+      return
+    }
     if (identity && this.#client.tokenParsed.email_verified !== true) {
       this.#publish('unverified')
       return
