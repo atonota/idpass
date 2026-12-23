@@ -1,3 +1,185 @@
+const ALLOWED_ACTIONS = new Set([
+  'start',
+  'login',
+  'register',
+  'resetPassword',
+  'refresh',
+  'authorize',
+  'logout',
+  'auth',
+])
+const ERROR_CODE_PATTERN = /^(?:[a-z][a-z0-9_-]{1,63}|[A-Z][A-Z0-9_-]{1,63})$/
+const UUID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+const TRANSACTION_ID_PATTERN = /^[A-Za-z0-9_:-]{1,128}$/
+const IDENTIFIER_PATTERN = /^[A-Za-z0-9_.-]{1,64}$/
+const OAUTH_CALLBACK_MARKERS = ['state', 'session_state', 'sessionState', 'code_verifier', 'codeVerifier']
+
+function readField(source, key) {
+  if (typeof source !== 'object' || source === null) return undefined
+  try {
+    return source[key]
+  } catch {
+    return undefined
+  }
+}
+
+function sanitizeErrorCode(value) {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  if (!ERROR_CODE_PATTERN.test(trimmed) || UUID_PATTERN.test(trimmed)) return undefined
+  return trimmed
+}
+
+function sanitizeTransactionId(value) {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  return TRANSACTION_ID_PATTERN.test(trimmed) ? trimmed : undefined
+}
+
+function sanitizeStatus(value) {
+  return Number.isInteger(value) && value >= 100 && value <= 599 ? value : undefined
+}
+
+function sanitizeIdentifier(value) {
+  if (typeof value !== 'string') return undefined
+  const trimmed = value.trim()
+  return IDENTIFIER_PATTERN.test(trimmed) ? trimmed : undefined
+}
+
+// Strips query strings, fragments, user credentials, and path parameters from addresses.
+export function sanitizeUrl(rawUrl) {
+  const input = rawUrl instanceof URL ? rawUrl.href : rawUrl
+  if (typeof input !== 'string') return undefined
+  const trimmed = input.trim()
+  if (!trimmed || trimmed.length > 8192) return undefined
+  const cleanPath = pathname => pathname.replace(/;[^/]*/g, '')
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+    try {
+      const parsed = new URL(trimmed, 'http://localhost')
+      const path = cleanPath(parsed.pathname)
+      return path.length <= 512 ? path : undefined
+    } catch {
+      return undefined
+    }
+  }
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return undefined
+    parsed.username = ''
+    parsed.password = ''
+    parsed.search = ''
+    parsed.hash = ''
+    parsed.pathname = cleanPath(parsed.pathname)
+    const sanitized = parsed.href
+    return sanitized.length <= 512 ? sanitized : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function extractErrorCode(source) {
+  if (typeof source === 'string') return sanitizeErrorCode(source)
+  if (typeof source !== 'object' || source === null) return undefined
+  const direct =
+    sanitizeErrorCode(readField(source, 'error')) ??
+    sanitizeErrorCode(readField(source, 'errorCode')) ??
+    sanitizeErrorCode(readField(source, 'error_code'))
+  if (direct !== undefined) return direct
+  if (OAUTH_CALLBACK_MARKERS.some(marker => readField(source, marker) !== undefined)) return undefined
+  return sanitizeErrorCode(readField(source, 'code'))
+}
+
+function firstDefined(sources, pick) {
+  for (const source of sources) {
+    if (source !== undefined && source !== null) {
+      const value = pick(source)
+      if (value !== undefined) return value
+    }
+  }
+  return undefined
+}
+
+// Selects only allowlisted diagnostic fields and strips sensitive query parameters from URLs.
+export class ErrorLog {
+  static ALLOWED_FIELDS = Object.freeze([
+    'action',
+    'code',
+    'transactionId',
+    'status',
+    'url',
+    'realm',
+    'clientId',
+  ])
+
+  #entries = []
+  #sink
+  #maxEntries
+
+  constructor(sink, {maxEntries = 100} = {}) {
+    if (sink !== undefined && typeof sink !== 'function') {
+      throw new TypeError('Geçersiz hata günlüğü hedefi')
+    }
+    if (!Number.isInteger(maxEntries) || maxEntries < 1) {
+      throw new RangeError('Geçersiz günlük sınırı')
+    }
+    this.#sink = sink
+    this.#maxEntries = maxEntries
+  }
+
+  static sanitize(reason, context = {}) {
+    const sources = [reason, readField(reason, 'cause'), context?.fallback]
+    const selected = {
+      action: ALLOWED_ACTIONS.has(context?.action) ? context.action : 'auth',
+      code: firstDefined(sources, extractErrorCode) ?? 'unknown_error',
+      transactionId: firstDefined(sources, source =>
+        sanitizeTransactionId(readField(source, 'transactionId')) ??
+        sanitizeTransactionId(readField(source, 'transaction_id')) ??
+        sanitizeTransactionId(readField(source, 'requestId')) ??
+        sanitizeTransactionId(readField(source, 'request_id')) ??
+        sanitizeTransactionId(readField(source, 'correlationId')) ??
+        sanitizeTransactionId(readField(source, 'correlation_id')) ??
+        sanitizeTransactionId(readField(source, 'traceId')) ??
+        sanitizeTransactionId(readField(source, 'trace_id'))
+      ),
+      status: firstDefined(sources, source =>
+        sanitizeStatus(readField(source, 'status')) ??
+        sanitizeStatus(readField(source, 'statusCode'))
+      ),
+      url: firstDefined(sources, source =>
+        sanitizeUrl(readField(source, 'url')) ??
+        sanitizeUrl(readField(source, 'location')) ??
+        sanitizeUrl(readField(source, 'callbackUrl')) ??
+        sanitizeUrl(readField(source, 'requestUrl')) ??
+        sanitizeUrl(readField(source, 'redirectUri')) ??
+        sanitizeUrl(readField(source, 'redirect_uri'))
+      ) ?? sanitizeUrl(context?.url),
+      realm: sanitizeIdentifier(context?.realm),
+      clientId: sanitizeIdentifier(context?.clientId),
+    }
+    const entry = {}
+    for (const field of ErrorLog.ALLOWED_FIELDS) {
+      if (selected[field] !== undefined) entry[field] = selected[field]
+    }
+    return Object.freeze(entry)
+  }
+
+  get entries() {
+    return Object.freeze([...this.#entries])
+  }
+
+  clear() {
+    this.#entries.length = 0
+  }
+
+  record(reason, context = {}) {
+    const entry = ErrorLog.sanitize(reason, context)
+    if (this.#entries.length >= this.#maxEntries) this.#entries.shift()
+    this.#entries.push(entry)
+    this.#sink?.(entry)
+    return entry
+  }
+}
+
 // The caller owns a dedicated Keycloak adapter. Secrets never enter the view model.
 export class Idpass {
   #client
@@ -5,18 +187,21 @@ export class Idpass {
   #state = Object.freeze({status: 'idle', authenticated: false})
   #init
   #pending
+  #starting = false
   #closed = false
   #returnTo
   #registration
   #resetPassword
   #locale
   #navigate
+  #errorLog
+  #lastAuthError
   #reauth = false
   #signedOut = false
   #identity = null
   #session = 0
 
-  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate}) {
+  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate, errorLog}) {
     const url = new URL(returnTo)
     if (url.username || url.password || url.hash || url.search ||
         !(url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === 'localhost'))) {
@@ -25,17 +210,32 @@ export class Idpass {
     if (navigate !== undefined && typeof navigate !== 'function') {
       throw new TypeError('Geçersiz yönlendirici')
     }
+    if (errorLog !== undefined && !(errorLog instanceof ErrorLog) && typeof errorLog !== 'function') {
+      throw new TypeError('Geçersiz hata günlüğü')
+    }
     this.#client = client
     this.#returnTo = url.href
     this.#registration = registration
     this.#resetPassword = resetPassword
     this.#navigate = navigate
+    this.#errorLog = errorLog instanceof ErrorLog ? errorLog : new ErrorLog(errorLog)
     if (locale !== undefined) {
       const lang = typeof locale === 'string' && /^(tr|en)(-[a-z]{2})?$/i.test(locale) ? locale.slice(0,2).toLowerCase() : 'tr'
       this.#locale = lang
     }
+    client.onAuthError = reason => {
+      if (this.#closed) return
+      if (this.#starting || this.#pending) this.#lastAuthError = reason
+      else this.#recordError('auth', reason)
+    }
     client.onAuthLogout = () => this.#publish('guest')
-    client.onAuthRefreshError = () => this.#expire()
+    client.onAuthRefreshError = reason => {
+      if (!this.#closed && reason !== undefined) {
+        if (this.#starting || this.#pending) this.#lastAuthError = reason
+        else this.#recordError('refresh', reason)
+      }
+      this.#expire()
+    }
     client.onTokenExpired = () => this.#publish('expired')
   }
 
@@ -43,6 +243,22 @@ export class Idpass {
 
   // Issuer and subject together identify the person. Never part of the view state.
   get identity() { return this.#identity }
+
+  // Sanitized operational error log. Never part of the view state.
+  get errorLog() { return this.#errorLog }
+
+  #recordError(action, reason, {fallback, url} = {}) {
+    if (this.#closed) return
+    try {
+      this.#errorLog.record(reason, {
+        action,
+        fallback,
+        url,
+        realm: this.#client?.realm,
+        clientId: this.#client?.clientId,
+      })
+    } catch {}
+  }
 
   // keycloak-js parses the tokens. Accept them only for this realm and this client.
   #verified() {
@@ -107,13 +323,26 @@ export class Idpass {
 
   start() {
     if (this.#closed) return Promise.reject(new Error('İstemci kapalı'))
-    this.#init ??= Promise.resolve().then(() => {
+    this.#init ??= Promise.resolve().then(async () => {
       if (this.#closed) return false
-      return this.#client.init({flow: 'standard', pkceMethod: 'S256', redirectUri: this.#returnTo})
+      this.#starting = true
+      try {
+        return await this.#client.init({flow: 'standard', pkceMethod: 'S256', redirectUri: this.#returnTo})
+      } finally {
+        this.#starting = false
+      }
     }).then(() => {
+      if (this.#lastAuthError !== undefined) {
+        const pendingError = this.#lastAuthError
+        this.#lastAuthError = undefined
+        this.#recordError('start', pendingError)
+      }
       this.#settle('guest')
       return this.state
-    }).catch(() => {
+    }).catch(error => {
+      const fallback = this.#lastAuthError
+      this.#lastAuthError = undefined
+      this.#recordError('start', error, {fallback})
       this.#publish('error')
       throw new Error('Kimlik hizmeti başlatılamadı')
     })
@@ -142,6 +371,11 @@ export class Idpass {
       try {
         await call()
         if (this.#pending?.promise !== promise) throw new Error('Oturum değişti')
+        if (this.#lastAuthError !== undefined) {
+          const pendingError = this.#lastAuthError
+          this.#lastAuthError = undefined
+          this.#recordError(action, pendingError)
+        }
         if (renewal ? generation === this.#session : this.state.status === action) {
           if (action === 'logout') this.#publish('guest')
           else {
@@ -150,8 +384,11 @@ export class Idpass {
           }
         }
         return this.state
-      } catch {
+      } catch (error) {
+        const fallback = this.#lastAuthError
+        this.#lastAuthError = undefined
         if (this.#pending?.promise !== promise || this.#closed) throw new Error('Oturum değişti')
+        this.#recordError(action, error, {fallback})
         if (action === 'refresh' || action === 'authorize') {
           this.#client.clearToken?.()
           this.#expire()
@@ -217,13 +454,23 @@ export class Idpass {
       if (typeof this.#client.createLoginUrl !== 'function') {
         throw new Error('Parola sıfırlama desteklenmiyor')
       }
-      const target = this.#forgotCredentialsUrl(await this.#client.createLoginUrl(options))
-      if (this.#closed) return
-      const navigate = this.#navigate ?? (typeof globalThis.location?.assign === 'function'
-        ? url => globalThis.location.assign(url)
-        : undefined)
-      if (!navigate) throw new Error('Yönlendirici bulunamadı')
-      await navigate(target)
+      let attemptedUrl
+      try {
+        const loginUrl = await this.#client.createLoginUrl(options)
+        attemptedUrl = loginUrl
+        const target = this.#forgotCredentialsUrl(loginUrl)
+        attemptedUrl = target
+        if (this.#closed) return
+        const navigate = this.#navigate ?? (typeof globalThis.location?.assign === 'function'
+          ? url => globalThis.location.assign(url)
+          : undefined)
+        if (!navigate) throw new Error('Yönlendirici bulunamadı')
+        await navigate(target)
+      } catch (error) {
+        throw readField(error, 'url') === undefined && attemptedUrl !== undefined
+          ? {cause: error, url: attemptedUrl}
+          : error
+      }
     })
   }
   refresh() { return this.#renew('refresh', 30) }
@@ -258,10 +505,11 @@ export class Idpass {
     this.#closed = true
     this.#navigate = undefined
     this.#identity = null
+    this.#lastAuthError = undefined
     this.#state = Object.freeze({status: 'closed', authenticated: false})
     const listeners = [...this.#listeners]
     this.#listeners.clear()
-    for (const key of ['onAuthLogout','onAuthRefreshError','onTokenExpired']) this.#client[key] = undefined
+    for (const key of ['onAuthLogout','onAuthRefreshError','onTokenExpired','onAuthError']) this.#client[key] = undefined
     for (const listener of listeners) listener(this.#state)
   }
 }
