@@ -5,7 +5,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
 import {createHash, randomBytes} from 'node:crypto'
-import {mkdtemp, readFile, readdir, rm, writeFile} from 'node:fs/promises'
+import {mkdtemp, readFile, readdir, rm, stat, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {BackupCheck, LocalRestoreServer, checkBackupFile} from '../restore.mjs'
@@ -116,7 +116,7 @@ function fakeDocker(keycloak) {
       if (args[0] === 'create') return {stdout: `${id()}\n`}
       if (args[0] === 'cp') {
         const text = await readFile(args[1], 'utf8')
-        copied.push({source: args[1], target: args[2], text})
+        copied.push({source: args[1], target: args[2], text, mode: (await stat(args[1])).mode & 0o777})
         keycloak.load(text)
       }
       return {stdout: '', stderr: ''}
@@ -151,6 +151,8 @@ test('ID-128-A Geçerli yedek izole sunucuda geri yüklenir ve örnek hesap yeni
     assert.ok(created.includes('--import-realm'))
     assert.ok(!created.some(arg => /PASSWORD=/.test(arg)), 'admin secret travels only in the environment')
     assert.equal(run.docker.copied.length, 1)
+    // The Keycloak user inside the container must be able to read the copy.
+    assert.equal(run.docker.copied[0].mode, 0o644)
     assert.match(run.docker.copied[0].target, /:\/opt\/keycloak\/data\/import\/idpass-local-realm\.json$/)
     // The file was copied before the container started.
     const cp = commands.findIndex(args => args[0] === 'cp')
@@ -236,5 +238,32 @@ test('Okunamayan yedek dosyası sunucu açmadan reddedilir', async () => {
     assert.throws(() => new LocalRestoreServer(run.docker, {network: 'bridge'}), /kendi ağını/)
   } finally {
     await run.close()
+  }
+})
+
+test('Sunucu hazır olmazsa geri yükleme başarılı sayılmaz ve açılan kaynaklar silinir', async () => {
+  const keycloak = await fakeKeycloak()
+  const docker = fakeDocker({load() {}})
+  const workdir = await mkdtemp(join(tmpdir(), 'id-128-'))
+  try {
+    let tries = 0
+    const server = new LocalRestoreServer(docker, {port: keycloak.port, workdir, sleep: async () => { tries++ }})
+    const realm = JSON.parse(await readFile(REALM_FILE, 'utf8'))
+    const original = server.restore.bind(server)
+    server.restore = backup => original(backup, {timeoutMs: 50})
+    const file = join(workdir, 'yedek.json')
+    await writeFile(file, JSON.stringify(realm))
+    const result = await checkBackupFile(file, {server})
+    assert.deepEqual(result, {ok: false, reason: 'restore-failed', step: 'restore'})
+    assert.ok(tries > 0)
+    const commands = docker.calls.map(call => call.args)
+    assert.ok(commands.some(args => args[0] === 'rm' && args.includes('-f')))
+    assert.ok(commands.some(args => args[0] === 'network' && args[1] === 'rm'))
+    // Only the input file is left. The temporary copy is gone.
+    assert.deepEqual(await readdir(workdir), ['yedek.json'])
+    assert.equal(docker.copied.length, 1)
+  } finally {
+    await keycloak.close()
+    await rm(workdir, {recursive: true, force: true})
   }
 })

@@ -128,17 +128,21 @@ export class RestoreTrial {
     if (missing.length) return fail('backup-incomplete', {missing: Object.freeze(missing)})
 
     const sample = {id: randomUUID(), username: `restore-${randomBytes(4).toString('hex')}@example.test`}
+    let step = 'restore'
     try {
       // 1. Restore a copy of the backup on the isolated server.
       const node = await this.#server.restore(withSampleAccount(backup, sample))
-      if (!(node instanceof ClusterNode)) return fail('restore-failed')
+      if (!(node instanceof ClusterNode)) return fail('restore-failed', {step})
 
       // 2. The server must hold every client and provider of the backup.
+      step = 'inspect'
       const lost = BackupCheck.lost(backup, await this.#server.inspect(), {clientId: this.#clientId})
       if (lost.length) return fail('restore-incomplete', {server: node.name, missing: Object.freeze(lost)})
 
       // ID-128-A: the sample account from the backup signs in again with the same user number.
+      step = 'account'
       const credentials = await this.#server.prepareAccount(sample)
+      step = 'sign-in'
       const signed = await this.#browser(node).signIn(node, credentials)
       const sameUser = signed.status === 'page' && signed.subject === sample.id
       const account = Object.freeze({status: signed.status, sameUser})
@@ -150,6 +154,10 @@ export class RestoreTrial {
         providers: Object.freeze((backup.identityProviders ?? []).map(provider => provider.alias)),
         account,
       })
+    } catch {
+      // A server that does not start or answer means the backup was not restored. Error text may hold
+      // server output, so the result names only the step.
+      return fail('restore-failed', {step})
     } finally {
       await this.#server.remove()
     }
@@ -219,7 +227,8 @@ export class LocalRestoreServer {
     this.#realm = backup.realm
     this.#folder = await mkdtemp(join(this.workdir, 'idpass-restore-'))
     const file = join(this.#folder, 'realm.json')
-    await writeFile(file, JSON.stringify(backup), {mode: 0o600})
+    // The folder is private to this user. The file must stay readable for the Keycloak user in the container.
+    await writeFile(file, JSON.stringify(backup), {mode: 0o644})
     const [network, server] = this.plan()
     await this.#resources.create(network)
     await this.#resources.create(server, {
