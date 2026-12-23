@@ -37,6 +37,7 @@
   "eventsExpiration": 604800,
   "enabledEventTypes": [
     "LOGIN",
+    "LOGIN_ERROR",
     "REFRESH_TOKEN",
     "UPDATE_EMAIL",
     "SEND_VERIFY_EMAIL"

@@ -1,6 +1,7 @@
 import {accountOrigin} from './account-origin.mjs'
 import {LoginTimings} from './timings.mjs'
-export {LoginTimings}
+import {KeycloakLoginMetricsSource, LoginMetrics} from './metrics.mjs'
+export {KeycloakLoginMetricsSource, LoginMetrics, LoginTimings}
 // Keycloak's required action that registers a passkey. The private key stays on the user's device.
 const PASSKEY_TYPE = 'webauthn-passwordless'
 const PASSKEY_ACTION = 'webauthn-register-passwordless'
@@ -607,6 +608,7 @@ export class Idpass {
   #errorCode
   #identityProviders
   #timings
+  #metrics
   #loginTimeout
   #measuredLogin
   #loginStartKey() { return 'idpass:login-started:' + this.#providerKey() }
@@ -614,7 +616,7 @@ export class Idpass {
   #servers
   #restoreServer
 
-  constructor(client, {returnTo, timings, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, clock, verificationCooldown = 60, identityProviders, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin'}) {
+  constructor(client, {returnTo, timings, metrics, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, clock, verificationCooldown = 60, identityProviders, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin'}) {
     if (theme !== undefined || tokens !== undefined) {
       throw new TypeError('Tema yapılandırması durumdan ayrı verilmelidir')
     }
@@ -657,11 +659,13 @@ export class Idpass {
       throw new TypeError('Geçersiz sağlayıcı kaynağı')
     }
     if (timings !== undefined && !(timings instanceof LoginTimings)) throw new TypeError('Geçersiz süre kaydı')
+    if (metrics !== undefined && typeof metrics?.record !== 'function') throw new TypeError('Geçersiz giriş ölçümü')
     // Milliseconds Keycloak has to answer a sign-in. A later answer is a timeout, never a success.
     if (loginTimeout !== undefined && !(Number.isFinite(loginTimeout) && loginTimeout > 0)) {
       throw new TypeError('Geçersiz giriş süresi')
     }
     this.#timings = timings
+    this.#metrics = metrics
     this.#loginTimeout = loginTimeout
     this.#disclosure = new Disclosure(scopes)
     if (app !== undefined) this.#app = Idpass.#mobileApp(app, home)
@@ -1189,6 +1193,7 @@ export class Idpass {
       const elapsed = started === undefined ? undefined : this.#clock.now() - started
       if (elapsed !== undefined && this.#loginTimeout !== undefined && elapsed >= this.#loginTimeout) {
         this.#timings?.record('timeout', elapsed)
+        this.#recordMetric('failure', elapsed)
         this.#remember()
         this.#dropToken()
         this.#publish('error')
@@ -1196,7 +1201,11 @@ export class Idpass {
       }
       this.#listen()
       this.#settle('guest')
-      if (elapsed !== undefined) this.#timings?.record(this.state.authenticated ? 'success' : 'failure', elapsed)
+      if (elapsed !== undefined) {
+        const outcome = this.state.authenticated ? 'success' : 'failure'
+        this.#timings?.record(outcome, elapsed)
+        this.#recordMetric(outcome, elapsed)
+      }
       await this.#finishPasskey()
       if (this.#isLoginReturn(callbackHref)) this.#resume()
       else if (this.#screens.size) this.#remember()
@@ -1204,7 +1213,8 @@ export class Idpass {
     }, error => {
       if (this.#closed || owners.get(this.#client) !== this) return
       this.#remember()
-      this.#takeLoginStart()
+      const started = this.#takeLoginStart()
+      if (started !== undefined) this.#recordMetric('failure', this.#clock.now() - started)
       // Keycloak returned an OAuth error to the redirect address. The adapter is ready for a new login.
       if (this.#callbackFailed && !this.#closed) {
         this.#scrubAddress()
@@ -1486,7 +1496,7 @@ export class Idpass {
   // The start time survives the redirect to Keycloak. Only a number is stored, never account data.
   #markLoginStart() {
     const now = this.#clock.now()
-    if (this.#timings || this.#loginTimeout !== undefined) {
+    if (this.#timings || this.#metrics || this.#loginTimeout !== undefined) {
       try { this.#storage?.setItem(this.#loginStartKey(), String(now)) } catch {}
     }
     return now
@@ -1528,8 +1538,23 @@ export class Idpass {
   #timeLogin(started, outcome, ended = this.#clock.now()) {
     if (started === undefined) return
     this.#takeLoginStart()
-    if (!this.#timings) return
-    this.#timings.record(outcome, Math.max(0, ended - started))
+    const elapsed = Math.max(0, ended - started)
+    this.#timings?.record(outcome, elapsed)
+    this.#recordMetric(outcome, elapsed)
+  }
+
+  #recordMetric(outcome, durationMs) {
+    if (!this.#metrics || this.#closed) return
+    const clientId = this.#client?.clientId
+    if (typeof clientId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,254}$/.test(clientId) ||
+        /^[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}$/.test(clientId)) return
+    try {
+      this.#metrics.record({
+        clientId,
+        outcome: outcome === 'success' ? 'success' : 'failure',
+        durationMs: Math.max(0, durationMs),
+      })
+    } catch {}
   }
 
   // Keycloak shows its own account chooser. Only a newly issued token counts as a new choice.
@@ -1590,29 +1615,40 @@ export class Idpass {
   // Sends the browser to Keycloak, which hands off to the chosen provider. No credentials pass through here.
   async loginWith(target) {
     if (this.#closed) throw new Error('İstemci kapalı')
+    let alias, brokered
     if (typeof target === 'string' && target.startsWith('idp:')) {
-      const alias = target.slice(4)
+      alias = target.slice(4)
       const visible = await this.#visibleProviders()
       if (!alias || !visible.has(alias)) throw new Error('Sağlayıcı kullanılamıyor')
-      return this.#run('login', async () => {
-        this.#brokeredProvider = alias
-        this.#expectedProvider = alias
-        this.#rememberProvider(alias)
-        await this.#onReadyServer(() => this.#client.login({...this.#entryOptions(), idpHint: alias}))
-        if (this.#client.authenticated) this.#reauth = false
-      })
+      brokered = alias
+    } else if (typeof target === 'string' && this.#providers.has(target)) {
+      alias = target
+    } else if (this.#identityProviders) {
+      throw new Error('Sağlayıcı kullanılamıyor')
+    } else {
+      throw new Error('Sağlayıcı izinli değil')
     }
-    if (typeof target === 'string' && this.#providers.has(target)) {
-      return this.#run('login', async () => {
-        this.#expectedProvider = target
-        this.#rememberProvider(target)
-        this.#brokeredProvider = undefined
-        await this.#onReadyServer(() => this.#client.login({...this.#entryOptions(), idpHint: target}))
-        if (this.#client.authenticated) this.#reauth = false
+    let started, timedOut
+    const promise = this.#run('login', async () => {
+      this.#brokeredProvider = brokered
+      this.#expectedProvider = alias
+      this.#rememberProvider(alias)
+      await this.#onReadyServer(async () => {
+        started = this.#markLoginStart()
+        await this.#limitLogin(() => this.#client.login({...this.#entryOptions(), idpHint: alias}), () => { timedOut = this.#clock.now() })
       })
-    }
-    if (this.#identityProviders) throw new Error('Sağlayıcı kullanılamıyor')
-    throw new Error('Sağlayıcı izinli değil')
+      if (this.#client.authenticated) this.#reauth = false
+    })
+    if (this.#measuredLogin?.run === promise) return this.#measuredLogin.result
+    const result = promise.then(state => {
+      this.#timeLogin(started, state.authenticated ? 'success' : 'failure')
+      return state
+    }, reason => {
+      this.#timeLogin(started, timedOut === undefined ? 'failure' : 'timeout', timedOut)
+      throw reason
+    })
+    this.#measuredLogin = {run: promise, result}
+    return result
   }
 
   register(...args) {

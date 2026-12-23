@@ -801,3 +801,31 @@ Her giriş üç sonuçtan birini alır: `success`, `failure` ya da `timeout`. Ke
 Kullanıcı Keycloak sayfasına gidip dönerse süre yine ölçülür. Başlangıç zamanı giderken saklama alanına yazılır. Dönüşte bu zaman okunur ve silinir. Kayıt yalnız sonucu ve süreyi tutar. Hesap, adres ve oturum anahtarı kayda girmez.
 
 Rapordaki `withinTarget` değeri hedef sürede biten başarılı girişlerin sayısıdır. `targetRate` değeri bu sayının bütün girişlere oranıdır. Örneğin yüz girişin doksan beşi hedefte biterse oran 0.95 olur. Yük denemesini yalnız yerel ortamda yapın. Canlı hizmete yük göndermeyin.
+
+## Uygulama bazında giriş ölçümleri
+
+Keycloak başarılı girişi `LOGIN`, başarısız girişi `LOGIN_ERROR` olayı olarak kaydeder.
+`@atonota/idpass/metrics` yolundaki `LoginMetrics` ve `KeycloakLoginMetricsSource` sınıfları bu ölçümleri uygulama kimliğine (`clientId`) göre ayırır.
+`Idpass` kurucusuna `metrics` seçeneğini verdiğinizde istemci de her giriş denemesinin sonucunu ve süresini milisaniye olarak kaydeder.
+
+```js
+import {Idpass} from '@atonota/idpass'
+import {KeycloakLoginMetricsSource, LoginMetrics} from '@atonota/idpass/metrics'
+
+const metrics = new LoginMetrics()
+const auth = new Idpass(adapter, {returnTo: 'http://localhost:5173/', metrics})
+
+const source = new KeycloakLoginMetricsSource({
+  url: 'http://localhost:8080',
+  realm: 'idpass-local',
+  token: hizmetAnahtariAl,
+})
+await metrics.collect(source)
+const ozet = metrics.forApp('idpass-local') // {failures, successes, attempts, averageDurationMs, ...}
+```
+
+- Başarısız giriş sayısı yalnız denemenin yapıldığı uygulamada artar.
+- Başarılı giriş hata sayısını artırmaz ve `successes` alanında izlenir.
+- Giriş süresi her uygulama için ayrı ölçülür (`totalDurationMs`, `averageDurationMs`, `lastDurationMs`).
+- Kullanıcı adı, e-posta, parola, doğrulama kodu, kullanıcı numarası ve oturum anahtarı kaydedilmez.
+- `metrics.toPrometheus()` çıktısı yalnız `client_id` etiketini taşır.
