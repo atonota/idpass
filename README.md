@@ -782,6 +782,7 @@ Cihaz ekranı için `@atonota/idpass/devices` yolundaki iki sınıfı kullanın.
 Sonra o cihazda girişte Keycloak yeniden parola ister. Diğer cihazların kaydı korunur.
 Kullandığınız cihaz için `forget` çağrısı `CURRENT_DEVICE` hatası verir. Bu cihazda çıkış yapın.
 Ekran durumunda oturum numarası ve erişim anahtarı bulunmaz.
+
 ## Doğrulama cihazını değiştirme
 
 Kullanıcı doğrulama uygulamasını yeni bir telefona taşıyabilir.
@@ -902,3 +903,9 @@ Her giriş üç sonuçtan birini alır: `success`, `failure` ya da `timeout`. Ke
 Kullanıcı Keycloak sayfasına gidip dönerse süre yine ölçülür. Başlangıç zamanı giderken saklama alanına yazılır. Dönüşte bu zaman okunur ve silinir. Kayıt yalnız sonucu ve süreyi tutar. Hesap, adres ve oturum anahtarı kayda girmez.
 
 Rapordaki `withinTarget` değeri hedef sürede biten başarılı girişlerin sayısıdır. `targetRate` değeri bu sayının bütün girişlere oranıdır. Örneğin yüz girişin doksan beşi hedefte biterse oran 0.95 olur. Yük denemesini yalnız yerel ortamda yapın. Canlı hizmete yük göndermeyin.
+
+## Kullanıcı profili adı güncelleme
+
+`UserProfile` arayüz modelini `KeycloakAccountGateway` üzerinden Keycloak Hesap API'sinden (`/realms/<alan>/account`) ayırır.
+`auth.allowedProfileFields` yalnız izinli hesap alanlarını (`firstName`, `lastName`, `displayName`, `email`), `auth.editableProfileFields` ise düzenlenebilir ad alanlarını (`firstName`, `lastName`, `displayName`) sunar.
+`await auth.loadProfile()` ve `await auth.updateProfile({displayName: 'Yeni Ad'})` (veya `{firstName, lastName}`) çağrıları oturumu `authorize()` ile doğrular, izin dışı alanları (`role`, `roles`, `password` vb.) reddeder ve ad değişikliğini sağlayıcıdan yeniden okuyarak doğrular. Oturum kapanınca `auth.profile` temizlenir.

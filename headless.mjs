@@ -555,6 +555,108 @@ function callbackStatus(error) {
   return GUEST_ERRORS.has(error.error) ? 'guest' : 'error'
 }
 
+const ALLOWED_PROFILE_FIELDS = Object.freeze(['firstName', 'lastName', 'displayName', 'email'])
+const EDITABLE_PROFILE_FIELDS = Object.freeze(['firstName', 'lastName', 'displayName'])
+const EDITABLE_PROFILE_SET = new Set(EDITABLE_PROFILE_FIELDS)
+const PROFILE_FIELD_SPECS = Object.freeze({
+  firstName: Object.freeze({editable: true, required: true, maxLength: 255}),
+  lastName: Object.freeze({editable: true, required: true, maxLength: 255}),
+  displayName: Object.freeze({editable: true, required: true, maxLength: 511}),
+  email: Object.freeze({editable: false, required: true, maxLength: 255}),
+})
+const PROHIBITED_PERSON_NAME = /[<>/\\";#$%&()*+,:=?@[\]^`{|}~\u0000-\u001f\u007f-\u009f]/
+const JWT_LIKE = /^[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}$/
+
+function normalizeNamePart(value) {
+  if (typeof value !== 'string' || PROHIBITED_PERSON_NAME.test(value)) {
+    throw new Error('Geçersiz profil adı')
+  }
+  const normalized = value.trim().replace(/\s+/g, ' ')
+  if (!normalized || normalized.length > 255 || JWT_LIKE.test(normalized)) {
+    throw new Error('Geçersiz profil adı')
+  }
+  return normalized
+}
+
+function validateUpdateShape(changes) {
+  if (!changes || typeof changes !== 'object' || Array.isArray(changes)) {
+    throw new Error('Geçersiz profil adı')
+  }
+  const proto = Object.getPrototypeOf(changes)
+  if (proto !== Object.prototype && proto !== null) {
+    throw new Error('Geçersiz profil adı')
+  }
+  for (const key of Reflect.ownKeys(changes)) {
+    if (typeof key !== 'string' || !EDITABLE_PROFILE_SET.has(key)) {
+      throw new Error('İzinsiz hesap alanı')
+    }
+  }
+  const hasFirst = Object.hasOwn(changes, 'firstName') && changes.firstName !== undefined
+  const hasLast = Object.hasOwn(changes, 'lastName') && changes.lastName !== undefined
+  const hasDisplay = Object.hasOwn(changes, 'displayName') && changes.displayName !== undefined
+  if (!hasFirst && !hasLast && !hasDisplay) {
+    throw new Error('Geçersiz profil adı')
+  }
+  return {hasFirst, hasLast, hasDisplay}
+}
+
+function resolveUpdatedNames(changes, {hasFirst, hasLast, hasDisplay}, current) {
+  let fullDisplay = null
+  if (hasDisplay) {
+    if (typeof changes.displayName !== 'string' || PROHIBITED_PERSON_NAME.test(changes.displayName)) {
+      throw new Error('Geçersiz profil adı')
+    }
+    fullDisplay = changes.displayName.trim().replace(/\s+/g, ' ')
+    if (!fullDisplay || !fullDisplay.includes(' ')) {
+      throw new Error('Geçersiz profil adı')
+    }
+  }
+  if (fullDisplay !== null) {
+    let firstName, lastName
+    if (hasFirst && hasLast) {
+      firstName = normalizeNamePart(changes.firstName)
+      lastName = normalizeNamePart(changes.lastName)
+    } else if (hasFirst) {
+      firstName = normalizeNamePart(changes.firstName)
+      if (!fullDisplay.startsWith(firstName + ' ')) throw new Error('Geçersiz profil adı')
+      lastName = normalizeNamePart(fullDisplay.slice(firstName.length + 1))
+    } else if (hasLast) {
+      lastName = normalizeNamePart(changes.lastName)
+      if (!fullDisplay.endsWith(' ' + lastName)) throw new Error('Geçersiz profil adı')
+      firstName = normalizeNamePart(fullDisplay.slice(0, fullDisplay.length - lastName.length - 1))
+    } else {
+      const splitAt = fullDisplay.lastIndexOf(' ')
+      firstName = normalizeNamePart(fullDisplay.slice(0, splitAt))
+      lastName = normalizeNamePart(fullDisplay.slice(splitAt + 1))
+    }
+    if (`${firstName} ${lastName}` !== fullDisplay) {
+      throw new Error('Geçersiz profil adı')
+    }
+    return {firstName, lastName}
+  }
+  return {
+    firstName: hasFirst ? normalizeNamePart(changes.firstName) : normalizeNamePart(current.firstName),
+    lastName: hasLast ? normalizeNamePart(changes.lastName) : normalizeNamePart(current.lastName),
+  }
+}
+
+function projectAllowedProfile(account) {
+  const firstName = normalizeNamePart(account?.firstName)
+  const lastName = normalizeNamePart(account?.lastName)
+  const email = typeof account?.email === 'string' && !/[\u0000-\u001f\u007f]/.test(account.email)
+    ? account.email.trim()
+    : ''
+  if (!email || email.length > 255 || JWT_LIKE.test(email)) {
+    throw new Error('Profil bilgileri alınamadı')
+  }
+  return Object.freeze({
+    firstName,
+    lastName,
+    displayName: `${firstName} ${lastName}`,
+    email,
+  })
+}
+
 // Live owner of each adapter. Two live applications must never share one adapter's session.
 const owners = new WeakMap()
 const timedOutClients = new WeakSet()
@@ -717,6 +819,7 @@ export class Idpass {
   #logoutSession = null
   #detachReceiver
   #lastIdentity = null
+  #userProfile
   #profile
   #session = 0
   #sharedSession
@@ -918,7 +1021,6 @@ export class Idpass {
     this.#users = new KeycloakUsers(client, fetch)
     this.#account = new AccountSessions(client, fetch)
     this.#remote = new RemoteSessions(client, fetch)
-    if (fetch !== undefined && typeof fetch !== 'function') throw new TypeError('Geçersiz istek işlevi')
     this.#fetch = fetch ?? (typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : undefined)
     if (storage !== undefined && !(storage && ['getItem', 'setItem', 'removeItem'].every(key => typeof storage[key] === 'function'))) {
       throw new TypeError('Geçersiz saklama alanı')
@@ -967,7 +1069,8 @@ export class Idpass {
     Object.assign(client, this.#hooks)
     owners.set(client, this)
     this.#messages = new ErrorMessages(this.#locale)
-    this.#profile = new ProfileSummary(this, profile)
+    this.#userProfile = new UserProfile(this, new KeycloakAccountGateway(client, {fetch}))
+    this.#profile = profile !== undefined ? new ProfileSummary(this, profile) : null
     // The user may confirm the email in another tab. Coming back only triggers a server read.
     if (typeof page?.addEventListener === 'function') {
       this.#page = page
@@ -1166,9 +1269,11 @@ export class Idpass {
 
   // Issuer and subject together identify the person. Never part of the view state.
   get identity() { return this.#identity }
-
-  // Permitted display summary for the screen, kept separate from session state and tokens.
-  get profile() { return this.#profile.view }
+  // Permitted account profile snapshot or configured display summary, kept separate from session state and tokens.
+  get profile() { return this.#profile ? this.#profile.view : this.#userProfile.data }
+  get userProfile() { return this.#userProfile }
+  get allowedProfileFields() { return this.#userProfile.allowedFields }
+  get editableProfileFields() { return this.#userProfile.editableFields }
 
   // What the app asks for, split into required and optional fields with their purpose.
   disclosure() { return this.#disclosure.describe(this.#locale) }
@@ -2880,6 +2985,14 @@ export class Idpass {
   // Opaque marker for the current sign-in. It changes when the session ends.
   ticket() { return this.state.authenticated ? this.#session : undefined }
   isCurrent(ticket) { return ticket !== undefined && this.ticket() === ticket }
+  loadProfile() {
+    if (this.#closed) return Promise.reject(new Error('İstemci kapalı'))
+    return this.#userProfile.load()
+  }
+  updateProfile(changes) {
+    if (this.#closed) return Promise.reject(new Error('İstemci kapalı'))
+    return this.#userProfile.update(changes)
+  }
   close() {
     if (this.#closed) return
     this.#restoreServer?.()
@@ -2911,6 +3024,7 @@ export class Idpass {
     this.#sessionId = null
     this.#logoutSession = null
     this.#lastIdentity = null
+    this.#userProfile.close()
     this.#shared = null
     verifiedProfiles.delete(this)
     this.#state = AuthState.CLOSED
@@ -3275,6 +3389,260 @@ export class BrowserExtension {
         return this.#snapshot()
       default:
         throw new TypeError('Geçersiz eklenti isteği')
+    }
+  }
+}
+
+// Separates Keycloak's Account REST endpoint (/realms/{realm}/account) from the headless profile UI.
+export class KeycloakAccountGateway {
+  #client
+  #fetch
+
+  constructor(client, {fetch} = {}) {
+    if (!client || typeof client !== 'object') throw new TypeError('Geçersiz kimlik bağdaştırıcısı')
+    if (fetch !== undefined && typeof fetch !== 'function') throw new TypeError('Geçersiz ağ istemcisi')
+    this.#client = client
+    this.#fetch = fetch
+  }
+
+  #endpoint(identity) {
+    const client = this.#client
+    const base = typeof client.authServerUrl === 'string' ? client.authServerUrl.replace(/\/+$/, '') : ''
+    if (!base || typeof client.realm !== 'string' || !client.realm ||
+        !identity || typeof identity.issuer !== 'string' || typeof identity.subject !== 'string' || !identity.subject) {
+      throw new Error('Geçersiz hesap adresi')
+    }
+    const expectedIssuer = base + '/realms/' + encodeURIComponent(client.realm)
+    if (identity.issuer !== expectedIssuer) throw new Error('Geçersiz hesap adresi')
+    const url = new URL(expectedIssuer + '/account')
+    if (url.username || url.password || url.hash || url.search ||
+        !(url.protocol === 'https:' || (url.protocol === 'http:' && (url.hostname === 'localhost' || url.hostname === '127.0.0.1')))) {
+      throw new Error('Geçersiz hesap adresi')
+    }
+    return url.href
+  }
+
+  #bearerToken() {
+    const token = this.#client.token
+    if (!this.#client.authenticated || typeof token !== 'string' || !token.trim()) {
+      throw new Error('Giriş gerekli')
+    }
+    return token
+  }
+
+  #request(url, init) {
+    if (this.#fetch) return this.#fetch(url, init)
+    if (typeof globalThis.fetch === 'function') return globalThis.fetch(url, init)
+    throw new Error('Ağ istemcisi bulunamadı')
+  }
+
+  async read(identity) {
+    const endpoint = this.#endpoint(identity)
+    const token = this.#bearerToken()
+    let response, body
+    try {
+      response = await this.#request(endpoint, {
+        method: 'GET',
+        headers: {Accept: 'application/json', Authorization: `Bearer ${token}`},
+        credentials: 'omit',
+        cache: 'no-store',
+        redirect: 'error',
+      })
+      if (!response?.ok) throw new Error('HTTP')
+      body = await response.json()
+    } catch {
+      throw new Error('Profil bilgileri alınamadı')
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      throw new Error('Profil bilgileri alınamadı')
+    }
+    const subject = body.id ?? body.sub
+    if (subject !== undefined && subject !== identity.subject) {
+      throw new Error('Profil kimliği eşleşmedi')
+    }
+    return Object.freeze({
+      username: typeof body.username === 'string' ? body.username : undefined,
+      email: typeof body.email === 'string' ? body.email : undefined,
+      firstName: typeof body.firstName === 'string' ? body.firstName : '',
+      lastName: typeof body.lastName === 'string' ? body.lastName : '',
+    })
+  }
+
+  async write(identity, {username, email, firstName, lastName}) {
+    const endpoint = this.#endpoint(identity)
+    const token = this.#bearerToken()
+    const payload = {firstName, lastName}
+    if (typeof email === 'string' && email) payload.email = email
+    if (typeof username === 'string' && username) payload.username = username
+    let response
+    try {
+      response = await this.#request(endpoint, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(payload),
+        credentials: 'omit',
+        cache: 'no-store',
+        redirect: 'error',
+      })
+    } catch {
+      throw new Error('Profil adı güncellenemedi')
+    }
+    if (!response?.ok) throw new Error('Profil adı güncellenemedi')
+  }
+}
+
+// Headless user profile model. Exposes only permitted account fields and verifies updates at the provider.
+export class UserProfile {
+  static get ALLOWED_FIELDS() { return ALLOWED_PROFILE_FIELDS }
+  static get EDITABLE_FIELDS() { return EDITABLE_PROFILE_FIELDS }
+  static get FIELDS() { return PROFILE_FIELD_SPECS }
+
+  #auth
+  #gateway
+  #data = null
+  #listeners = new Set()
+  #pending = null
+  #closed = false
+  #unsubscribe
+
+  constructor(auth, gateway) {
+    if (!(auth instanceof Idpass)) throw new TypeError('Geçersiz kimlik istemcisi')
+    if (!gateway || typeof gateway.read !== 'function' || typeof gateway.write !== 'function') {
+      throw new TypeError('Geçersiz hesap bağlantısı')
+    }
+    this.#auth = auth
+    this.#gateway = gateway
+    this.#unsubscribe = auth.subscribe(state => {
+      if (!state.authenticated) this.clear()
+    })
+  }
+
+  get allowedFields() { return ALLOWED_PROFILE_FIELDS }
+  get editableFields() { return EDITABLE_PROFILE_FIELDS }
+  get fields() { return PROFILE_FIELD_SPECS }
+  get data() { return this.#data }
+
+  subscribe(listener) {
+    if (this.#closed) throw new Error('Profil kapalı')
+    if (typeof listener !== 'function') throw new TypeError('Geçersiz dinleyici')
+    this.#listeners.add(listener)
+    listener(this.#data)
+    return () => this.#listeners.delete(listener)
+  }
+
+  #publish(next) {
+    if (this.#closed) return
+    if (this.#data === next) return
+    if (this.#data && next &&
+        this.#data.firstName === next.firstName &&
+        this.#data.lastName === next.lastName &&
+        this.#data.displayName === next.displayName &&
+        this.#data.email === next.email) {
+      return
+    }
+    this.#data = next
+    for (const listener of [...this.#listeners]) listener(this.#data)
+  }
+
+  clear() {
+    this.#publish(null)
+  }
+
+  #guardSession(ticket, before) {
+    if (this.#closed) throw new Error('Profil kapalı')
+    const current = this.#auth.identity
+    if (!this.#auth.isCurrent(ticket) || !current ||
+        current.issuer !== before.issuer || current.subject !== before.subject) {
+      this.clear()
+      throw new Error('Oturum değişti')
+    }
+  }
+
+  #serialize(task) {
+    if (this.#closed) return Promise.reject(new Error('Profil kapalı'))
+    if (this.#pending) return Promise.reject(new Error('Başka işlem sürüyor'))
+    const promise = Promise.resolve().then(task).finally(() => {
+      if (this.#pending === promise) this.#pending = null
+    })
+    this.#pending = promise
+    return promise
+  }
+
+  async #callProvider(ticket, before, operation) {
+    this.#guardSession(ticket, before)
+    let result
+    try {
+      result = await operation()
+    } catch (error) {
+      this.#guardSession(ticket, before)
+      throw error
+    }
+    this.#guardSession(ticket, before)
+    return result
+  }
+
+  load() {
+    const ticket = this.#auth.ticket()
+    const before = this.#auth.identity
+    return this.#serialize(async () => {
+      await this.#auth.authorize()
+      if (this.#closed) throw new Error('Profil kapalı')
+      if (ticket === undefined || !before) throw new Error('Giriş gerekli')
+      const raw = await this.#callProvider(ticket, before, () => this.#gateway.read(before))
+      const projected = projectAllowedProfile(raw)
+      this.#guardSession(ticket, before)
+      this.#publish(projected)
+      return projected
+    })
+  }
+
+  update(changes) {
+    const ticket = this.#auth.ticket()
+    const before = this.#auth.identity
+    return this.#serialize(async () => {
+      await this.#auth.authorize()
+      if (this.#closed) throw new Error('Profil kapalı')
+      const shape = validateUpdateShape(changes)
+      if (ticket === undefined || !before) throw new Error('Giriş gerekli')
+
+      const current = await this.#callProvider(ticket, before, () => this.#gateway.read(before))
+      const {firstName, lastName} = resolveUpdatedNames(changes, shape, current)
+
+      await this.#callProvider(ticket, before, () => this.#gateway.write(before, {
+        username: current.username,
+        email: current.email,
+        firstName,
+        lastName,
+      }))
+
+      await this.#callProvider(ticket, before, () => this.#auth.authorize())
+      const verified = await this.#callProvider(ticket, before, () => this.#gateway.read(before))
+
+      if (verified.firstName !== firstName || verified.lastName !== lastName) {
+        throw new Error('Profil adı doğrulanamadı')
+      }
+      const projected = projectAllowedProfile(verified)
+      this.#guardSession(ticket, before)
+      this.#publish(projected)
+      return projected
+    })
+  }
+
+  close() {
+    if (this.#closed) return
+    this.#closed = true
+    this.#unsubscribe?.()
+    this.#unsubscribe = undefined
+    const hadData = this.#data !== null
+    this.#data = null
+    const listeners = [...this.#listeners]
+    this.#listeners.clear()
+    if (hadData) {
+      for (const listener of listeners) listener(null)
     }
   }
 }
