@@ -91,7 +91,7 @@ async function signedIn(keycloak, user, typed) {
 }
 
 test('Görüntü e-posta değişikliği özelliğini açar ve bağlantı süresi sınırlıdır', () => {
-  assert.match(read('Dockerfile'), /^CMD .*"--features=update-email"/m)
+  assert.match(read('Dockerfile'), /^CMD .*"--features=update-email,recovery-codes"/m)
   assert.equal(realm.verifyEmail, true)
   assert.equal(realm.duplicateEmailsAllowed, false)
   assert.ok(realm.actionTokenGeneratedByUserLifespan > 0)
