@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "exports": {".": "./headless.mjs", "./frappe": "./frappe.mjs"},
+  "exports": {".": "./headless.mjs", "./frappe": "./frappe.mjs", "./cleanup": "./cleanup.mjs"},
   "scripts": {"test": "node --test tests/*.test.mjs"},
   "peerDependencies": {"keycloak-js": ">=26 <27"},
   "license": "MIT"
