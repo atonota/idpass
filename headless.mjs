@@ -1265,6 +1265,7 @@ export class Idpass {
   #waitTimer
   // Time limit of the running sign-in. close() clears it and ends the wait.
   #desktop
+  #emailLink
   #loginLimit
   #callbackFailed = false
   #page
@@ -1318,7 +1319,7 @@ export class Idpass {
   #lastProvider = null
   #staleAuth = false
 
-  constructor(client, {returnTo, errorLog, desktop, extension, logoutReceiver, network, sessionStore, timings, refreshRate, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, loginLimit, loginHelp, organization, maxAge, clock, verificationCooldown = 60, identityProviders, outages, providers = [], organizations = {}, enterprises = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin', organizationPolicies = {}, groupRoles, directory, verificationPolicy = VerificationPolicy.DEFAULT, riskPolicy = RiskPolicy.DEFAULT, now}) {
+  constructor(client, {returnTo, emailLink = false, errorLog, desktop, extension, logoutReceiver, network, sessionStore, timings, refreshRate, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, loginLimit, loginHelp, organization, maxAge, clock, verificationCooldown = 60, identityProviders, outages, providers = [], organizations = {}, enterprises = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin', organizationPolicies = {}, groupRoles, directory, verificationPolicy = VerificationPolicy.DEFAULT, riskPolicy = RiskPolicy.DEFAULT, now}) {
     if (theme !== undefined || tokens !== undefined) {
       throw new TypeError('Tema yapılandırması durumdan ayrı verilmelidir')
     }
@@ -1346,6 +1347,10 @@ export class Idpass {
     if (desktop !== undefined && (app !== undefined || extension !== undefined || !desktop || typeof desktop.run !== 'function' || typeof desktop.cancel !== 'function')) {
       throw new TypeError('Geçersiz masaüstü girişi')
     }
+    if (typeof emailLink !== 'boolean' || (emailLink && (desktop || app || extension))) {
+      throw new TypeError('E-posta bağlantısı yalnız web uygulamalarında kullanılabilir')
+    }
+    this.#emailLink = emailLink
     this.#desktop = desktop
     if (logoutReceiver !== undefined && typeof logoutReceiver?.attach !== 'function') {
       throw new TypeError('Geçersiz çıkış alıcısı')
@@ -2263,7 +2268,7 @@ export class Idpass {
   // Another app of the same realm then opens without asking for the password again.
   #initOptions() {
     const options = {flow: 'standard', pkceMethod: 'S256', redirectUri: this.#returnTo}
-    if (this.#desktop) options.responseMode = 'query'
+    if (this.#desktop || this.#emailLink) options.responseMode = 'query'
     if (!this.#sharedSession) return options
     options.onLoad = 'check-sso'
     if (this.#silentCheck) options.silentCheckSsoRedirectUri = this.#silentCheck

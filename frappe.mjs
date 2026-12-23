@@ -34,9 +34,9 @@ class FrappeSession extends Idpass {
 }
 
 // Treat boot as a display preference, never as proof of identity.
-export function fromFrappe(client, boot, {returnTo, onLocalLogout, errorLog, registration = true, resetPassword = true, navigate, logoutReceiver, tabs, fetch, storage, profile, loginHelp, organization, providers, organizations, organizationPolicies, verificationPolicy, riskPolicy, maxAge, now, clock}) {
+export function fromFrappe(client, boot, {returnTo, onLocalLogout, emailLink, errorLog, registration = true, resetPassword = true, navigate, logoutReceiver, tabs, fetch, storage, profile, loginHelp, organization, providers, organizations, organizationPolicies, verificationPolicy, riskPolicy, maxAge, now, clock}) {
   const locale = typeof boot?.lang === 'string' ? boot.lang.replace('_', '-') : undefined
-  const options = {returnTo, errorLog, registration, resetPassword, locale, navigate, logoutReceiver, tabs, fetch, storage, profile, loginHelp, organization, providers, organizations, organizationPolicies, verificationPolicy, riskPolicy, maxAge, now, clock}
+  const options = {returnTo, emailLink, errorLog, registration, resetPassword, locale, navigate, logoutReceiver, tabs, fetch, storage, profile, loginHelp, organization, providers, organizations, organizationPolicies, verificationPolicy, riskPolicy, maxAge, now, clock}
   return onLocalLogout === undefined ? new Idpass(client, options) : new FrappeSession(client, options, onLocalLogout)
 }
 
