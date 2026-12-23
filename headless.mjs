@@ -926,6 +926,8 @@ export class Idpass {
   #users
   #tabs
   #channel = null
+  // Organization of the last verified sign-in. Tab events carry it, and only the same organization acts on them.
+  #eventScope = null
   #passwordChange = null
 
   #brokeredProvider
@@ -1581,6 +1583,7 @@ export class Idpass {
       this.#identity = identity
       this.#sessionId = sid ?? null
       this.#lastIdentity = identity
+      this.#eventScope = identity.organization ?? null
       this.#shared = this.#captureDisclosure()
       verifiedProfiles.set(this, this.#extractProfileClaims())
       const changed = previous !== JSON.stringify([identity, this.#shared, verifiedProfiles.get(this)])
@@ -2980,9 +2983,15 @@ export class Idpass {
   }
 
   // Another tab of this application signed out. Its Keycloak session is already gone.
+  // Two organizations can share one device and one application. Each event names its organization,
+  // and a tab acts only on events of its own organization. An event without one is not organization-bound.
   #heard(data) {
-    if (this.#closed || !data || typeof data !== 'object' || Object.keys(data).length !== 2 ||
-        data.type !== 'idpass:state' || data.status !== 'guest') return
+    if (this.#closed || !data || typeof data !== 'object' || data.type !== 'idpass:state' || data.status !== 'guest') return
+    const keys = Object.keys(data).length
+    const scoped = Object.hasOwn(data, 'organization')
+    if (keys !== (scoped ? 3 : 2)) return
+    if (scoped && (typeof data.organization !== 'string' || data.organization === '')) return
+    if ((scoped ? data.organization : null) !== this.#eventScope) return
     if (this.#pending?.action === 'logout') return
     this.#signedOut = true
     this.#identity = null
@@ -2991,9 +3000,11 @@ export class Idpass {
     if (this.state.status !== 'guest') this.#publish('guest')
   }
 
-  // Sends only the state. Tokens and identity never leave this tab.
+  // Sends only the state and the organization. Tokens and identity never leave this tab.
   #announce() {
-    try { this.#channel?.postMessage({type: 'idpass:state', status: 'guest'}) } catch {}
+    const message = {type: 'idpass:state', status: 'guest'}
+    if (this.#eventScope !== null) message.organization = this.#eventScope
+    try { this.#channel?.postMessage(message) } catch {}
   }
 
   // A requested address is used only when it exactly matches a registered one. Anything else goes home.

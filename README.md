@@ -147,6 +147,13 @@ Kanal adı sağlayıcı adresinden, Keycloak realm adından ve istemci kimliğin
 Bu yüzden başka bir istemcinin çıkışı sizin oturumunuzu kapatmaz.
 Mesaj yalnız durum bilgisini taşır. Örneğin `{type:'idpass:state', status:'guest'}` gönderilir.
 Mesajda jeton, kullanıcı numarası veya adres bulunmaz.
+Aynı cihazda iki kurum aynı uygulamayı kullanabilir.
+Kurum, `organizations` ayarındaki kurum kimliğidir.
+Kurumla giriş yapılmışsa mesaj bu kimliği de taşır.
+Örneğin `{type:'idpass:state', status:'guest', organization:'kurum-a'}` gönderilir.
+İstemci her mesajda kurum kimliğini denetler.
+Mesaj başka kuruma aitse istemci mesajı yok sayar.
+Bu yüzden bir kurumun çıkışı öteki kurumun oturumunu kapatmaz.
 Tarayıcıda kanal kendiliğinden açılır. Kanalı kapatmak için `tabs:false` verin.
 Tarayıcı dışında kanal için `tabs: name => new BroadcastChannel(name)` verin.
 ## İki uygulamada tek giriş
