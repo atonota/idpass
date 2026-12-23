@@ -89,3 +89,19 @@ test('aynı olay numarası başka kurumun kaydını değiştirmez', async () => 
   await service.apply()
   assert.deepEqual(events.list().map(event => event.organization), ['b'])
 })
+
+test('silme anında yeni koruma ve güncel kaydın tarihi geçerlidir', async () => {
+  const events = new MemoryOrganizationEvents()
+  const holds = new MemoryRetentionHolds()
+  for (const id of ['held', 'recent']) events.record({id, organization: 'a', time: at(20)})
+  const config = {events, holds, policies: {a: 7}, now: () => now}
+  await assert.rejects(new OrganizationEventRetention({...config, now: () => Number.MAX_VALUE}).apply())
+  assert.equal(events.list().length, 2)
+  const pending = new OrganizationEventRetention(config).apply()
+  holds.add({organization: 'a', events: ['held']})
+  events.record({id: 'recent', organization: 'a', time: now})
+  const [report] = await pending
+  assert.deepEqual(report.removed, [])
+  assert.deepEqual(report.held, ['held'])
+  assert.equal(events.list().length, 2)
+})

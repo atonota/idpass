@@ -34,13 +34,22 @@ export class MemoryOrganizationEvents {
     return [...this.#events.values()].filter(event => event.organization === organization && event.time < before)
   }
 
-  // Removes only the listed events of this organization. Ids of another organization are ignored.
-  remove({organization, ids}) {
-    let count = 0
+  // Recheck the live hold and timestamp in the same synchronous operation as deletion.
+  // Durable adapters must implement this operation in one transaction with the hold store.
+  removeExpired({organization, before, ids, holds}) {
+    if (!(holds instanceof MemoryRetentionHolds)) throw new TypeError('Ortak koruma deposu gerekli')
+    const current = holds.active(organization)
+    if (!Array.isArray(current)) throw new TypeError('Koruma kararları okunamadı')
+    const removed = []
+    const held = []
     for (const id of ids) {
-      if (validId(id) && this.#events.delete(JSON.stringify([organization, id]))) count++
+      const key = JSON.stringify([organization, id])
+      const event = this.#events.get(key)
+      if (!event || event.time >= before) continue
+      if (isHeld(current, event)) held.push(id)
+      else if (this.#events.delete(key)) removed.push(id)
     }
-    return count
+    return {removed, held}
   }
 
   list() { return [...this.#events.values()] }
@@ -83,7 +92,7 @@ export class OrganizationEventRetention {
 
   // policies: {organization: days}. An organization without a rule keeps all its events.
   constructor({events, holds, policies, now = Date.now}) {
-    if (typeof events?.older !== 'function' || typeof events?.remove !== 'function') throw new TypeError('Eksik olay deposu')
+    if (typeof events?.older !== 'function' || typeof events?.removeExpired !== 'function') throw new TypeError('Eksik olay deposu')
     if (typeof holds?.active !== 'function') throw new TypeError('Eksik koruma kararları')
     if (typeof now !== 'function') throw new TypeError('Geçersiz saat')
     if (!policies || typeof policies !== 'object') throw new TypeError('Eksik saklama kuralı')
@@ -107,16 +116,17 @@ export class OrganizationEventRetention {
     const report = []
     for (const {organization, days} of this.#policies) {
       const before = now - days * DAY
+      const cutoff = new Date(before).toISOString()
       const holds = await this.#holds.active(organization)
       if (!Array.isArray(holds)) throw new TypeError('Koruma kararları okunamadı')
       const expired = (await this.#events.older({organization, before}))
         // Check the store's answer again. A wrong filter must not remove another organization's event.
         .filter(event => event?.organization === organization && validId(event.id) &&
           Number.isFinite(event.time) && event.time < before)
-      const held = expired.filter(event => isHeld(holds, event)).map(event => event.id)
-      const removed = expired.filter(event => !isHeld(holds, event)).map(event => event.id)
-      if (removed.length) await this.#events.remove({organization, ids: removed})
-      report.push({organization, cutoff: new Date(before).toISOString(), removed, held})
+      const {removed, held} = await this.#events.removeExpired({
+        organization, before, ids: expired.map(event => event.id), holds: this.#holds,
+      })
+      report.push({organization, cutoff, removed, held})
     }
     return report
   }
