@@ -21,7 +21,7 @@ const adapter = new Keycloak({url:'http://localhost:8080', realm:'idpass-local',
 const auth = new Idpass(adapter, {returnTo:'http://localhost:5173/'})
 const unsubscribe = auth.subscribe(state => console.log(state.status))
 await auth.start()
-// auth.login(), auth.register(), auth.resetPassword(), auth.refresh(), auth.logout()
+// auth.login(), auth.openEmailLink(link), auth.register(), auth.resetPassword(), auth.refresh(), auth.logout()
 // Korunan her işlemden önce: await auth.authorize()
 // unsubscribe(), auth.close()
 ```
@@ -54,6 +54,16 @@ Süreli sıfırlama bağlantısı (15 dakika) yalnız kayıtlı adrese gönderil
 Bağlantı tek kullanımlıktır. Kullanıcı yeni parolayı kaydedince Keycloak bağlantıyı geçersiz kılar.
 Aynı bağlantı yeniden açılırsa Keycloak `expiredActionMessage` iletisini gösterir. Eski parola da artık çalışmaz.
 E-posta bağlantının yalnız bir kez kullanılabileceğini söyler (`atResetOnce`).
+
+## Parolasız e-posta bağlantısı
+
+`keycloak.json` içindeki `idpass browser` akışı parolanın yanında tek kullanımlık e-posta bağlantısını (`magiclink`) sunar.
+Uygulama parola veya e-posta adresi almaz ve kendi veritabanında parola saklamaz.
+Kullanıcı `auth.login()` ile açılan Keycloak ekranında “Başka bir yol deneyin” üzerinden “E-posta bağlantısı” adımını seçer.
+Keycloak kayıtlı ve kayıtsız adreslere aynı yansız yanıtı gösterir; yalnız kayıtlı adrese 5 dakika geçerli tek kullanımlık bağlantı gönderir.
+Bağlantı girişi başlatan tarayıcı oturumu ve hedef istemci (`client_id`) ile sınırlandırılır; dış REST uç noktası ve tarayıcılar arası devam kapalıdır.
+İstemcide `auth.openEmailLink(link)` yalnız bu kimlik alanına ve bu uygulamaya ait bağlantıyı kabul eder.
+İlk başarılı kullanımda bağlantı tüketilir ve kayıtlı dönüş adresine (`returnTo`) dönülür. Aynı bağlantının ikinci kullanımı yeni oturum üretmez.
 
 ## Yerel deneme
 

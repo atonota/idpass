@@ -9,14 +9,17 @@ export class Idpass {
   #returnTo
   #registration
   #resetPassword
+  #emailLink
   #locale
   #navigate
   #reauth = false
   #signedOut = false
   #identity = null
   #session = 0
+  #usedLinks = new Set()
+  #inflightLinks = new Set()
 
-  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate}) {
+  constructor(client, {returnTo, registration = true, resetPassword = true, emailLink = true, locale, navigate}) {
     const url = new URL(returnTo)
     if (url.username || url.password || url.hash || url.search ||
         !(url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === 'localhost'))) {
@@ -29,6 +32,7 @@ export class Idpass {
     this.#returnTo = url.href
     this.#registration = registration
     this.#resetPassword = resetPassword
+    this.#emailLink = emailLink
     this.#navigate = navigate
     if (locale !== undefined) {
       const lang = typeof locale === 'string' && /^(tr|en)(-[a-z]{2})?$/i.test(locale) ? locale.slice(0,2).toLowerCase() : 'tr'
@@ -146,7 +150,7 @@ export class Idpass {
           if (action === 'logout') this.#publish('guest')
           else {
             this.#settle('guest')
-            if (action === 'login' && this.state.authenticated) this.#signedOut = false
+            if ((action === 'login' || action === 'emailLink') && this.state.authenticated) this.#signedOut = false
           }
         }
         return this.state
@@ -190,6 +194,38 @@ export class Idpass {
     return url.href
   }
 
+  // Validates a single-use Keycloak magic link for this realm and this target client only.
+  // Returns a normalized URL and a non-reversible SHA-256 digest so the raw key is never kept.
+  async #prepareEmailLink(link) {
+    if (typeof link !== 'string') throw new Error('Geçersiz giriş bağlantısı')
+    let url
+    try { url = new URL(link) } catch { throw new Error('Geçersiz giriş bağlantısı') }
+    const client = this.#client
+    const base = typeof client.authServerUrl === 'string' ? client.authServerUrl.replace(/\/+$/, '') : ''
+    if (!base || typeof client.realm !== 'string' || !client.realm ||
+        typeof client.clientId !== 'string' || !client.clientId) {
+      throw new Error('Geçersiz giriş bağlantısı')
+    }
+    let expected
+    try { expected = new URL(`${base}/realms/${encodeURIComponent(client.realm)}/login-actions/authenticate`) }
+    catch { throw new Error('Geçersiz giriş bağlantısı') }
+    if (url.username || url.password || url.hash ||
+        !(url.protocol === 'https:' || (url.protocol === 'http:' && (url.hostname === 'localhost' || url.hostname === '127.0.0.1'))) ||
+        url.origin !== expected.origin ||
+        url.pathname.replace(/\/+$/, '') !== expected.pathname ||
+        url.searchParams.get('client_id') !== client.clientId) {
+      throw new Error('Geçersiz giriş bağlantısı')
+    }
+    const key = url.searchParams.get('magickey')
+    if (typeof key !== 'string' || key.trim() === '') {
+      throw new Error('Geçersiz giriş bağlantısı')
+    }
+    const bytes = new TextEncoder().encode(`${client.clientId}:${key}`)
+    const hash = await globalThis.crypto.subtle.digest('SHA-256', bytes)
+    const digest = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('')
+    return {target: url.href, digest}
+  }
+
   #renew(action, minValidity) {
     if (this.#signedOut) return Promise.reject(new Error('Giriş gerekli'))
     if (this.#reauth) return Promise.reject(new Error('Yeniden giriş gerekli'))
@@ -226,6 +262,32 @@ export class Idpass {
       await navigate(target)
     })
   }
+  // Follows a passwordless sign-in link bound to this realm and client, consuming it on first success.
+  async openEmailLink(link) {
+    if (this.#closed) throw new Error('İstemci kapalı')
+    if (!this.#emailLink) throw new Error('E-posta bağlantısı kapalı')
+    await this.start()
+    if (this.#closed) return this.state
+    const {target, digest} = await this.#prepareEmailLink(link)
+    if (this.#usedLinks.has(digest) || this.#inflightLinks.has(digest)) {
+      throw new Error('Bağlantı daha önce kullanıldı')
+    }
+    this.#inflightLinks.add(digest)
+    try {
+      return await this.#run('emailLink', async () => {
+        if (this.#closed) return
+        const navigate = this.#navigate ?? (typeof globalThis.location?.assign === 'function'
+          ? url => globalThis.location.assign(url)
+          : undefined)
+        if (!navigate) throw new Error('Yönlendirici bulunamadı')
+        await navigate(target)
+        this.#usedLinks.add(digest)
+        if (this.#client.authenticated) this.#reauth = false
+      })
+    } finally {
+      this.#inflightLinks.delete(digest)
+    }
+  }
   refresh() { return this.#renew('refresh', 30) }
   // Call before every protected action. The forced refresh lets Keycloak check and reset its idle limit.
   authorize() {
@@ -257,6 +319,8 @@ export class Idpass {
     if (this.#closed) return
     this.#closed = true
     this.#navigate = undefined
+    this.#usedLinks.clear()
+    this.#inflightLinks.clear()
     this.#identity = null
     this.#state = Object.freeze({status: 'closed', authenticated: false})
     const listeners = [...this.#listeners]
