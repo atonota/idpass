@@ -990,6 +990,25 @@ Yol verilmezse komut `keycloak.json` dosyasını yedek olarak kullanır.
 11. Komut en sonda açtığı sunucuyu ve ağı siler.
 
 Sonuçta yalnız realm adı, sunucu adı, sağlayıcı adları ve durumlar yazılır. Parola, çerez ve anahtar yazılmaz.
+## Kesintisiz sürüm geçişini sınama
+
+`upgrade.mjs` iki Keycloak sunucusunda tek tek sürüm geçişi yapar ve yeni girişlerin kesilmediğini sınar.
+Her deneme kendi yalıtılmış `id-129` ağında, veritabanında ve kaplarında çalışır. Canlı kullanıcılar ve üretim ayarları değişmez.
+
+Önce uyumlu imajları yerel olarak kurun. Sonra denemeyi çalıştırın:
+
+```sh
+npm run trial:upgrade -- idpass-keycloak:26.8.1 idpass-keycloak:26.8.2 id-129-uyumlu
+```
+
+1. `ReadyServers.drain` yükseltilecek ilk sunucuyu canlı giriş trafiğinden ayırır; yeni `Idpass` girişleri ikinci sunucudan sürer.
+2. Komut önce yalnız ilk sunucuyu hedef imaja yükseltir.
+3. `CompatibilityProbe` yükseltilen ilk sunucunun uygunluğunu `/health/ready`, OIDC keşif yanıtı, `Idpass` yönlendirmeli deneme girişi ve sürümler arası oturum sürekliliği isteğiyle ölçer.
+4. İlk sunucu uyumluysa `ReadyServers.release` ile trafiğe alınır; ardından ikinci sunucu aynı adımlarla yükseltilir ve yeni girişler kesilmez.
+5. İlk sunucu uyumsuzsa geçiş hemen durur, ilk sunucu canlı giriş trafiğine açılmaz ve diğer sunucu yükseltilmez.
+6. Komut en sonda yalnız kendi açtığı kapları ve iç ağı siler.
+
+Sonuçta yalnız sunucu adları, sürüm etiketleri ve giriş sayıları yazılır. Parola, doğrulama kodu, çerez, oturum anahtarı ve kullanıcı numarası yazılmaz.
 ## Giriş süresinin ölçülmesi
 
 İstemci her girişin süresini ölçebilir. Süre girişin başlamasıyla uygulamaya dönüş arasındadır.
