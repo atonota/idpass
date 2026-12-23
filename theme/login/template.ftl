@@ -9,6 +9,7 @@
   5. White label (AJA-5436): stock class names carry the "at-" prefix, and the ids of this template
      start with "at-". The body id is "at-page". The import map loads its module from this theme.
      The rename list is in login-style/build.sh.
+  6. Logo uygulamaya göre seçilir. Kayıtlı istemcinin "idpass.brand" değeri temadaki logoyu seçer (ID-70).
   Keycloak sürümü değişince bu dosyayı yeni temel şablonla karşılaştırın.
 -->
 <#import "field.ftl" as field>
@@ -164,8 +165,19 @@
            İşaret, marka adının ilk harfidir. Ad ve harf realm'in görünen adından gelir, şablona yazılmaz. -->
       <#assign atBrandName = (realm.displayName!"")?trim>
       <#if !atBrandName?has_content><#assign atBrandName = realm.name></#if>
-      <div id="at-header-wrapper" class="at-brand">
+      <#-- ATONOTA 6 (ID-70): the registered client chooses its logo with the "idpass.brand" attribute.
+           The value is only a key. The logo file comes from this theme's "atBrandLogo.<key>" property.
+           A logo address from the client or the request is never used. Unknown key: base mark. -->
+      <#assign atBrandKey = "">
+      <#if client?? && client.attributes??><#assign atBrandKey = (client.attributes["idpass.brand"])!""></#if>
+      <#assign atBrandLogo = "">
+      <#if atBrandKey?matches("[a-z0-9][a-z0-9-]{0,31}")><#assign atBrandLogo = (properties["atBrandLogo." + atBrandKey])!""></#if>
+      <div id="at-header-wrapper" class="at-brand"<#if atBrandLogo?has_content> data-at-brand="${atBrandKey}"</#if>>
+        <#if atBrandLogo?has_content>
+        <img id="at-brand-logo" class="at-brand__logo" src="${url.resourcesPath}/${atBrandLogo}" alt="" aria-hidden="true">
+        <#else>
         <span class="at-brand__mark" aria-hidden="true">${atBrandName?substring(0, 1)?upper_case}</span>
+        </#if>
         <span class="at-brand__name">${atBrandName}</span>
       </div>
       <div class="${properties.kcLoginMainHeader!}">
