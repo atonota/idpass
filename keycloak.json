@@ -26,6 +26,8 @@
       }
     ]
   },
+
+  "ssoSessionIdleTimeout": 300,
   "clients": [{
     "clientId": "idpass-local",
     "enabled": true,

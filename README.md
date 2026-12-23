@@ -22,6 +22,7 @@ const auth = new Idpass(adapter, {returnTo:'http://localhost:5173/'})
 const unsubscribe = auth.subscribe(state => console.log(state.status))
 await auth.start()
 // auth.login(), auth.register(), auth.refresh(), auth.logout()
+// Korunan her işlemden önce: await auth.authorize()
 // unsubscribe(), auth.close()
 ```
 
@@ -34,6 +35,8 @@ Kayıt ekranı e-posta, ad ve soyad ister. Bu alanları `keycloak.json` içindek
 Keycloak her e-posta adresine tek hesap açar. Yeni hesap doğrulanmamış başlar.
 Kullanıcı parolasını e-postayı doğruladıktan sonra Keycloak ekranında belirler.
 Aynı adresle yeni kayıt gelirse Keycloak hesap açmaz. Ekran mevcut hesabın bilgisini göstermez.
+
+Oturum 5 dakika boş kalırsa Keycloak oturumu kapatır. Korunan işlemden önce `auth.authorize()` çağırın. Bu çağrı oturumu sunucuda yeniler ve boş kalma süresini sıfırlar. Süre dolduysa çağrı "Yeniden giriş gerekli" hatası verir. O zaman `auth.login()` çağırın. İstemci yeni girişte kullanıcıdan yeniden doğrulama ister. Toplam oturum süresi Keycloak varsayılanında kalır.
 
 ## Yerel deneme
 
