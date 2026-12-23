@@ -407,6 +407,7 @@ export class Idpass {
   #users
   #tabs
   #channel = null
+  #passwordChange = null
 
   #verificationCooldown
   #verificationUntil = 0
@@ -505,6 +506,9 @@ export class Idpass {
       onTokenExpired: () => this.#publish('expired'),
       // keycloak-js reports the application initiated action result after the redirect back.
       onActionUpdate: (status, action) => {
+        if (!this.#closed && (action === undefined || action === 'UPDATE_PASSWORD')) {
+          this.#passwordChange = ['success', 'cancelled', 'error'].includes(status) ? status : 'error'
+        }
         if (this.#closed) return
         if (typeof action !== 'string' || !['success', 'cancelled', 'error'].includes(status)) return
         this.#action = Object.freeze({action, status})
@@ -518,6 +522,8 @@ export class Idpass {
 
   // Result of the last Keycloak account action, for example {action: 'CONFIGURE_TOTP', status: 'cancelled'}.
   get lastAction() { return this.#action }
+
+  get passwordChange() { return this.#passwordChange }
 
   get state() { return this.#state }
 
@@ -1222,6 +1228,14 @@ export class Idpass {
     return this.#run('configureAuthenticator', () =>
       this.#client.login({...this.#baseOptions(), action: 'CONFIGURE_TOTP'}))
   }
+
+  // Sends the signed-in user to Keycloak's UPDATE_PASSWORD action. Keycloak asks for the current
+  // password again when the sign-in is old, stores the new one and returns. The app never sees either.
+  changePassword() {
+    if (this.#signedOut || this.#reauth || !this.state.authenticated) return Promise.reject(new Error('Giriş gerekli'))
+    this.#passwordChange = null
+    return this.#run('changePassword', () => this.#client.login({...this.#baseOptions(), action: 'UPDATE_PASSWORD'}))
+  }
   refresh() { return this.#renew('refresh', 30) }
   // Call before every protected action. The forced refresh lets Keycloak check and reset its idle limit.
   authorize() {
@@ -1391,6 +1405,7 @@ export class Idpass {
     this.#state = Object.freeze({status: 'closed', authenticated: false})
     const listeners = [...this.#listeners]
     this.#listeners.clear()
+    this.#passwordChange = null
     this.#action = null
     // Release only this instance's callbacks. A later owner of the adapter keeps its own.
     for (const key of HOOKS) if (this.#client[key] === this.#hooks[key]) this.#client[key] = undefined
