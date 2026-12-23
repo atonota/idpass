@@ -704,10 +704,15 @@ export class Idpass {
     this.#identity = null
     this.#shared = null
     verifiedProfiles.delete(this)
-    if (claimed) {
-      try { this.#client.clearToken?.() } catch {}
-    }
+    if (claimed) this.#dropToken()
     this.#publish(claimed ? 'rejected' : fallback)
+  }
+
+  #dropToken() {
+    try { this.#client.clearToken?.() } catch {}
+    if (this.#client.authenticated) {
+      try { this.#client.authenticated = false } catch {}
+    }
   }
 
   subscribe(listener) {
@@ -812,7 +817,7 @@ export class Idpass {
       } catch (reason) {
         if (this.#pending?.promise !== promise || this.#closed) throw new Error('Oturum değişti')
         if (action === 'refresh' || action === 'authorize') {
-          this.#client.clearToken?.()
+          this.#dropToken()
           this.#expire()
           throw new Error('Yeniden giriş gerekli')
         }
@@ -1153,7 +1158,7 @@ export class Idpass {
       try {
         await this.#client.logout({redirectUri: target})
       } finally {
-        this.#client.clearToken?.()
+        this.#dropToken()
       }
     })
   }
@@ -1574,7 +1579,17 @@ export class ProtectedPage {
       if (['guest', 'expired'].includes(this.#auth.state.status)) await this.#auth.login()
       return null
     }
-    await this.#auth.authorize()
+    const wasVisible = this.#content !== null
+    try {
+      await this.#auth.authorize()
+    } catch (error) {
+      this.clear()
+      if (wasVisible && !this.#closed && this.#auth.state.status === 'expired') {
+        await this.#auth.login()
+        return null
+      }
+      throw error
+    }
     if (this.#closed) return null
     const ticket = this.#auth.ticket()
     if (ticket === undefined) return null
