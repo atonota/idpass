@@ -21,12 +21,19 @@ const adapter = new Keycloak({url:'http://localhost:8080', realm:'idpass-local',
 const auth = new Idpass(adapter, {returnTo:'http://localhost:5173/'})
 const unsubscribe = auth.subscribe(state => console.log(state.status))
 await auth.start()
-// auth.login(), auth.register(), auth.refresh(), auth.logout()
+// auth.login(), auth.register(), auth.resetPassword(), auth.refresh(), auth.logout()
 // unsubscribe(), auth.close()
 ```
 
 Giriş ve kayıt için sağlayıcıya yönlendirin. Arayüz durumu tek başına sunucu yetkisi vermez.
 Başlatma başarısız olursa yeni bir sağlayıcı ve istemci oluşturun.
+
+## Parola sıfırlama
+
+“Parolamı unuttum” eylemi için `auth.resetPassword()` çağırın veya Keycloak giriş ekranındaki bağlantıyı kullanın.
+İstemci e-posta ya da parola almaz; kullanıcıyı Keycloak `forgot-credentials` akışına (`login-reset-password.ftl`) yönlendirir.
+Keycloak kayıtlı ve kayıtsız adres başvurularına aynı yansız yanıtı gösterir.
+Süreli sıfırlama bağlantısı (15 dakika) yalnız kayıtlı adrese gönderilir. E-posta ile parola gönderilmez.
 
 ## Yerel deneme
 
