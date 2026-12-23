@@ -100,3 +100,109 @@ export function loginHistoryHandler(history) {
     }
   }
 }
+
+// Organization sign-in history for an organization auditor. Runs on a server next to Keycloak.
+// The organization is the idp_tenant attribute on the Keycloak user record. Keycloak copies it at each login.
+// Each answer row holds only the organization, the time, the application and the result.
+// It never carries a user name, an IP address, a session id, a code, a password or a token.
+export const ORG_AUDITOR_ROLE = 'idpass-org-auditor'
+const PAGE_SIZE = 100
+const MAX_PAGES = 20
+const RESULTS = {LOGIN: 'success', LOGIN_ERROR: 'failure'}
+const APPLICATION = /^[\w.:\-]{1,255}$/
+
+const tenantOf = user => {
+  const value = user?.attributes?.idp_tenant
+  const tenant = Array.isArray(value) ? value[0] : value
+  return typeof tenant === 'string' && tenant ? tenant : null
+}
+
+export class OrganizationLoginHistory {
+  #keycloak
+  #format
+  #limit
+  #role
+
+  constructor({keycloak, timeZone = 'Europe/Istanbul', limit = 50, role = ORG_AUDITOR_ROLE}) {
+    for (const method of ['accountOf', 'signInEvents', 'realmRoles', 'user']) {
+      if (typeof keycloak?.[method] !== 'function') throw new TypeError('Eksik Keycloak bağlantısı')
+    }
+    if (!Number.isInteger(limit) || limit < 1 || limit > MAX_ENTRIES) throw new TypeError('Geçersiz kayıt sınırı')
+    if (typeof role !== 'string' || !role) throw new TypeError('Geçersiz denetçi rolü')
+    this.#keycloak = keycloak
+    this.#limit = limit
+    this.#role = role
+    this.#format = new Intl.DateTimeFormat('tr-TR', {
+      day: 'numeric', month: 'long', year: 'numeric', weekday: 'long',
+      hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone,
+    })
+  }
+
+  // Returns {status: 401} without a valid sign-in and {status: 403} for a non-auditor.
+  // The auditor and the organization always come from Keycloak, never from the request.
+  async forToken(accessToken) {
+    const auditor = await this.#keycloak.accountOf(accessToken)
+    if (!auditor) return {status: 401}
+    const roles = await this.#keycloak.realmRoles(auditor)
+    if (!roles.includes(this.#role)) return {status: 403}
+    const organization = tenantOf(await this.#keycloak.user(auditor))
+    if (!organization) return {status: 403}
+
+    const members = new Map()
+    const belongs = async userId => {
+      if (typeof userId !== 'string' || !userId) return false
+      if (!members.has(userId)) {
+        members.set(userId, this.#keycloak.user(userId).then(user => tenantOf(user) === organization, () => false))
+      }
+      return members.get(userId)
+    }
+
+    const entries = []
+    // The server may return fewer events than asked. Read on from where the last page ended until a page is empty.
+    let first = 0
+    for (let page = 0; page < MAX_PAGES && entries.length < this.#limit; page++) {
+      const events = await this.#keycloak.signInEvents({first, max: PAGE_SIZE})
+      if (!Array.isArray(events) || events.length === 0) break
+      first += events.length
+      for (const event of events) {
+        if (entries.length >= this.#limit) break
+        if (!RESULTS[event?.type] || !Number.isFinite(event.time)) continue
+        if (!await belongs(event.userId)) continue
+        entries.push(this.#entry(organization, event))
+      }
+    }
+    entries.sort((a, b) => b.time.localeCompare(a.time))
+    return {status: 200, organization, entries}
+  }
+
+  #entry(organization, event) {
+    const time = new Date(event.time)
+    const parts = Object.fromEntries(this.#format.formatToParts(time).map(part => [part.type, part.value]))
+    return Object.freeze({
+      organization,
+      time: time.toISOString(),
+      when: `${parts.day} ${parts.month} ${parts.year} ${parts.weekday} ${parts.hour}:${parts.minute}`,
+      application: typeof event.clientId === 'string' && APPLICATION.test(event.clientId) ? event.clientId : 'Bilinmeyen uygulama',
+      result: RESULTS[event.type],
+    })
+  }
+}
+
+// Web standard request handler, for example GET /organization/login-history.
+// The auditor sends their own access token. Query values are ignored.
+export function organizationHistoryHandler(history) {
+  if (typeof history?.forToken !== 'function') throw new TypeError('Eksik kurum giriş geçmişi')
+  return async request => {
+    if (request.method !== 'GET') return json(405, {error: 'Yöntem desteklenmiyor'})
+    const match = /^Bearer ([^\s]+)$/.exec(request.headers.get('authorization') ?? '')
+    if (!match) return json(401, {error: 'Giriş gerekli'})
+    try {
+      const answer = await history.forToken(match[1])
+      if (answer.status === 401) return json(401, {error: 'Giriş gerekli'})
+      if (answer.status === 403) return json(403, {error: 'Bu kayıtları yalnız kurum denetçisi görür'})
+      return json(200, {organization: answer.organization, entries: answer.entries})
+    } catch {
+      return json(502, {error: 'Kurum giriş geçmişi şu anda okunamıyor'})
+    }
+  }
+}
