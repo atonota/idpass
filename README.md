@@ -298,6 +298,17 @@ Dönüşte `auth.lastAction` değeri sonucu gösterir.
 Gizli anahtar ve kodlar uygulamaya gelmez.
 Keycloak hesap ekranı da aynı kurulum seçeneğini gösterir.
 
+## Tüm cihazlardan çıkış
+
+Kullanıcı bütün cihazlarındaki oturumları tek işlemle kapatabilir.
+Uygulama `auth.logoutAll()` çağrısını yapar.
+İstemci önce oturumu Keycloak'ta yeniler.
+Sonra Keycloak hesap hizmetine `DELETE /realms/<alan>/account/sessions` isteği gönderir.
+Keycloak kişiyi isteğin erişim anahtarından bulur. Bu yüzden başka hesabın oturumu kapanmaz.
+Son olarak istemci bu cihazın oturumunu normal çıkışla kapatır.
+Diğer cihazlar sonraki `auth.authorize()` çağrısında "Yeniden giriş gerekli" hatası alır.
+Hesap hizmeti hata verirse çağrı "Kimlik işlemi tamamlanamadı" hatası verir. Bu durumda oturumlar açık kalır.
+Erişim anahtarında `account` hizmetinin `manage-account` yetkisi olmalıdır. Keycloak bu yetkiyi varsayılan olarak verir.
 ## Adres değişikliği uyarısı
 
 Keycloak yeni adresi onaylayınca `UPDATE_EMAIL` olayını kaydeder. Bu olay yalnız yeni kutudaki bağlantı açılınca oluşur.
@@ -468,6 +479,7 @@ await auth.acceptReturn(gelenAdres)
 ```
 
 `acceptReturn` yalnız bu uygulamanın bağlantısını ve bekleyen girişi kabul eder. Başka uygulamanın yolu, farklı durum değeri veya ikinci kullanım "Yanlış uygulama dönüşü" hatası verir. Kabul edilen adres `resume` ile uygulamanın web katmanına yüklenir. Kodun takası keycloak-js içinde PKCE ile yapılır.
+
 ## Yönetici için ikinci doğrulama
 
 Keycloak yöneticiden parola ve doğrulama uygulaması kodu ister. Yönetici, `idpass-admin` rolü olan kullanıcıdır.

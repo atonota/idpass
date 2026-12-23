@@ -423,6 +423,7 @@ export class Idpass {
   #fetch
   #storage
   #passkeyResult = null
+  #sessions
   #adminRole
   #app
   #appState
@@ -498,6 +499,7 @@ export class Idpass {
       throw new TypeError('Geçersiz saklama alanı')
     }
     this.#storage = storage ?? (() => { try { return globalThis.sessionStorage } catch { return undefined } })()
+    this.#sessions = new KeycloakSessions(client, fetch)
     this.#location = location
     this.#history = history
     if (app !== undefined) this.#app = Idpass.#mobileApp(app, this.#returnTo)
@@ -850,7 +852,7 @@ export class Idpass {
         await call()
         if (this.#pending?.promise !== promise) throw new Error('Oturum değişti')
         if (renewal ? generation === this.#session : this.state.status === action) {
-          if (action === 'logout') this.#publish('guest')
+          if (action === 'logout' || action === 'logoutAll') this.#publish('guest')
           else {
             this.#settle('guest')
             if (action === 'login' && this.state.authenticated) this.#signedOut = false
@@ -1584,6 +1586,26 @@ export class Idpass {
     return Object.freeze({subject, status: 'frozen'})
   }
 
+  // Ends every Keycloak session of the signed-in person, then this device's session.
+  // Keycloak takes the person from the access token, so other accounts stay signed in.
+  logoutAll() {
+    if (this.#closed) return Promise.reject(new Error('İstemci kapalı'))
+    if (!this.state.authenticated) return Promise.reject(new Error('Giriş gerekli'))
+    return this.#run('logoutAll', async () => {
+      await this.#client.updateToken(-1)
+      const identity = this.#verified()
+      if (!identity) throw new Error('Giriş gerekli')
+      await this.#sessions.endOthers()
+      this.#signedOut = true
+      this.#session++
+      try {
+        await this.#client.logout({redirectUri: this.#returnTo})
+      } finally {
+        this.#client.clearToken?.()
+      }
+    })
+  }
+
   // Opaque marker for the current sign-in. It changes when the session ends.
   ticket() { return this.state.authenticated ? this.#session : undefined }
   isCurrent(ticket) { return ticket !== undefined && this.ticket() === ticket }
@@ -1670,6 +1692,33 @@ export class KeycloakUsers {
     check()
     if ((await this.#read(subject)).enabled !== false) throw new Error('Hesap dondurulamadı')
     check()
+  }
+}
+
+export class KeycloakSessions {
+  #client
+  #fetch
+
+  constructor(client, fetch) {
+    if (fetch !== undefined && typeof fetch !== 'function') throw new TypeError('Geçersiz istek işlevi')
+    this.#client = client
+    this.#fetch = fetch ?? (typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : undefined)
+  }
+
+  // Ends every session of this person except the current one. The caller ends the current one.
+  async endOthers() {
+    const client = this.#client
+    if (!this.#fetch) throw new Error('İstek işlevi bulunamadı')
+    const base = accountOrigin(client)
+    if (!base || typeof client.realm !== 'string' || !client.realm ||
+        typeof client.token !== 'string' || !client.token) throw new Error('Giriş gerekli')
+    const url = base + '/realms/' + encodeURIComponent(client.realm) + '/account/sessions'
+    const response = await this.#fetch(url, {
+      method: 'DELETE', redirect: 'error',
+      headers: {Authorization: 'Bearer ' + client.token, Accept: 'application/json'},
+      credentials: 'omit',
+    })
+    if (!response?.ok) throw new Error('Hesap hizmeti yanıt vermedi')
   }
 }
 
