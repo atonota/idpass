@@ -64,9 +64,27 @@ export class KeycloakAdmin {
     return response.json()
   }
 
-  async loginEvents({first = 0, max = 100} = {}) {
-    const events = await this.#get('/events', {type: 'LOGIN', first, max})
+  // With user set, Keycloak returns only that account's sign-ins.
+  async loginEvents({first = 0, max = 100, user} = {}) {
+    const query = {type: 'LOGIN', first, max}
+    if (user !== undefined) {
+      if (typeof user !== 'string' || !user) throw new TypeError('Geçersiz kullanıcı numarası')
+      query.user = user
+    }
+    const events = await this.#get('/events', query)
     return Array.isArray(events) ? events : []
+  }
+
+  // Keycloak checks the person's own access token and names the account. Returns null when it refuses.
+  async accountOf(accessToken) {
+    if (typeof accessToken !== 'string' || !accessToken || control.test(accessToken)) return null
+    const response = await this.#fetch(this.issuer + '/protocol/openid-connect/userinfo', {
+      redirect: 'error', headers: {authorization: 'Bearer ' + accessToken, accept: 'application/json'},
+    })
+    if (response.status === 401 || response.status === 403) return null
+    if (!response.ok) throw new Error('Keycloak isteği başarısız: ' + response.status)
+    const info = await response.json()
+    return typeof info?.sub === 'string' && info.sub ? info.sub : null
   }
 
   async user(id) { return this.#get('/users/' + encodeURIComponent(id)) }
