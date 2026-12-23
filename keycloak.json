@@ -29,6 +29,10 @@
   },
   "resetPasswordAllowed": true,
   "bruteForceProtected": true,
+  "webAuthnPolicyPasswordlessRpEntityName": "idpass",
+  "webAuthnPolicyPasswordlessUserVerificationRequirement": "required",
+  "webAuthnPolicyPasswordlessResidentKey": "Yes",
+  "webAuthnPolicyPasswordlessPasskeysEnabled": true,
   "eventsEnabled": true,
   "eventsExpiration": 604800,
   "enabledEventTypes": [

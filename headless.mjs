@@ -1,4 +1,7 @@
 import {accountOrigin} from './account-origin.mjs'
+// Keycloak's required action that registers a passkey. The private key stays on the user's device.
+const PASSKEY_ACTION = 'webauthn-register-passwordless'
+
 // The host gave no way to send the browser to Keycloak.
 export class RedirectUnavailable extends Error {
   constructor() {
@@ -416,6 +419,7 @@ export class Idpass {
   #action = null
   #fetch
   #storage
+  #passkeyResult = null
   #adminRole
   #app
   #appState
@@ -511,6 +515,7 @@ export class Idpass {
         }
         if (this.#closed) return
         if (typeof action !== 'string' || !['success', 'cancelled', 'error'].includes(status)) return
+        if (action === PASSKEY_ACTION) this.#passkeyResult = status
         this.#action = Object.freeze({action, status})
       },
     }
@@ -526,6 +531,9 @@ export class Idpass {
   get passwordChange() { return this.#passwordChange }
 
   get state() { return this.#state }
+
+  // Result of the last passkey registration: 'success', 'cancelled', 'error' or null.
+  get passkeyResult() { return this.#passkeyResult }
 
   // Text for the current failure in the user's language, or null when nothing failed.
   get notice() {
@@ -827,7 +835,8 @@ export class Idpass {
     const promise = this.start().then(async () => {
       if (this.#closed) return this.state
       if (this.#pending?.promise !== promise) throw new Error('Oturum değişti')
-      const renewal = action === 'refresh' || action === 'authorize'
+      // These actions keep the current sign-in. Only a changed session moves the state.
+      const renewal = action === 'refresh' || action === 'authorize' || action === 'addPasskey'
       const generation = this.#session
       if (!renewal) this.#publish(action)
       if (this.#closed) return this.state
@@ -849,6 +858,7 @@ export class Idpass {
           this.#expire()
           throw new Error('Yeniden giriş gerekli')
         }
+        if (action === 'addPasskey') throw new Error('Geçiş anahtarı eklenemedi')
         this.#fail(reason)
         throw new Error('Kimlik işlemi tamamlanamadı')
       }
@@ -1235,6 +1245,17 @@ export class Idpass {
     if (this.#signedOut || this.#reauth || !this.state.authenticated) return Promise.reject(new Error('Giriş gerekli'))
     this.#passwordChange = null
     return this.#run('changePassword', () => this.#client.login({...this.#baseOptions(), action: 'UPDATE_PASSWORD'}))
+  }
+  // Keycloak registers the passkey for the signed-in account. The app never sees key material.
+  addPasskey() {
+    if (!this.state.authenticated || this.#reauth || this.#signedOut) return Promise.reject(new Error('Giriş gerekli'))
+    return this.#run('addPasskey', async () => {
+      this.#passkeyResult = null
+      await this.#client.login({...this.#baseOptions(), action: PASSKEY_ACTION})
+    }).then(() => {
+      if (this.#passkeyResult === 'error') throw new Error('Geçiş anahtarı eklenemedi')
+      return this.#passkeyResult
+    })
   }
   refresh() { return this.#renew('refresh', 30) }
   // Call before every protected action. The forced refresh lets Keycloak check and reset its idle limit.
