@@ -387,7 +387,16 @@ export class Idpass {
     return Promise.reject(new RedirectUnavailable())
   }
 
-  login() {
+  // Keycloak alone checks the password. This library never takes credentials,
+  // so a direct password request gets no session and never reaches the adapter.
+  #refuseCredentials(args) {
+    if (args.length === 0 || args.every(arg => arg === undefined)) return null
+    return Promise.reject(new Error('Doğrudan parola girişi kapalı'))
+  }
+
+  login(...args) {
+    const refused = this.#refuseCredentials(args)
+    if (refused) return refused
     const missing = this.#redirect('login')
     if (missing) return missing
     return this.#run('login', async () => {
@@ -427,7 +436,9 @@ export class Idpass {
     })
   }
 
-  register() {
+  register(...args) {
+    const refused = this.#refuseCredentials(args)
+    if (refused) return refused
     if (!this.#registration) return Promise.reject(new Error('Kayıt kapalı'))
     const missing = this.#redirect('register')
     if (missing) return missing
