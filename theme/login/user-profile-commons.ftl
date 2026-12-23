@@ -9,7 +9,7 @@
 <#import "field.ftl" as field>
 <#macro userProfileFormFields>
 	<#assign currentGroup="">
-	
+
 	<#list profile.attributes as attribute>
 
 		<#if attribute.name=='locale' && realm.internationalizationEnabled && locale.currentLanguageTag?has_content>
@@ -204,7 +204,7 @@
 		<#assign classInput=properties.kcInputClassCheckboxInput!>
 		<#assign classLabel=properties.kcInputClassCheckboxLabel!>
 	</#if>
-	
+
 	<#if attribute.annotations.inputOptionsFromValidation?? && attribute.validators[attribute.annotations.inputOptionsFromValidation]?? && attribute.validators[attribute.annotations.inputOptionsFromValidation].options??>
         <#assign options=attribute.validators[attribute.annotations.inputOptionsFromValidation].options>
     <#elseif attribute.validators.options?? && attribute.validators.options.options??>
