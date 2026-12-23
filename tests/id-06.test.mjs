@@ -333,7 +333,7 @@ test('Giriş ekranındaki Parolamı unuttum bağlantısı ve tema şablonları K
   assert.equal(realm.duplicateEmailsAllowed, false)
   assert.equal(realm.editUsernameAllowed, false)
   assert.equal(realm.actionTokenGeneratedByUserLifespan, 900)
-  assert.equal(realm.smtpServer.host, 'host.docker.internal')
+  assert.equal(realm.smtpServer.host, 'idpass-mail')
   assert.equal(realm.smtpServer.port, '1025')
   assert.equal(realm.smtpServer.auth, 'false')
   assert.equal(realm.smtpServer.ssl, 'false')
