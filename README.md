@@ -21,7 +21,7 @@ const adapter = new Keycloak({url:'http://localhost:8080', realm:'idpass-local',
 const auth = new Idpass(adapter, {returnTo:'http://localhost:5173/'})
 const unsubscribe = auth.subscribe(state => console.log(state.status))
 await auth.start()
-// auth.login(), auth.register(), auth.refresh(), auth.logout()
+// auth.login(), auth.register(), auth.resetPassword(), auth.refresh(), auth.logout()
 // Korunan her işlemden önce: await auth.authorize()
 // unsubscribe(), auth.close()
 ```
@@ -44,6 +44,13 @@ Kullanıcı parolasını Keycloak ekranında belirler.
 Aynı adresle yeni kayıt gelirse Keycloak hesap açmaz.
 
 Oturum 5 dakika boş kalırsa Keycloak oturumu kapatır. Korunan işlemden önce `auth.authorize()` çağırın. Bu çağrı oturumu sunucuda yeniler ve boş kalma süresini sıfırlar. Süre dolduysa çağrı "Yeniden giriş gerekli" hatası verir. O zaman `auth.login()` çağırın. İstemci yeni girişte kullanıcıdan yeniden doğrulama ister. Toplam oturum süresi Keycloak varsayılanında kalır.
+
+## Parola sıfırlama
+
+“Parolamı unuttum” eylemi için `auth.resetPassword()` çağırın veya Keycloak giriş ekranındaki bağlantıyı kullanın.
+İstemci e-posta ya da parola almaz; kullanıcıyı Keycloak `forgot-credentials` akışına (`login-reset-password.ftl`) yönlendirir.
+Keycloak kayıtlı ve kayıtsız adres başvurularına aynı yansız yanıtı gösterir.
+Süreli sıfırlama bağlantısı (15 dakika) yalnız kayıtlı adrese gönderilir. E-posta ile parola gönderilmez.
 
 ## Yerel deneme
 

@@ -8,6 +8,7 @@
   "supportedLocales": ["tr","en"],
   "defaultLocale": "tr",
   "registrationAllowed": true,
+  "loginWithEmailAllowed": true,
   "registrationEmailAsUsername": true,
   "duplicateEmailsAllowed": false,
   "verifyEmail": true,

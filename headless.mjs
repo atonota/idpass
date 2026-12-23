@@ -8,21 +8,28 @@ export class Idpass {
   #closed = false
   #returnTo
   #registration
+  #resetPassword
   #locale
+  #navigate
   #reauth = false
   #signedOut = false
   #identity = null
   #session = 0
 
-  constructor(client, {returnTo, registration = true, locale}) {
+  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate}) {
     const url = new URL(returnTo)
     if (url.username || url.password || url.hash || url.search ||
         !(url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === 'localhost'))) {
       throw new TypeError('Geçersiz dönüş adresi')
     }
+    if (navigate !== undefined && typeof navigate !== 'function') {
+      throw new TypeError('Geçersiz yönlendirici')
+    }
     this.#client = client
     this.#returnTo = url.href
     this.#registration = registration
+    this.#resetPassword = resetPassword
+    this.#navigate = navigate
     if (locale !== undefined) {
       const lang = typeof locale === 'string' && /^(tr|en)(-[a-z]{2})?$/i.test(locale) ? locale.slice(0,2).toLowerCase() : 'tr'
       this.#locale = lang
@@ -160,9 +167,27 @@ export class Idpass {
     return promise
   }
 
+  #baseOptions() {
+    return this.#locale ? {redirectUri: this.#returnTo, locale:this.#locale} : {redirectUri: this.#returnTo}
+  }
+
   #entryOptions() {
-    const options = this.#locale ? {redirectUri: this.#returnTo, locale:this.#locale} : {redirectUri: this.#returnTo}
+    const options = this.#baseOptions()
     return this.#reauth ? {...options, prompt: 'login'} : options
+  }
+
+  // Turns keycloak-js's PKCE login URL into Keycloak 26's OIDC forgot-credentials endpoint.
+  #forgotCredentialsUrl(loginUrl) {
+    if (typeof loginUrl !== 'string') throw new Error('Geçersiz parola sıfırlama adresi')
+    const url = new URL(loginUrl)
+    if (url.username || url.password || url.hash ||
+        !(url.protocol === 'https:' || (url.protocol === 'http:' && (url.hostname === 'localhost' || url.hostname === '127.0.0.1'))) ||
+        !/\/realms\/[^/]+\/protocol\/openid-connect\/auth\/?$/.test(url.pathname) ||
+        url.searchParams.get('redirect_uri') !== this.#returnTo) {
+      throw new Error('Geçersiz parola sıfırlama adresi')
+    }
+    url.pathname = url.pathname.replace(/\/auth\/?$/, '/forgot-credentials')
+    return url.href
   }
 
   #renew(action, minValidity) {
@@ -180,6 +205,26 @@ export class Idpass {
   register() {
     if (!this.#registration) return Promise.reject(new Error('Kayıt kapalı'))
     return this.#run('register', () => this.#client.register(this.#entryOptions()))
+  }
+  resetPassword() {
+    if (!this.#resetPassword) return Promise.reject(new Error('Parola sıfırlama kapalı'))
+    return this.#run('resetPassword', async () => {
+      const options = this.#baseOptions()
+      if (typeof this.#client.resetPassword === 'function') {
+        await this.#client.resetPassword(options)
+        return
+      }
+      if (typeof this.#client.createLoginUrl !== 'function') {
+        throw new Error('Parola sıfırlama desteklenmiyor')
+      }
+      const target = this.#forgotCredentialsUrl(await this.#client.createLoginUrl(options))
+      if (this.#closed) return
+      const navigate = this.#navigate ?? (typeof globalThis.location?.assign === 'function'
+        ? url => globalThis.location.assign(url)
+        : undefined)
+      if (!navigate) throw new Error('Yönlendirici bulunamadı')
+      await navigate(target)
+    })
   }
   refresh() { return this.#renew('refresh', 30) }
   // Call before every protected action. The forced refresh lets Keycloak check and reset its idle limit.
@@ -211,6 +256,7 @@ export class Idpass {
   close() {
     if (this.#closed) return
     this.#closed = true
+    this.#navigate = undefined
     this.#identity = null
     this.#state = Object.freeze({status: 'closed', authenticated: false})
     const listeners = [...this.#listeners]
