@@ -35,6 +35,8 @@
   "webAuthnPolicyPasswordlessPasskeysEnabled": true,
   "eventsEnabled": true,
   "eventsExpiration": 604800,
+  "adminEventsEnabled": true,
+  "adminEventsDetailsEnabled": false,
   "enabledEventTypes": [
     "LOGIN",
     "LOGIN_ERROR",
@@ -590,6 +592,17 @@
       "directAccessGrantsEnabled": false
     },
     {
+      "clientId": "idpass-config-admin",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false
+    },
+    {
       "protocolMappers": [
         {
           "name": "risk",
@@ -659,6 +672,21 @@
           "query-users",
           "view-users",
           "manage-users"
+        ]
+      }
+    },
+    {
+      "username": "service-account-idpass-config-admin",
+      "enabled": true,
+      "serviceAccountClientId": "idpass-config-admin",
+      "clientRoles": {
+        "realm-management": [
+          "view-realm",
+          "manage-realm",
+          "view-users",
+          "view-events",
+          "view-identity-providers",
+          "manage-identity-providers"
         ]
       }
     }

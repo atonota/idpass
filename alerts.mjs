@@ -121,6 +121,31 @@ export class KeycloakAdmin {
 
   async user(id) { return this.#get('/users/' + encodeURIComponent(id)) }
 
+  // Current realm settings. Needs view-realm.
+  async realm() { return this.#get('') }
+
+  // Writes updated realm settings back. Needs manage-realm.
+  async updateRealm(representation) {
+    if (!representation || typeof representation !== 'object' || Array.isArray(representation) ||
+        representation.realm !== this.#realm) {
+      throw new TypeError('Kimlik alanı adı değişemez')
+    }
+    const url = this.#base + '/admin/realms/' + encodeURIComponent(this.#realm)
+    const response = await this.#fetch(url, {
+      method: 'PUT', redirect: 'error',
+      headers: {authorization: 'Bearer ' + await this.#token(), 'content-type': 'application/json'},
+      body: JSON.stringify(representation),
+    })
+    if (!response.ok) throw new Error('Keycloak isteği başarısız: ' + response.status)
+  }
+
+  // Realm admin events without raw representations when adminEventsDetailsEnabled stays false.
+  async adminEvents({first = 0, max = 100} = {}) {
+    if (!Number.isInteger(first) || first < 0 || !Number.isInteger(max) || max < 1) throw new TypeError('Geçersiz sayfa')
+    const events = await this.#get('/admin-events', {first, max})
+    return Array.isArray(events) ? events : []
+  }
+
   // One identity provider of the realm. Needs view-identity-providers.
   async identityProviderMappers(alias) {
     if (typeof alias !== 'string' || !/^[a-z0-9][a-z0-9_-]*$/i.test(alias)) throw new TypeError('Geçersiz sağlayıcı adı')

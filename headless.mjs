@@ -9,7 +9,31 @@ import {LoginHelp} from './login-help.mjs'
 import {EnterpriseRegistry} from './enterprise.mjs'
 import {DirectoryAccounts} from './directory.mjs'
 import {DomainLogin} from './domain-login.mjs'
-export {LoginTimings, LoginLimit, RefreshRate, SecondFactorPolicy, GroupRoles, LoginHelp, EnterpriseRegistry, DirectoryAccounts, DomainLogin}
+import {
+  ConfigChangeSummary,
+  MemoryConfigChangeLog,
+  IdentityConfigManager,
+  IdentityConfigGateway,
+  IdentityConfigPanel,
+  identityConfigHandler,
+} from './config-audit.mjs'
+export {
+  LoginTimings,
+  LoginLimit,
+  RefreshRate,
+  SecondFactorPolicy,
+  GroupRoles,
+  LoginHelp,
+  EnterpriseRegistry,
+  DirectoryAccounts,
+  DomainLogin,
+  ConfigChangeSummary,
+  MemoryConfigChangeLog,
+  IdentityConfigManager,
+  IdentityConfigGateway,
+  IdentityConfigPanel,
+  identityConfigHandler,
+}
 // Keycloak's required action that registers a passkey. The private key stays on the user's device.
 const PASSKEY_TYPE = 'webauthn-passwordless'
 const PASSKEY_ACTION = 'webauthn-register-passwordless'

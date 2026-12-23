@@ -1050,6 +1050,32 @@ Her kayıtta kurum, zaman, uygulama ve sonuç bulunur. Sonuç `success` ya da `f
 Kullanıcı adı, IP adresi, parola, doğrulama kodu ve oturum anahtarı yanıtta yer almaz.
 Rolü olmayan hesap 403 yanıtı alır. Bu durumda sunucu olayları hiç okumaz.
 
+## Kimlik yapılandırması değişimi kaydı
+
+Kimlik yapılandırması değişiklikleri sunucuda `@atonota/idpass/config-audit` modülüyle kaydedilir.
+Sunucuda `IdentityConfigManager` ve `identityConfigHandler`, istemcide ise Keycloak bağlantısından ayrılmış `IdentityConfigGateway` ve `IdentityConfigPanel` sınıflarını kullanın.
+
+```js
+import {KeycloakAdmin} from '@atonota/idpass/alerts'
+import {
+  IdentityConfigManager,
+  MemoryConfigChangeLog,
+  identityConfigHandler,
+} from '@atonota/idpass/config-audit'
+
+const keycloak = new KeycloakAdmin({url: 'http://localhost:8080', realm: 'idpass-local', token: hizmetAnahtariAl})
+const store = new MemoryConfigChangeLog()
+const manager = new IdentityConfigManager({keycloak, store, authorize: uygulamaYetkisi})
+const handler = identityConfigHandler(manager)
+```
+
+- Yönetici girişi Keycloak yönlendirmesi ve ikinci doğrulama (`idpass-admin`) ile yapılır; arayüz kitaplığı parola almaz.
+- Sunucu, giriş doğrulamasını (`401`) ve yönetici/uygulama yetkisini (`403`) ayrı denetler.
+- Her değişiklik kaydı işlemi yapan yöneticiyi sağlayıcı adresi (`issuer`) ve kalıcı kullanıcı numarasıyla (`subject`) eşleştirir.
+- Oturum süreleri (`ssoSessionIdleTimeout` gibi) ve diğer açık ayarlar için önceki (`previous`) ve yeni (`next`) değerler izlenebilir biçimde özetlenir.
+- Sağlayıcı sırları (`config.clientSecret`, `config.signingCertificate` gibi) değiştiğinde değişiklik olayı kaydedilir ancak eski ve yeni gizli değerler `[redacted]` olarak maskelenir; gizli değerler geçmişe, yanıta veya ekran durumuna girmez.
+- `keycloak.json` içinde `adminEventsEnabled` açık, ham gösterimleri tutan `adminEventsDetailsEnabled` ise kapalıdır.
+
 ## Tanınan cihazı unutma
 
 Keycloak, açık oturumu olan tarayıcıyı tanır. Bu tarayıcı yeniden girişte parola sormaz.

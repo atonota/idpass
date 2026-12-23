@@ -48,6 +48,7 @@
     "./directory": "./directory.mjs",
     "./org-admin": "./org-admin.mjs",
     "./retention": "./retention.mjs",
-    "./event-export": "./event-export.mjs"
+    "./event-export": "./event-export.mjs",
+    "./config-audit": "./config-audit.mjs"
   }
 }

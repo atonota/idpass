@@ -6,6 +6,7 @@
 // The admin right has an end that Keycloak keeps. Every management call checks it.
 // The answer never carries a secret, a certificate, a password, a code or a token.
 import {EnterpriseRegistry} from './enterprise.mjs'
+import {recordProviderConfigChange} from './config-audit.mjs'
 
 export const ORG_ADMIN_ROLE = 'idpass-org-admin'
 // End of the admin right. Keycloak keeps it on the admin's user record.
@@ -96,18 +97,25 @@ export class OrganizationConnections {
   #registry
   #role
   #now
+  #audit
+  #timeZone
 
-  constructor({keycloak, registry, role = ORG_ADMIN_ROLE, now = Date.now}) {
+  constructor({keycloak, registry, role = ORG_ADMIN_ROLE, now = Date.now, audit, timeZone = 'Europe/Istanbul'}) {
     for (const method of ['accountOf', 'realmRoles', 'user', 'identityProvider', 'identityProviderMappers', 'updateIdentityProvider']) {
       if (typeof keycloak?.[method] !== 'function') throw new TypeError('Eksik Keycloak bağlantısı')
     }
     if (!(registry instanceof EnterpriseRegistry)) throw new TypeError('Eksik kurum kaydı')
     if (typeof role !== 'string' || !role) throw new TypeError('Geçersiz yönetici rolü')
     if (typeof now !== 'function') throw new TypeError('Geçersiz saat')
+    if (audit !== undefined && (typeof audit?.append !== 'function' || typeof keycloak?.issuer !== 'string' || !keycloak.issuer)) {
+      throw new TypeError('Eksik değişiklik kaydı deposu')
+    }
     this.#keycloak = keycloak
     this.#now = now
     this.#registry = registry
     this.#role = role
+    this.#audit = audit
+    this.#timeZone = timeZone
   }
 
   // Returns the admin's organization, or {status} when the token is not enough.
@@ -127,7 +135,7 @@ export class OrganizationConnections {
     const until = untilOf(user)
     const now = this.#now()
     if (until === undefined || !Number.isFinite(now) || now >= until) return {status: 403, expired: true}
-    return {status: 200, organization}
+    return {status: 200, account, organization}
   }
 
   async #matches(provider, alias, organization) {
@@ -168,6 +176,19 @@ export class OrganizationConnections {
     if (!await this.#matches(current, alias, admin.organization)) return {status: 403}
     const next = {...current, ...parsed.changes, config: {...current.config, ...parsed.config}}
     await this.#keycloak.updateIdentityProvider(alias, next)
+    if (this.#audit) {
+      await recordProviderConfigChange({
+        store: this.#audit,
+        actor: {issuer: this.#keycloak.issuer, subject: admin.account},
+        alias,
+        organization: admin.organization,
+        before: current,
+        after: next,
+        id: `org-cfg-${globalThis.crypto.randomUUID()}`,
+        now: this.#now,
+        timeZone: this.#timeZone,
+      })
+    }
     return {status: 200, organization: admin.organization, connection: view(admin.organization, next)}
   }
 }
