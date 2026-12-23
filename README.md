@@ -365,3 +365,23 @@ Hatalı kod girilirse Keycloak oturum açmaz.
 İstemci de yönetici belirtecini ayrıca denetler. Belirteçteki `amr` değerinde `pwd` ve `otp` birlikte olmalıdır.
 Biri eksikse istemci belirteci siler. Durum `rejected` olur ve sonraki giriş parolayı yeniden ister.
 Rol adı farklıysa kurucuya `adminRole: 'rol-adi'` seçeneğini verin.
+
+## İki Keycloak sunucusunu birlikte çalıştırma
+
+`cluster.mjs` bu bilgisayarda iki Keycloak sunucusu açar. İki sunucu aynı sürümü kullanır.
+Bu sürüm `Dockerfile` dosyasındaki sürümdür. Sunucular yalnız deneme için açılan ayrı bir ağa bağlanır.
+Deneme için şu komutu çalıştırın:
+
+```sh
+npm run trial:cluster
+```
+
+1. Komut deneme ağını ve ortak veritabanını açar.
+2. Komut iki sunucuyu aynı küme adıyla başlatır.
+3. Komut her sunucunun kayıtlarından küme üyelerini okur.
+4. İki sunucu aynı iki üyeyi görürse sonuç başarılı olur.
+5. Komut en sonda açtığı kapları ve ağı siler.
+
+Küme adları farklıysa iki ayrı küme oluşur. Bu durum başarılı sayılmaz.
+Veritabanı parolası her denemede yeniden üretilir. Parola komut satırına ve kayıtlara yazılmaz.
+Komut yalnız yerel Docker ile çalışır. Canlı sunucu ayarlarını değiştirmez.

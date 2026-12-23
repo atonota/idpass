@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test tests/*.test.mjs",
+    "trial:cluster": "node cluster.mjs"
   },
   "peerDependencies": {
     "keycloak-js": ">=26 <27"
@@ -20,6 +21,7 @@
     "./account": "./account.mjs",
     "./phone": "./phone.mjs",
     "./consent": "./consent.mjs",
-    "./browser": "./browser.mjs"
+    "./browser": "./browser.mjs",
+    "./cluster": "./cluster.mjs"
   }
 }
