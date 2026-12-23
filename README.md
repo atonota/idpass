@@ -130,6 +130,13 @@ Başlatma başarısız olursa yeni bir sağlayıcı ve istemci oluşturun.
 Aynı sağlayıcıyla açılan istemciler tek başlatma sonucunu paylaşır.
 Keycloak dönüşü yalnız bir kez işler. Sayfa yeniden açılınca yeni oturum oluşmaz.
 
+## Başarısız giriş
+
+Kullanıcı Keycloak sayfasında girişi iptal ederse durum `cancelled` olur.
+Keycloak başka bir hata dönerse durum `error` olur.
+Bu iki durumda giriş düğmesini hemen etkinleştirin. Yeni deneme için `auth.login()` çağırın.
+Keycloak'ın ham hata metni duruma ve hata mesajına girmez.
+
 ## Kayıt
 
 Kayıt ekranı e-posta, ad ve soyad ister. Bu alanları `keycloak.json` içindeki kullanıcı profili zorunlu tutar.

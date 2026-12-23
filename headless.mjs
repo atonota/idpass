@@ -386,6 +386,21 @@ export class MessageLimit {
 
 // The caller owns a dedicated Keycloak adapter. Secrets never enter the view model.
 
+// Maps provider failures to known view states. The provider's raw text never leaves this module.
+const GUEST_ERRORS = new Set(['login_required', 'interaction_required', 'consent_required', 'account_selection_required'])
+
+function isCancelled(error) {
+  return (error?.error === 'access_denied' && !(error instanceof Error)) ||
+    (error instanceof Error && error.message === 'User closed the login window.')
+}
+
+// keycloak-js 26 throws {error, error_description} when the login page returns with an OAuth error.
+function callbackStatus(error) {
+  if (!error || typeof error !== 'object' || error instanceof Error || typeof error.error !== 'string') return undefined
+  if (isCancelled(error)) return 'cancelled'
+  return GUEST_ERRORS.has(error.error) ? 'guest' : 'error'
+}
+
 // Live owner of each adapter. Two live applications must never share one adapter's session.
 const owners = new WeakMap()
 const HOOKS = ['onAuthError', 'onAuthLogout', 'onAuthRefreshError', 'onTokenExpired', 'onActionUpdate']
@@ -464,7 +479,6 @@ function sameProfileView(a, b) {
   return a.name === b.name && a.picture === b.picture &&
     ('name' in a) === ('name' in b) && ('picture' in a) === ('picture' in b)
 }
-
 export class Idpass {
   static #AUTHENTICATED_ACTIONS = Object.freeze(['authorize', 'refresh', 'logout'])
   static #UNVERIFIED_ACTIONS = Object.freeze(['login', 'logout'])
@@ -662,6 +676,7 @@ export class Idpass {
   // Text for the current failure in the user's language, or null when nothing failed.
   get notice() {
     if (this.#state.status === 'expired') return this.#messages.describe('session_expired')
+    if (this.#state.status === 'cancelled') return this.#messages.describe('access_denied')
     if (this.#state.status === 'error') return this.#messages.describe(this.#errorCode)
     return null
   }
@@ -672,6 +687,7 @@ export class Idpass {
       case 'idle':
         return this.#idleActions
       case 'guest':
+      case 'cancelled':
       case 'rejected':
       case 'error':
         return this.#guestActions
@@ -922,7 +938,13 @@ export class Idpass {
       this.#settle('guest')
       await this.#finishPasskey()
       return this.state
-    }).catch(reason => {
+    }, error => {
+      // Keycloak returned an OAuth error to the redirect address. The adapter is ready for a new login.
+      const status = callbackStatus(error)
+      if (!status || typeof this.#client.login !== 'function') throw error
+      this.#scrubAddress()
+      this.#fail(error, status)
+    }).then(() => this.state).catch(reason => {
       this.#scrubAddress()
       this.#fail(reason)
       throw new Error('Kimlik hizmeti başlatılamadı')
@@ -951,9 +973,9 @@ export class Idpass {
     return this.state.status === 'throttled' && this.#clock.now() < this.state.retryAt
   }
 
-  #fail(reason) {
+  #fail(reason, status = 'error') {
     this.#errorCode = errorCode(reason) ?? this.#errorCode
-    this.#publish('error')
+    this.#publish(status)
   }
 
   // The login callback leaves one-time values in the address. Remove them from history,
@@ -1026,8 +1048,11 @@ export class Idpass {
           this.#throttle(wait)
           throw new Error('Yeniden denemeden önce bekleyin')
         }
-        this.#fail(reason)
-        throw new Error('Kimlik işlemi tamamlanamadı')
+        // Release the lock before publishing so a re-enabled login button can start a new attempt at once.
+        this.#pending = undefined
+        const cancelled = isCancelled(reason)
+        this.#fail(reason, cancelled ? 'cancelled' : 'error')
+        throw new Error(cancelled ? (action === 'login' ? 'Giriş iptal edildi' : 'İşlem iptal edildi') : 'Kimlik işlemi tamamlanamadı')
       }
     }).finally(() => {
       if (this.#pending?.promise === promise) this.#pending = undefined
