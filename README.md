@@ -909,3 +909,17 @@ Rapordaki `withinTarget` değeri hedef sürede biten başarılı girişlerin say
 `UserProfile` arayüz modelini `KeycloakAccountGateway` üzerinden Keycloak Hesap API'sinden (`/realms/<alan>/account`) ayırır.
 `auth.allowedProfileFields` yalnız izinli hesap alanlarını (`firstName`, `lastName`, `displayName`, `email`), `auth.editableProfileFields` ise düzenlenebilir ad alanlarını (`firstName`, `lastName`, `displayName`) sunar.
 `await auth.loadProfile()` ve `await auth.updateProfile({displayName: 'Yeni Ad'})` (veya `{firstName, lastName}`) çağrıları oturumu `authorize()` ile doğrular, izin dışı alanları (`role`, `roles`, `password` vb.) reddeder ve ad değişikliğini sağlayıcıdan yeniden okuyarak doğrular. Oturum kapanınca `auth.profile` temizlenir.
+
+## Giriş sınırı her uygulama için ayrıdır
+
+İstemci giriş başlangıçlarını uygulamaya göre sayar. Her Keycloak istemcisinin kendi sayacı vardır.
+
+1. Sınırı `loginLimit: {max, windowSeconds}` seçeneğiyle verin.
+2. Örneğin `{max: 10, windowSeconds: 60}` bir dakikada 10 giriş demektir.
+3. İsterseniz `new LoginLimit(...)` ile tek bir sayaç açın. Bu sayacı birden çok istemciye verin.
+
+Bir uygulamanın sınırı dolunca öteki uygulamanın girişi sürer. Sınırı dolan uygulama Keycloak sayfasını açmaz. Durum `throttled` olur.
+
+İstemci bekleme bilgisini iki yerde verir. Durumdaki `retryAfter` bekleme süresidir ve saniye cinsindendir. `retryAt` girişin yeniden açılacağı andır. Reddedilen sözün hatasında da `retryAfter` bulunur. Süre bitince durum `guest` olur.
+
+Sayaç yalnız zaman bilgisini tarayıcı deposunda tutar. Hesap, parola ve oturum anahtarı sayaca girmez. Bu sayaç tarayıcıdaki bir sınırdır. Sunucu tarafı sınır için ayrı Keycloak ayarı gerekir.
