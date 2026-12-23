@@ -9,6 +9,7 @@ const PLACEHOLDER = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::([^}]*))?\}/g
 
 export class EnterpriseRegistry {
   #providers = new Map()
+  #issuers = new Map()
   #organizations = new Map()
 
   // entries: {'<organization id>': '<Keycloak identity provider alias>'}.
@@ -34,6 +35,7 @@ export class EnterpriseRegistry {
       : value
     const entries = Object.create(null)
     const issuers = new Set()
+    const byAlias = new Map()
     for (const provider of realm?.identityProviders ?? []) {
       if (provider?.providerId !== 'saml' || provider.enabled !== true) continue
       const issuer = resolve(provider.config?.idpEntityId)
@@ -41,6 +43,7 @@ export class EnterpriseRegistry {
         throw new TypeError('Geçersiz SAML sağlayıcı kimliği')
       }
       issuers.add(issuer)
+      byAlias.set(provider.alias, issuer)
       if (provider.config.validateSignature !== 'true' || provider.config.wantAssertionsSigned !== 'true') {
         throw new TypeError('SAML imza denetimi zorunludur')
       }
@@ -58,8 +61,12 @@ export class EnterpriseRegistry {
       if (Object.hasOwn(entries, organization)) throw new TypeError('Kuruluş birden çok sağlayıcıya kayıtlı')
       entries[organization] = provider.alias
     }
-    return new EnterpriseRegistry(entries)
+    const registry = new EnterpriseRegistry(entries)
+    registry.#issuers = byAlias
+    return registry
   }
+
+  issuerOf(alias) { return this.#issuers.get(alias) }
 
   get aliases() { return [...this.#organizations.keys()] }
 

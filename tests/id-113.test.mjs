@@ -28,12 +28,15 @@ function sandbox() {
   const keycloak = new LocalKeycloak({
     providers: copy.identityProviders,
     users: [
-      {id: 'yonetici-a', attributes: {idp_tenant: ['kurum-a']}, roles: [ORG_ADMIN_ROLE]},
-      {id: 'yonetici-b', attributes: {idp_tenant: ['kurum-b']}, roles: [ORG_ADMIN_ROLE]},
+      {id: 'yonetici-a', attributes: {idp_tenant: ['kurum-a']}, roles: [ORG_ADMIN_ROLE, 'idpass-org-admin:kurum-a']},
+      {id: 'yonetici-b', attributes: {idp_tenant: ['kurum-b']}, roles: [ORG_ADMIN_ROLE, 'idpass-org-admin:kurum-b']},
       {id: 'calisan-a', attributes: {idp_tenant: ['kurum-a']}, roles: []},
       {id: 'yonetici-bilinmeyen', attributes: {idp_tenant: ['kurum-z']}, roles: [ORG_ADMIN_ROLE]},
     ],
   })
+  keycloak.providers.get('kurum-saml').config.idpEntityId = 'https://kurum-a.invalid/saml'
+  keycloak.mappers = copy.identityProviderMappers.filter(item => item.config?.attribute === 'idp_tenant')
+  keycloak.mappers[0].config['attribute.value'] = 'kurum-a'
   const admin = new KeycloakAdmin({url: origin, realm, token: async () => 'service-token', fetch: keycloak.fetch})
   const handler = organizationConnectionsHandler(new OrganizationConnections({keycloak: admin, registry}))
   return {keycloak, handler}
@@ -74,6 +77,9 @@ class LocalKeycloak {
     if (one) {
       const user = this.users.get(decodeURIComponent(one[1]))
       return user ? Response.json({id: user.id, attributes: user.attributes}) : new Response(null, {status: 404})
+    }
+    if (rest.endsWith('/mappers')) {
+      return Response.json(this.mappers.filter(item => rest === '/identity-providers/instances/' + item.identityProviderAlias + '/mappers'))
     }
     const provider = /^\/identity-providers\/instances\/([^/]+)$/.exec(rest)
     if (provider) {
@@ -131,7 +137,7 @@ test('ID-113-A yetkili kurum yöneticisi: kendi bağlantılarını yönetir', as
   // Trust settings stay as the realm owner set them.
   assert.equal(stored.config.validateSignature, 'true')
   assert.equal(stored.config.wantAssertionsSigned, 'true')
-  assert.equal(stored.config.idpEntityId, realmConfig.identityProviders.find(item => item.alias === 'kurum-saml').config.idpEntityId)
+  assert.equal(stored.config.idpEntityId, 'https://kurum-a.invalid/saml')
   assert.deepEqual(keycloak.writes, ['kurum-saml'])
 
   // Trust settings cannot be changed through this path.
@@ -186,4 +192,29 @@ test('ID-113-B diğer kurum kimliğiyle istek: diğer sağlayıcı ayarı deği�
   const listed = await (await call(handler, keycloak.signIn('yonetici-b'))).json()
   assert.equal(listed.organization, 'kurum-b')
   assert.deepEqual(listed.connections.map(item => item.alias), ['kurum-b-saml'])
+})
+
+test('girişte değişen kurum alanı yöneticilik yetkisi vermez', async () => {
+  const {keycloak, handler} = sandbox()
+  const token = keycloak.signIn('yonetici-a')
+  keycloak.users.get('yonetici-a').attributes.idp_tenant = ['kurum-b']
+  assert.equal((await call(handler, token)).status, 403)
+  assert.equal((await call(handler, token, {method: 'PUT', path: '/kurum-b-saml',
+    body: {displayName: 'Yeni'}})).status, 403)
+  assert.deepEqual(keycloak.writes, [])
+})
+
+test('aynı adla başka kuruma bağlanan sağlayıcıya erişilemez', async () => {
+  for (const change of ['mapper', 'type', 'issuer']) {
+    const {keycloak, handler} = sandbox()
+    const token = keycloak.signIn('yonetici-a')
+    const provider = keycloak.providers.get('kurum-saml')
+    if (change === 'mapper') keycloak.mappers[0].config['attribute.value'] = 'kurum-b'
+    if (change === 'type') provider.providerId = 'oidc'
+    if (change === 'issuer') provider.config.idpEntityId = 'urn:other'
+    assert.deepEqual((await (await call(handler, token)).json()).connections, [])
+    assert.equal((await call(handler, token, {method: 'PUT', path: '/kurum-saml',
+      body: {enabled: false}})).status, 403)
+    assert.deepEqual(keycloak.writes, [])
+  }
 })

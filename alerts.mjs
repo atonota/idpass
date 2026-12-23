@@ -106,6 +106,11 @@ export class KeycloakAdmin {
   async user(id) { return this.#get('/users/' + encodeURIComponent(id)) }
 
   // One identity provider of the realm. Needs view-identity-providers.
+  async identityProviderMappers(alias) {
+    if (typeof alias !== 'string' || !/^[a-z0-9][a-z0-9_-]*$/i.test(alias)) throw new TypeError('Geçersiz sağlayıcı adı')
+    return this.#get('/identity-providers/instances/' + encodeURIComponent(alias) + '/mappers')
+  }
+
   async identityProvider(alias) {
     if (typeof alias !== 'string' || !/^[a-z0-9][a-z0-9_-]*$/i.test(alias)) throw new TypeError('Geçersiz sağlayıcı adı')
     return this.#get('/identity-providers/instances/' + encodeURIComponent(alias))
