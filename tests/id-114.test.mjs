@@ -103,7 +103,7 @@ function sandbox() {
     if (rest.length === 1 && method === 'GET') return json(200, view(user))
     if (rest.length === 1 && method === 'PUT') {
       const body = JSON.parse(init.body)
-      user.enabled = body.enabled
+      if (body.enabled !== undefined) user.enabled = body.enabled
       user.attributes = body.attributes ?? {}
       return json(204)
     }
@@ -141,7 +141,11 @@ function sandbox() {
   const auth = new Idpass(client, {returnTo: 'http://localhost:5173/', enterprises})
 
   const keys = {[A]: signer(), [B]: signer()}
-  const directory = new KeycloakClosureDirectory({url: BASE, realm: copy.realm, token: async () => 'hizmet', fetch, enterprises})
+  const providerReader = {
+    identityProvider: async alias => copy.identityProviders.find(item => item.alias === alias),
+    identityProviderMappers: async alias => copy.identityProviderMappers.filter(item => item.identityProviderAlias === alias),
+  }
+  const directory = new KeycloakClosureDirectory({url: BASE, realm: copy.realm, token: async () => 'hizmet', fetch, enterprises, providerReader})
   const closures = new OrganizationClosures({
     directory,
     sources: [A, B].map(organization => ({
@@ -150,7 +154,7 @@ function sandbox() {
     })),
   })
   const push = token => closures.handle({method: 'POST', headers: {'content-type': 'application/secevent+jwt'}, body: token})
-  return {users, sessions, calls, add, answers, auth, client, keys, push}
+  return {users, sessions, calls, add, answers, auth, client, keys, push, copy, directory}
 }
 
 test('ID-114-A iki kurumda bağlı tek kullanıcı: A kurumunun bağlantısı kapanır', async () => {
@@ -226,8 +230,32 @@ test('ID-114 sabit numarası eşleşmeyen sağlayıcıda hiçbir bağlantı kapa
   const copy = structuredClone(realm)
   const enterprises = new EnterpriseRegistry({[A]: 'kurum-a-saml', [B]: 'kurum-b-saml'})
   const fetch = async () => { throw new Error('istek gönderilmemeli') }
-  const directory = new KeycloakClosureDirectory({url: BASE, realm: copy.realm, token: async () => 'hizmet', fetch, enterprises})
+  const providerReader = {
+    identityProvider: async alias => copy.identityProviders.find(item => item.alias === alias),
+    identityProviderMappers: async alias => copy.identityProviderMappers.filter(item => item.identityProviderAlias === alias),
+  }
+  const directory = new KeycloakClosureDirectory({url: BASE, realm: copy.realm, token: async () => 'hizmet', fetch, enterprises, providerReader})
   // kurum-a-saml belongs to A by its fixed number. A notice for B through it is refused before any request.
   assert.equal(await directory.close({provider: 'kurum-a-saml', subject: 'a-ali', organization: B}), 'not-found')
   assert.deepEqual(users.get('kc-ali').links, [{identityProvider: 'kurum-a-saml', userId: 'a-ali'}])
+})
+
+test('devredilen bağlantı adıyla diğer kurumun kullanıcısı kapatılamaz', async () => {
+  const {add, calls, copy, directory} = sandbox()
+  add('u1', {tenant: B, links: [{identityProvider: 'kurum-a-saml', userId: 'same'}]})
+  const mapper = copy.identityProviderMappers.find(item => item.identityProviderAlias === 'kurum-a-saml')
+  mapper.config['attribute.value'] = B
+  await assert.rejects(directory.close({provider: 'kurum-a-saml', subject: 'same', organization: A}))
+  assert.ok(calls.every(call => call.startsWith('GET ')))
+})
+
+test('yerel parolası kalan hesapta kurum alanı bağlantıdan önce silinir', async () => {
+  const {add, calls, users, directory} = sandbox()
+  add('u1', {tenant: A, credentials: [{}], links: [{identityProvider: 'kurum-a-saml', userId: 'same'}]})
+  users.get('u1').attributes.other = ['keep']
+  await directory.close({provider: 'kurum-a-saml', subject: 'same', organization: A})
+  assert.deepEqual(users.get('u1').attributes, {other: ['keep']})
+  assert.equal(users.get('u1').enabled, true)
+  const write = calls.findIndex(call => call.startsWith('PUT '))
+  assert.ok(write >= 0 && write < calls.findIndex(call => call.startsWith('DELETE ')))
 })

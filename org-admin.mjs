@@ -105,16 +105,8 @@ export class OrganizationConnections {
   }
 
   async #matches(provider, alias, organization) {
-    const issuer = this.#registry.issuerOf(alias)
-    if (!issuer || provider?.alias !== alias || provider.providerId !== 'saml' ||
-        provider.config?.idpEntityId !== issuer || provider.config.validateSignature !== 'true' ||
-        provider.config.wantAssertionsSigned !== 'true') return false
     const mappers = await this.#keycloak.identityProviderMappers(alias)
-    if (!Array.isArray(mappers)) return false
-    const tenant = mappers.filter(item => item?.config?.attribute === 'idp_tenant')
-    return tenant.length === 1 && tenant[0].identityProviderAlias === alias &&
-      tenant[0].identityProviderMapper === 'hardcoded-attribute-idp-mapper' &&
-      tenant[0].config.syncMode === 'FORCE' && tenant[0].config['attribute.value'] === organization
+    return this.#registry.matchesProvider(provider, alias, organization, mappers)
   }
 
   #aliases(organization) {
