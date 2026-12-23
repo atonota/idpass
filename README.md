@@ -49,6 +49,9 @@ Her seçenekte yalnız `label` ve `action` alanı bulunur. Örneğin `{label: 'G
 Kullanıcı bir seçeneği seçince `auth.loginWith(action)` çağırın.
 İstemci tarayıcıyı Keycloak sayfasına yönlendirir. Keycloak kullanıcıyı seçilen sağlayıcıya gönderir.
 Sağlayıcı kapalıysa ya da listede yoksa çağrı "Sağlayıcı kullanılamıyor" hatası verir.
+İstemci listeyi her çağrıda yeniden okur. Bu yüzden eski yer imi kapalı sağlayıcıyı açamaz.
+Aynı sağlayıcı listede bir kez kapalı görünürse istemci onu kapalı sayar.
+Liste okunamazsa çağrı hata verir. Bu durumda hiçbir sağlayıcı çağrılmaz.
 İstemci parola almaz.
 ## Dönüş adresi
 
