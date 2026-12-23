@@ -55,6 +55,27 @@ Bağlantı tek kullanımlıktır. Kullanıcı yeni parolayı kaydedince Keycloak
 Aynı bağlantı yeniden açılırsa Keycloak `expiredActionMessage` iletisini gösterir. Eski parola da artık çalışmaz.
 E-posta bağlantının yalnız bir kez kullanılabileceğini söyler (`atResetOnce`).
 
+## Hesabı geçici dondurma
+
+Yönetici bir hesabı yeni girişlere geçici olarak kapatabilir.
+
+```js
+const sonuc = await auth.freezeAccount(kullaniciNumarasi, {
+  confirm: () => window.confirm('Hesap dondurulsun mu?'),
+})
+```
+
+- `kullaniciNumarasi`, Keycloak'taki kalıcı kullanıcı numarasıdır.
+- Uygulama önce `confirm` işleviyle soru sorar.
+- Yönetici işlemi iptal ederse sonuç `cancelled` olur. Bu durumda hesap değişmez.
+- Yönetici onay verirse idpass Keycloak oturumunu yeniler.
+- Sonra Keycloak, yöneticinin `manage-users` yetkisini denetler.
+- Yetki yoksa işlem durur ve hesap değişmez.
+- Yetki varsa Keycloak hesabı kapatır. Sonuç `frozen` olur.
+- Hesap kapanınca kullanıcı yeni giriş yapamaz.
+- Yönetici kendi hesabını donduramaz.
+- Parola Keycloak'ta kalır. idpass parolayı görmez ve saklamaz.
+
 ## Yerel deneme
 
 - Node.js 24 ile `npm test` çalıştırın. Testler bellekteki örnek sağlayıcıyı kullanır.
