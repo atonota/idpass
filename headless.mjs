@@ -530,6 +530,8 @@ export class Idpass {
   #clock
   #waitTimer
   #callbackFailed = false
+  #page
+  #onVisible
   #adminRole
   #app
   #appState
@@ -543,7 +545,7 @@ export class Idpass {
   #errorCode
   #identityProviders
 
-  constructor(client, {returnTo, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, tabs, fetch, storage, recoveryLimit, clock, verificationCooldown = 60, identityProviders, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin'}) {
+  constructor(client, {returnTo, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, clock, verificationCooldown = 60, identityProviders, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin'}) {
     if (theme !== undefined || tokens !== undefined) {
       throw new TypeError('Tema yapılandırması durumdan ayrı verilmelidir')
     }
@@ -667,6 +669,16 @@ export class Idpass {
     owners.set(client, this)
     this.#messages = new ErrorMessages(this.#locale)
     this.#profile = new ProfileSummary(this, profile)
+    // The user may confirm the email in another tab. Coming back only triggers a server read.
+    if (typeof page?.addEventListener === 'function') {
+      this.#page = page
+      this.#onVisible = () => {
+        if (page.visibilityState === 'visible' && this.#state.status === 'unverified') {
+          this.checkEmail().catch(() => {})
+        }
+      }
+      page.addEventListener('visibilitychange', this.#onVisible)
+    }
   }
 
   // Result of the last Keycloak account action, for example {action: 'CONFIGURE_TOTP', status: 'cancelled'}.
@@ -1033,7 +1045,7 @@ export class Idpass {
       if (this.#pending?.promise !== promise) throw new Error('Oturum değişti')
       // These actions keep the current sign-in. Only a changed session moves the state.
       const renewal = action === 'refresh' || action === 'authorize' || action === 'addPasskey' || action === 'registerPasskey' ||
-        action === 'completePasskeyRemoval' || action === 'completeAuthenticatorChange'
+        action === 'completePasskeyRemoval' || action === 'completeAuthenticatorChange' || action === 'checkEmail'
       const generation = this.#session
       if (!renewal) this.#publish(action)
       if (this.#closed) return this.state
@@ -1050,6 +1062,8 @@ export class Idpass {
         return this.state
       } catch (reason) {
         if (this.#pending?.promise !== promise || this.#closed) throw new Error('Oturum değişti')
+        // The waiting screen stays. The user can try again.
+        if (action === 'checkEmail') throw new Error('E-posta durumu okunamadı')
         if (action === 'refresh' || action === 'authorize') {
           this.#dropToken()
           this.#expire()
@@ -1666,6 +1680,14 @@ export class Idpass {
   #setPasskey(result) { if (!this.#closed) this.#passkey = Object.freeze(result) }
 
   refresh() { return this.#renew('refresh', 30) }
+  // While the state is "unverified", asks Keycloak for a new token and reads email_verified from it.
+  // The local token is never trusted. Only the server's answer ends the waiting screen.
+  checkEmail() {
+    if (this.#state.status !== 'unverified' && this.#pending?.action !== 'checkEmail') {
+      return Promise.reject(new Error('E-posta doğrulaması beklenmiyor'))
+    }
+    return this.#renew('checkEmail', -1)
+  }
   // Call before every protected action. The forced refresh lets Keycloak check and reset its idle limit.
   authorize() {
     if (!this.#reauth && (!this.#client.authenticated || this.state.status === 'unverified' || this.state.status === 'rejected')) return Promise.reject(new Error('Giriş gerekli'))
@@ -1859,6 +1881,8 @@ export class Idpass {
     this.#closed = true
     this.#passkey = Object.freeze({status: 'idle'})
     this.#navigate = undefined
+    this.#page?.removeEventListener('visibilitychange', this.#onVisible)
+    this.#page = undefined
     this.#appState = undefined
     this.#identity = null
     this.#shared = null

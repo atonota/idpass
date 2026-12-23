@@ -126,6 +126,13 @@ Hatanın `retryAfter` alanı kalan saniyeyi taşır. Bu süreyi kullanıcıya g�
 Keycloak da aynı süreyi sunucuda uygular. Sayfa yenilense bile ikinci ileti oluşmaz.
 Keycloak sayfası bu durumda kalan süreyi Türkçe yazar.
 Ayarı değiştirirseniz istemcide `verificationCooldown` seçeneğini aynı değere getirin.
+`unverified` durumunda bekleme ekranını gösterin. Ekrana “Doğruladım” düğmesi koyun.
+Kullanıcı düğmeye basınca `auth.checkEmail()` çağırın.
+Bu çağrı Keycloak'tan yeni jeton ister. Onayı yalnız sunucunun yanıtından okur.
+Kullanıcı sekmeye geri dönünce istemci aynı denetimi kendisi yapar.
+Adres onaylıysa durum `authenticated` olur ve bekleme ekranı kapanır.
+Adres onaylı değilse durum `unverified` kalır. Giriş tamamlanmaz.
+Sunucuya ulaşılamazsa çağrı "E-posta durumu okunamadı" hatası verir. Durum değişmez.
 Başlatma başarısız olursa yeni bir sağlayıcı ve istemci oluşturun.
 Aynı sağlayıcıyla açılan istemciler tek başlatma sonucunu paylaşır.
 Keycloak dönüşü yalnız bir kez işler. Sayfa yeniden açılınca yeni oturum oluşmaz.
