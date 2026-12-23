@@ -889,6 +889,35 @@ npm run trial:failover
 
 Sonuçta yalnız sunucu adları ve durumlar yazılır. Parola, çerez ve anahtar yazılmaz.
 Komut yalnız yerel Docker ile çalışır. Canlı sunucuya bağlanmaz.
+## Giriş hizmetini yedekten sınama
+
+`restore.mjs` bir realm yedeğini ayrı bir deneme sunucusunda geri yükler. Sonra örnek bir hesapla giriş yapar.
+Yedek dosyası değişmez. Canlı kullanıcılar ve üretim ayarları değişmez.
+
+Yalnız deneme verilerini kullanın. Gerçek hesapları ve parolaları kopyalamayın.
+Deneme ağı dışarıya kapalıdır. Sunucu yalnız yerel bağlantı kabul eder.
+Önce imajı kurun. Sonra yedek dosyasının yolunu verin.
+
+```sh
+docker build -t idpass-keycloak:trial .
+npm run trial:restore -- yedek.json
+```
+
+Yol verilmezse komut `keycloak.json` dosyasını yedek olarak kullanır.
+
+1. Komut yedeği okur. Giriş istemcisi ve her sağlayıcının ayarları yedekte olmalıdır.
+2. Örneğin Google için `clientId` ve `clientSecret` gerekir.
+3. Bir ayar eksikse sonuç `backup-incomplete` olur. Bu durumda sunucu hiç açılmaz.
+4. Komut yedeğin bir kopyasını geçici klasöre yazar. Kopyaya parolasız bir örnek hesap ekler.
+5. Komut yalnız bu iş için bir ağ ve bir sunucu açar. Sunucu yalnız bu bilgisayardan erişilir.
+6. Komut kopyayı sunucuya aktarır ve geçici klasörü siler.
+7. Komut sunucudaki istemcileri ve sağlayıcıları yedekle karşılaştırır.
+8. Sunucuda bir parça eksikse sonuç `restore-incomplete` olur.
+9. Komut örnek hesaba yeni bir parola verir. Parola yalnız bellekte durur.
+10. Örnek hesap Keycloak formuyla giriş yapar. Kullanıcı numarası yedektekiyle aynı olmalıdır.
+11. Komut en sonda açtığı sunucuyu ve ağı siler.
+
+Sonuçta yalnız realm adı, sunucu adı, sağlayıcı adları ve durumlar yazılır. Parola, çerez ve anahtar yazılmaz.
 ## Giriş süresinin ölçülmesi
 
 İstemci her girişin süresini ölçebilir. Süre girişin başlamasıyla uygulamaya dönüş arasındadır.
