@@ -365,3 +365,4 @@ Hatalı kod girilirse Keycloak oturum açmaz.
 İstemci de yönetici belirtecini ayrıca denetler. Belirteçteki `amr` değerinde `pwd` ve `otp` birlikte olmalıdır.
 Biri eksikse istemci belirteci siler. Durum `rejected` olur ve sonraki giriş parolayı yeniden ister.
 Rol adı farklıysa kurucuya `adminRole: 'rol-adi'` seçeneğini verin.
+Ekran kapanınca `page.close()` çağırın. Yükleme işlevi `{signal}` alır. `close()` bu sinyali iptal eder. Kapanan ekrana geç gelen sonuç gitmez.
