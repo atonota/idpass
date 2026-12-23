@@ -634,6 +634,29 @@ Olay bu oturuma aitse durum `guest` olur. Durumdaki `relogin` değeri `true` olu
 Bundan sonra istemci yenileme isteği göndermez. Kullanıcı yeniden giriş yapmalıdır.
 Keycloak birden çok sunucuyla çalışabilir. Bir sunucu kapanan oturumu henüz silmemiş olabilir.
 Bu sunucunun geç gelen yenileme yanıtı da kapanan oturumu açmaz.
+## Bekleyen çıkış bildirimini yeniden gönderme
+
+Bir uygulama çıkış bildirimine yanıt vermeyebilir. Örneğin uygulama o sırada kapalı olabilir.
+Aktarıcı bu uygulamayı kayıt deposunda bekliyor diye tutar.
+Yanıt veren uygulama onaylı diye kaydedilir.
+
+1. Aktarıcıyı `new LogoutRelay({issuer, verify, store, authorize})` ile oluşturun.
+2. `store` için kendi deponuzu verin. Vermezseniz `MemoryLogoutStore` kullanılır.
+3. `authorize(istek)` işlevi yöneticinin yetkisini denetler. İzin için `true` dönmelidir.
+4. Bekleyenleri `await relay.pending()` ile listeleyin.
+5. Yönetici `await relay.resend({id, clientId})` ile bildirimi yeniden gönderir.
+
+`id` değeri bildirimin işlem numarasıdır. Bu değer Keycloak belirtecindeki `jti` değeridir.
+Yeniden gönderilen bildirim aynı işlem numarasını taşır.
+Dinleyici ikinci değer olarak `{id, attempt}` alır. `attempt` kaçıncı deneme olduğunu gösterir.
+Onaylı uygulama bildirimi tekrar almaz. Yalnız bekleyen uygulama alır.
+Dinleyici hatasız biterse kayıt onaylı olur ve bekleme biter.
+Yetki yoksa `resend` "Yeniden gönderme yetkisi yok" hatası verir. Hiçbir uygulama bildirim almaz.
+Bekleyen kayıt yoksa `resend` "Bekleyen çıkış bildirimi yok" hatası verir.
+Uygulama yine yanıt vermezse `resend` "Çıkış bildirimi iletilemedi" hatası verir. Kayıt beklemede kalır.
+Kayıt belirteci tutmaz. Yalnız işlem numarası, uygulama, kişi ve oturum numarasını tutar.
+Aktarıcı kendiliğinden yeniden göndermez. Yeniden gönderimi yönetici başlatır.
+Kendi deponuz `get(id, clientId)`, `save(kayıt)` ve `list()` işlevlerini taşımalıdır.
 ## Telefon numarası doğrulaması
 
 Telefon doğrulamasını uygulama sunucusunda yapın. Tarayıcıda kod üretmeyin.
