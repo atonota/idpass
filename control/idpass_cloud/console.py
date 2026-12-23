@@ -25,6 +25,11 @@ try:  # Frappe is only present on a real site. The core logic runs without it.
 except ImportError:  # pragma: no cover - depends on the environment
     _frappe = None
 
+if _frappe is None:
+    BACKEND_ERRORS = (LookupError, OSError, RuntimeError, TypeError, ValueError)
+else:
+    from .records import BACKEND_ERRORS
+
 ORGANIZATION_DOCTYPE = "Idpass Organization"
 MEMBER_DOCTYPE = "Idpass Organization Member"
 APPLICATION_DOCTYPE = "Idpass Application"
@@ -105,7 +110,7 @@ def list_applications(body: object, *, session, access, store) -> dict:
         user = session.current_user()
     except NotSignedIn:
         raise
-    except Exception:
+    except BACKEND_ERRORS:
         raise NotSignedIn("Oturum doğrulanamadı") from None
     if not isinstance(user, str) or user.strip() in ("", "Guest"):
         raise NotSignedIn("Oturum doğrulanamadı")
@@ -113,7 +118,7 @@ def list_applications(body: object, *, session, access, store) -> dict:
     denied = PermissionDenied("Bu kurumun uygulamalarını göremezsiniz")
     try:
         memberships = access.member_organizations(user)
-    except Exception:
+    except BACKEND_ERRORS:
         raise ReadFailed("Uygulamalar okunamadı") from None
     if not isinstance(memberships, (list, tuple)) or not all(
         isinstance(m, str) and ORGANIZATION_ID.fullmatch(m) for m in memberships
@@ -131,7 +136,7 @@ def list_applications(body: object, *, session, access, store) -> dict:
     for organization in candidates:
         try:
             ok = access.can_read_organization(user, organization) is True
-        except Exception:
+        except BACKEND_ERRORS:
             ok = False
         if ok:
             allowed.append(organization)
@@ -142,7 +147,7 @@ def list_applications(body: object, *, session, access, store) -> dict:
     if allowed:
         try:
             rows = store.applications_of(list(allowed))
-        except Exception:
+        except BACKEND_ERRORS:
             raise ReadFailed("Uygulamalar okunamadı") from None
         if not isinstance(rows, (list, tuple)):
             raise ReadFailed("Uygulamalar okunamadı")
