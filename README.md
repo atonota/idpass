@@ -76,3 +76,10 @@ Giriş ve kayıtta dil seçmek için kurucu seçeneklerine `locale: 'tr-TR'` vey
 Görünüm yalnız `status` ve `authenticated` değerlerini alır. Kişiyi eşleştirmek için `auth.identity` değerini okuyun. Bu değer yalnız sağlayıcı adresini (`issuer`) ve kalıcı kullanıcı numarasını (`subject`) taşır. Uygulama yetkisini sunucuda ayrıca denetleyin.
 
 Çıkış yalnız bu cihazın oturumunu kapatır. `auth.logout()` önce yerel oturumu geçersiz kılar. Sonra Keycloak çıkışını kayıtlı dönüş adresiyle tamamlar. Korunan sayfayı `new ProtectedPage(auth, yukle)` ile açın. Oturum kapanınca sayfa içeriği silinir. Eski oturumla gelen geç yanıt gösterilmez.
+
+## Uygulamaya göre logo
+
+Giriş sayfası logoyu kayıtlı istemciden seçer. İstemcinin `idpass.brand` özniteliğine bir marka anahtarı yazın. Örneğin `"idpass.brand": "idpass"` yazın.
+Logo dosyası yalnız temadan gelir. Anahtar `theme/login/theme.properties` içindeki `atBrandLogo.<anahtar>` satırından dosyayı bulur.
+Yeni uygulama için SVG dosyasını `theme/login/resources/img/brands/` klasörüne koyun. Sonra `theme.properties` dosyasına bir satır ekleyin.
+Anahtar tanımsızsa sayfa temel işareti gösterir. İstekteki ya da istemcideki logo adresi kullanılmaz. Bu yüzden dışarıdan logo eklenmez.

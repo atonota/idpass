@@ -275,6 +275,15 @@
   color: var(--at-primary-text);
 }
 
+/* Application logo (ID-70). It takes the place of the base mark and keeps its size. */
+.at-brand__logo {
+  flex: none;
+  display: block;
+  inline-size: var(--at-brand-mark-size);
+  block-size: var(--at-brand-mark-size);
+  object-fit: contain;
+}
+
 .at-brand__name {
   min-inline-size: 0;
 }
