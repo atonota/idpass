@@ -7,6 +7,7 @@ test('Kullanıcı başarısız bir girişten sonra tekrar deneyebilir',async()=>
   const provider={init:async()=>false,login:async()=>{
     if (++attempts===1) throw new Error('provider-private')
     provider.authenticated=true
+    provider.tokenParsed={email_verified:true}
   }}
   const app=new Idpass(provider,{returnTo:'http://localhost:5173/'})
   await assert.rejects(app.login(), {message:'Kimlik işlemi tamamlanamadı'})

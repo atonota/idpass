@@ -11,6 +11,17 @@
   "registrationEmailAsUsername": true,
   "duplicateEmailsAllowed": false,
   "verifyEmail": true,
+  "editUsernameAllowed": false,
+  "actionTokenGeneratedByUserLifespan": 900,
+  "smtpServer": {
+    "host": "host.docker.internal",
+    "port": "1025",
+    "from": "no-reply@idpass.local",
+    "fromDisplayName": "idpass",
+    "auth": "false",
+    "ssl": "false",
+    "starttls": "false"
+  },
   "resetPasswordAllowed": true,
   "bruteForceProtected": true,
   "clients": [{

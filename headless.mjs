@@ -30,6 +30,12 @@ export class Idpass {
 
   get state() { return this.#state }
 
+  // Keycloak writes email_verified into the token. Until it is true the app stays closed.
+  #session(fallback) {
+    if (!this.#client.authenticated) return fallback
+    return this.#client.tokenParsed?.email_verified === true ? 'authenticated' : 'unverified'
+  }
+
   subscribe(listener) {
     if (this.#closed) throw new Error('İstemci kapalı')
     this.#listeners.add(listener)
@@ -49,7 +55,7 @@ export class Idpass {
       if (this.#closed) return false
       return this.#client.init({flow: 'standard', pkceMethod: 'S256', redirectUri: this.#returnTo})
     }).then(active => {
-      this.#publish(active ? 'authenticated' : 'guest')
+      this.#publish(active ? this.#session('guest') : 'guest')
       return this.state
     }).catch(() => {
       this.#publish('error')
@@ -71,7 +77,7 @@ export class Idpass {
       try {
         await call()
         if (this.state.status === action) {
-          this.#publish(action !== 'logout' && this.#client.authenticated ? 'authenticated' : 'guest')
+          this.#publish(action === 'logout' ? 'guest' : this.#session('guest'))
         }
         return this.state
       } catch {
