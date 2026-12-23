@@ -97,8 +97,13 @@ export class RecognizedDevices {
       this.#guard = new SensitiveActionGuard(auth, {policy, authorize})
       this.#guard.levelFor(operation)
     }
+    let owner
     auth.subscribe(state => {
-      if (!state.authenticated && state.status !== 'reauthenticate') {
+      if (state.status === 'reauthenticate') return
+      const next = state.authenticated ? JSON.stringify([auth.identity?.issuer, auth.identity?.subject]) : undefined
+      const changed = owner !== undefined && owner !== next
+      owner = next
+      if (!state.authenticated || changed) {
         this.#loaded = false
         if (this.#state.status !== 'idle') this.#publish('idle', [])
       }
@@ -160,10 +165,12 @@ export class RecognizedDevices {
   forget(deviceId) {
     if (arguments.length > 1) return Promise.reject(new TypeError('Doğrudan parola girişi kapalı'))
     return this.#exclusive(async () => {
+      let verified
       if (this.#guard) {
         this.#publish('verifying')
         try {
-          await this.#guard.verify(this.#operation)
+          verified = await this.#guard.verifySession(this.#operation)
+          if (!this.#auth.isCurrent(verified.ticket)) throw new Error('Oturum değişti')
         } catch (error) {
           if (error?.code === 'REAUTH_CANCELLED' || error?.code === 'FORBIDDEN') {
             if (this.#auth.state.authenticated) {
@@ -181,6 +188,7 @@ export class RecognizedDevices {
       this.#publish('forgetting')
       try {
         const {ticket, devices} = await this.#fresh()
+        if (verified && verified.ticket !== ticket) throw new Error('Oturum değişti')
         if (!this.#auth.isCurrent(ticket)) throw new Error('Oturum değişti')
         this.#loaded = true
         const target = devices.find(device => device.id === deviceId)

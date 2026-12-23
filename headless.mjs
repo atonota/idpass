@@ -1357,6 +1357,7 @@ export class Idpass {
       verifiedProfiles.delete(this)
       this.#session++
       if (status !== 'login' && status !== 'register') {
+        if (status === 'logout') this.#desktop?.cancel()
         this.#extension?.[CLEAR]({closed: false, abortActive: status === 'logout'})
       }
     }
@@ -3044,6 +3045,7 @@ export class BrowserExtension {
     if (this.#closed) throw new Error('İstemci kapalı')
     if (this.#flow) throw new Error('Başka işlem sürüyor')
     const flow = {done: false, state: undefined, resolve: undefined}
+    const cancelled = new Promise(resolve => { flow.cancel = resolve })
     this.#flow = flow
     try {
       const authUrl = BrowserExtension.#checkAuthUrl(await createUrl(), this.#returnTo)
@@ -3052,12 +3054,12 @@ export class BrowserExtension {
       const context = Object.freeze({extensionId: this.#id, redirectUri: this.#returnTo})
       let verified
       if (this.#launchWebAuthFlow) {
-        const callbackUrl = await this.#launchWebAuthFlow(authUrl.href, context)
+        const callbackUrl = await Promise.race([this.#launchWebAuthFlow(authUrl.href, context), cancelled])
         if (this.#closed || flow.done) return false
         verified = BrowserExtension.#checkCallbackUrl(callbackUrl, this.#returnTo, flow.state)
       } else {
         const wait = new Promise(resolve => { flow.resolve = resolve })
-        await this.#openAuth(authUrl.href, context)
+        await Promise.race([this.#openAuth(authUrl.href, context), cancelled])
         if (this.#closed) return false
         verified = await wait
         if (this.#closed || verified?.cancelled) return false
@@ -3197,6 +3199,7 @@ export class BrowserExtension {
     if (!flow || flow.done) return false
     flow.done = true
     if (this.#flow === flow) this.#flow = null
+    flow.cancel()
     flow.resolve?.({cancelled: true})
     return true
   }
@@ -3803,7 +3806,11 @@ export class SensitiveActionGuard {
     return this.#policy ? this.#policy.levelFor(operation) : this.#auth.verificationLevel(operation)
   }
 
-  async verify(operation) {
+  async verify(...args) {
+    return (await this.verifySession(...args)).identity
+  }
+
+  async verifySession(operation) {
     if (arguments.length > 1 || hasCredentialField(operation)) {
       throw new TypeError('Doğrudan parola girişi kapalı')
     }
@@ -3811,13 +3818,18 @@ export class SensitiveActionGuard {
     await this.#auth.verifyIdentity(level)
     const identity = this.#auth.identity
     if (!identity) throw Object.assign(new Error('Giriş gerekli'), {code: 'AUTH_REQUIRED'})
+    const ticket = this.#auth.ticket()
+    if (!this.#auth.isVerifiedFor(level)) {
+      throw Object.assign(new Error('Doğrulama düzeyi yetersiz'), {code: 'INSUFFICIENT_VERIFICATION'})
+    }
     if (this.#authorizeApp) {
       const allowed = await this.#authorizeApp(identity, operation)
       if (allowed !== true) {
         throw Object.assign(new Error('Bu işlem için uygulama yetkisi yok'), {code: 'FORBIDDEN'})
       }
     }
-    return identity
+    if (!this.#auth.isCurrent(ticket)) throw new Error('Oturum değişti')
+    return {identity, ticket}
   }
 
   async run(operation, action) {
@@ -3825,8 +3837,7 @@ export class SensitiveActionGuard {
       throw new TypeError('Doğrudan parola girişi kapalı')
     }
     if (typeof action !== 'function') throw new TypeError('Geçersiz işlem eylemi')
-    const identity = await this.verify(operation)
-    const ticket = this.#auth.ticket()
+    const {identity, ticket} = await this.verifySession(operation)
     if (ticket === undefined || !this.#auth.isCurrent(ticket)) {
       throw new Error('Oturum değişti')
     }

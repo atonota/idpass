@@ -261,8 +261,13 @@ export class AccountDevices {
     this.#auth = auth
     this.#account = account
     this.#operation = operation
+    let owner
     auth.subscribe(state => {
-      if (!state.authenticated && state.status !== 'reauthenticate') {
+      if (state.status === 'reauthenticate') return
+      const next = state.authenticated ? JSON.stringify([auth.identity?.issuer, auth.identity?.subject]) : undefined
+      const changed = owner !== undefined && owner !== next
+      owner = next
+      if (!state.authenticated || changed) {
         this.#loaded = false
         if (this.#state.status !== 'idle') this.#publish('idle', [])
       }
@@ -282,7 +287,10 @@ export class AccountDevices {
     return this.#guard.levelFor(this.#operation)
   }
 
+  #sessions = new Map()
+
   #publish(status, devices = null) {
+    if (devices) this.#sessions = new Map(devices.map(item => [item.id, JSON.stringify([...item.sessions].sort())]))
     const list = devices === null ? this.#state.devices : devices.map(visibleDevice)
     this.#state = Object.freeze({status, devices: Object.freeze([...list])})
     for (const listener of [...this.#listeners]) listener(this.#state)
@@ -322,17 +330,19 @@ export class AccountDevices {
       const level = this.verificationLevel()
       this.#publish('verifying')
       try {
-        await this.#guard.verify(this.#operation)
+        const {ticket} = await this.#guard.verifySession(this.#operation)
+        if (!this.#auth.isCurrent(ticket)) throw new Error('Oturum değişti')
         if (!this.#auth.isVerifiedFor(level)) {
           throw Object.assign(new Error('Doğrulama düzeyi yetersiz'), {code: 'INSUFFICIENT_VERIFICATION'})
         }
         this.#publish('removing')
-        const ticket = this.#auth.ticket()
+        if (!this.#auth.isCurrent(ticket)) throw new Error('Oturum değişti')
         const devices = await this.#account.devices()
         if (!this.#auth.isCurrent(ticket)) throw new Error('Oturum değişti')
         this.#loaded = true
         const target = devices.find(device => device.id === id)
-        if (!target) {
+        if (!target || (this.#sessions.has(id) && this.#sessions.get(id) !== JSON.stringify([...target.sessions].sort())) ||
+            (/^device-\d+$/.test(id) && !this.#sessions.has(id))) {
           this.#publish('ready', devices)
           throw Object.assign(new Error('Cihaz bulunamadı'), {code: 'DEVICE_NOT_FOUND'})
         }

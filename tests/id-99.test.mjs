@@ -6,7 +6,7 @@ import {claims} from './provider.mjs'
 
 // Each window owns its own keycloak-js adapter, Idpass client and loopback flow.
 // The system browser is represented by fetch calls to the loopback address.
-function windowFixture(name, {timeoutMs} = {}) {
+function windowFixture(name, {timeoutMs, opening} = {}) {
   const opened = [], resumed = [], inits = []
   let browserOpened
   const browser = new Promise(resolve => { browserOpened = resolve })
@@ -22,7 +22,7 @@ function windowFixture(name, {timeoutMs} = {}) {
   }
   const desktop = new DesktopLogin({
     timeoutMs,
-    openBrowser: url => { opened.push(url); browserOpened(url) },
+    openBrowser: url => { opened.push(url); browserOpened(url); return opening },
     // The window hands the callback to its keycloak-js adapter, which exchanges the code with PKCE.
     resume: url => { resumed.push(url); provider.authenticated = true },
   })
@@ -136,4 +136,17 @@ test('ID-99-B iptal edilen giriş dinleyiciyi açık bırakmaz', async () => {
   wrong.provider.createLoginUrl = async () => 'https://evil.example.com/realms/x/protocol/openid-connect/auth?redirect_uri=http://127.0.0.1:1/callback'
   await assert.rejects(wrong.app.login())
   assert.deepEqual(wrong.opened, [])
+})
+
+test('Pencere kapandıktan sonra tarayıcı giriş sonucunu kullanamaz', async () => {
+  const pending = Promise.withResolvers()
+  const win = windowFixture('delayed', {opening: pending.promise})
+  const attempt = win.app.login().catch(() => {})
+  const url = await win.browser
+  const response = await fetch(callback(url, {state: 'state-delayed', code: 'example'}))
+  assert.equal(response.status, 200)
+  win.app.close()
+  pending.resolve()
+  await attempt
+  assert.deepEqual(win.resumed, [])
 })

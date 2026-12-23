@@ -654,6 +654,8 @@ test('ID-122 farklı hesapla dönüş, ikinci adım yükseltme ve süresi dolmu�
   await new Promise(resolve => setImmediate(resolve))
   mismatchSpace.keycloak.completePrompt({email: 'zeynep@id-122.example.test', password: pwZeynep})
   await zeynepLogin
+  await mismatchSpace.devices.load()
+  assert.ok(mismatchSpace.devices.state.devices.length)
 
   mismatchSpace.clock.advanceSeconds(240)
   await mismatchSpace.auth.authorize()
@@ -663,6 +665,7 @@ test('ID-122 farklı hesapla dönüş, ikinci adım yükseltme ve süresi dolmu�
   await new Promise(resolve => setImmediate(resolve))
   mismatchSpace.keycloak.completePrompt({email: 'can@id-122.example.test', password: pwCan})
   await assert.rejects(mismatchAttempt, {code: 'IDENTITY_MISMATCH'})
+  assert.deepEqual(mismatchSpace.devices.state.devices, [])
   assert.deepEqual(mismatchSpace.keycloak.activeDeviceIds('u-zeynep'), ['zeynep-ana', 'zeynep-tablet'])
   assert.equal(mismatchSpace.keycloak.accountRequests.some(req => req.method === 'DELETE'), false)
   mismatchSpace.auth.close()
@@ -776,4 +779,52 @@ test('ID-122 giriş ile uygulama paket yetkisi ayrı denetlenir, arayüz parola 
   assert.equal(mappers.get('auth_time')?.protocolMapper, 'oidc-usersessionmodel-note-mapper')
   assert.equal(mappers.get('auth_time')?.config['user.session.note'], 'AUTH_TIME')
   assert.equal(mappers.get('auth_time')?.config['claim.name'], 'auth_time')
+})
+
+test('Hesap değişince önceki kullanıcıya verilen izin işlemi başlatmaz', async () => {
+  const level = new VerificationLevel({maxAge: 60})
+  let current = 1
+  const auth = {
+    identity: {subject: 'a'},
+    verifyIdentity: async () => {},
+    verificationLevel: () => level,
+    ticket: () => current,
+    isCurrent: ticket => ticket === current,
+    isVerifiedFor: () => true,
+  }
+  let calls = 0
+  const guard = new SensitiveActionGuard(auth, {authorize: async () => {
+    current++
+    auth.identity = {subject: 'b'}
+    return true
+  }})
+  await assert.rejects(guard.run(level, () => { calls++ }), /Oturum değişti/)
+  assert.equal(calls, 0)
+  auth.isVerifiedFor = () => false
+  await assert.rejects(guard.run(level, () => { calls++ }), {code: 'INSUFFICIENT_VERIFICATION'})
+  assert.equal(calls, 0)
+})
+
+test('Cihaz sırası değişince başka bir oturum silinmez', async () => {
+  const level = new VerificationLevel({maxAge: 60})
+  const auth = {
+    identity: {subject: 'u'},
+    subscribe() {},
+    authorize: async () => {},
+    verifyIdentity: async () => {},
+    verificationLevel: () => level,
+    ticket: () => 1,
+    isCurrent: ticket => ticket === 1,
+    isVerifiedFor: () => true,
+  }
+  let target = 'a'
+  const removed = []
+  const list = new AccountDevices(auth, {
+    devices: async () => [{id: 'device-1', sessions: [target]}],
+    removeDevice: async id => removed.push(id),
+  })
+  await list.load()
+  target = 'b'
+  await assert.rejects(list.remove('device-1'), {code: 'DEVICE_NOT_FOUND'})
+  assert.deepEqual(removed, [])
 })

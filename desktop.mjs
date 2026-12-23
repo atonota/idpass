@@ -47,6 +47,7 @@ export class DesktopLogin {
     if (this.#flow) throw new Error('Başka masaüstü girişi sürüyor')
     const flow = {done: false}
     flow.result = new Promise(resolve => { flow.finish = resolve })
+    const cancelled = new Promise(resolve => { flow.cancel = resolve })
     flow.server = createServer()
     this.#flow = flow
     try {
@@ -60,13 +61,15 @@ export class DesktopLogin {
       if (flow.done) return false
       const state = url.searchParams.get('state')
       flow.server.on('request', (request, response) => this.#answer(flow, state, redirectUri, request, response))
-      flow.timer = setTimeout(() => this.#finish(flow, null), this.#timeoutMs)
-      await this.#openBrowser(url.href)
+      flow.timer = setTimeout(() => this.cancel(), this.#timeoutMs)
+      await Promise.race([this.#openBrowser(url.href), cancelled])
       const callback = await flow.result
-      if (callback === null) return false
+      if (callback === null || flow.cancelled || this.#flow !== flow) return false
       await this.#resume(callback)
       return true
     } finally {
+      clearTimeout(flow.timer)
+      if (this.#flow === flow) this.#flow = null
       this.#finish(flow, null)
     }
   }
@@ -93,10 +96,8 @@ export class DesktopLogin {
   }
 
   #finish(flow, value) {
-    if (this.#flow === flow) this.#flow = null
     if (flow.done) return
     flow.done = true
-    clearTimeout(flow.timer)
     flow.server.close()
     flow.server.closeIdleConnections?.()
     flow.finish(value)
@@ -104,6 +105,12 @@ export class DesktopLogin {
 
   // Ends the waiting sign-in and closes the listener.
   cancel() {
-    if (this.#flow) this.#finish(this.#flow, null)
+    const flow = this.#flow
+    if (!flow) return
+    this.#flow = null
+    clearTimeout(flow.timer)
+    flow.cancelled = true
+    flow.cancel()
+    this.#finish(flow, null)
   }
 }
