@@ -18,6 +18,7 @@
     "./registration": "./registration.mjs",
     "./logout": "./logout.mjs",
     "./account": "./account.mjs",
-    "./phone": "./phone.mjs"
+    "./phone": "./phone.mjs",
+    "./consent": "./consent.mjs"
   }
 }
