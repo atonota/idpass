@@ -432,6 +432,12 @@ Dönüşte `auth.lastAction` değeri sonucu gösterir.
 Gizli anahtar ve kodlar uygulamaya gelmez.
 Keycloak hesap ekranı da aynı kurulum seçeneğini gösterir.
 
+## Ortak çıkış bildirimleri
+
+Keycloak üzerinde ortak çıkışa katılan uygulamaların arka kanal çıkış adresini (`backchannel.logout.url`) kaydedin ve `backchannel.logout.session.required` ayarını açık tutun.
+Her uygulamada `LogoutReceiver.forClient(realm, clientId, {authServerUrl})` veya `new LogoutReceiver({issuer, clientId, logoutUrl})` ile ayrı bir alıcı oluşturun ve `new Idpass(adapter, {returnTo, logoutReceiver})` ile istemciye bağlayın.
+Alıcı Keycloak `certs` uç noktasındaki anahtarlarla `logout_token` imzasını, hedef uygulamayı ve oturum kimliğini doğrular; yalnız aynı oturuma katılan uygulamaların ilgili kullanıcı oturumunu kapatır, başka kullanıcının oturumuna dokunmaz ve oturum anahtarlarını günlüğe yazmaz.
+
 ## Tüm cihazlardan çıkış
 
 Kullanıcı bütün cihazlarındaki oturumları tek işlemle kapatabilir.

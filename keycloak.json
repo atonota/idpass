@@ -194,6 +194,7 @@
       "standardFlowEnabled": true,
       "implicitFlowEnabled": false,
       "directAccessGrantsEnabled": false,
+      "frontchannelLogout": false,
       "redirectUris": [
         "http://localhost:5173/"
       ],
@@ -203,6 +204,9 @@
       "attributes": {
         "pkce.code.challenge.method": "S256",
         "post.logout.redirect.uris": "http://localhost:5173/",
+        "backchannel.logout.url": "http://localhost:5173/backchannel-logout",
+        "backchannel.logout.session.required": "true",
+        "backchannel.logout.revoke.offline.tokens": "false",
         "idpass.brand": "idpass"
       },
       "protocolMappers": [
@@ -247,6 +251,29 @@
       ]
     },
     {
+      "clientId": "idpass-portal",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "frontchannelLogout": false,
+      "redirectUris": [
+        "http://localhost:5174/"
+      ],
+      "webOrigins": [
+        "http://localhost:5174"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:5174/",
+        "backchannel.logout.url": "http://localhost:5174/backchannel-logout",
+        "backchannel.logout.session.required": "true",
+        "backchannel.logout.revoke.offline.tokens": "false"
+      }
+    },
+    {
       "clientId": "idpass-alerts",
       "enabled": true,
       "protocol": "openid-connect",
@@ -278,18 +305,18 @@
     }
   ],
   "users": [
-    {
-      "username": "service-account-idpass-alerts",
-      "enabled": true,
-      "serviceAccountClientId": "idpass-alerts",
-      "clientRoles": {
-        "realm-management": [
-          "view-events",
-          "view-users"
-        ]
-      }
+  {
+    "username": "service-account-idpass-alerts",
+    "enabled": true,
+    "serviceAccountClientId": "idpass-alerts",
+    "clientRoles": {
+      "realm-management": [
+        "view-events",
+        "view-users"
+      ]
     }
-  ],
+  }
+],
   "roles": {
     "realm": [
       {
