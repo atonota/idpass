@@ -76,3 +76,5 @@ Giriş ve kayıtta dil seçmek için kurucu seçeneklerine `locale: 'tr-TR'` vey
 Görünüm yalnız `status` ve `authenticated` değerlerini alır. Kişiyi eşleştirmek için `auth.identity` değerini okuyun. Bu değer yalnız sağlayıcı adresini (`issuer`) ve kalıcı kullanıcı numarasını (`subject`) taşır. Uygulama yetkisini sunucuda ayrıca denetleyin.
 
 Çıkış yalnız bu cihazın oturumunu kapatır. `auth.logout()` önce yerel oturumu geçersiz kılar. Sonra Keycloak çıkışını kayıtlı dönüş adresiyle tamamlar. Korunan sayfayı `new ProtectedPage(auth, yukle)` ile açın. Oturum kapanınca sayfa içeriği silinir. Eski oturumla gelen geç yanıt gösterilmez.
+
+Ekranda profil özeti göstermek için `new ProfileSummary(auth, {name: true, picture: true})` oluşturun veya kurucuya `profile: {name: true, picture: true}` verip `auth.profile` değerini okuyun. Görünen ad ve resim yalnız açık izinle seçilir; oturum durumu ve gizli belirteçler bu görünüm nesnesine girmez.

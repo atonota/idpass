@@ -1,4 +1,66 @@
 // The caller owns a dedicated Keycloak adapter. Secrets never enter the view model.
+const verifiedProfiles = new WeakMap()
+
+function parseProfilePermissions(permissions) {
+  if (permissions === undefined) return Object.freeze({name: false, picture: false})
+  if (permissions === null || typeof permissions !== 'object') {
+    throw new TypeError('Geçersiz profil izni')
+  }
+  if (Array.isArray(permissions)) {
+    return Object.freeze({
+      name: permissions.includes('name'),
+      picture: permissions.includes('picture'),
+    })
+  }
+  const proto = Object.getPrototypeOf(permissions)
+  if (proto !== Object.prototype && proto !== null) {
+    throw new TypeError('Geçersiz profil izni')
+  }
+  return Object.freeze({
+    name: permissions.name === true,
+    picture: permissions.picture === true,
+  })
+}
+
+function sanitizeName(value) {
+  if (typeof value !== 'string' || /[\u0000-\u001f\u007f]/.test(value)) return undefined
+  const trimmed = value.trim().replace(/\s+/g, ' ')
+  if (!trimmed || trimmed.length > 512) return undefined
+  if (/^[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}$/.test(trimmed)) return undefined
+  return trimmed
+}
+
+function sanitizePicture(value) {
+  if (typeof value !== 'string' || /[\u0000-\u001f\u007f]/.test(value)) return undefined
+  const trimmed = value.trim()
+  if (!trimmed || trimmed.length > 2048) return undefined
+  let url
+  try { url = new URL(trimmed) } catch { return undefined }
+  const allowedProtocol = url.protocol === 'https:' ||
+    (url.protocol === 'http:' && (url.hostname === 'localhost' || url.hostname === '127.0.0.1'))
+  if (!allowedProtocol || url.username || url.password || url.hash) return undefined
+  for (const [key, paramValue] of url.searchParams.entries()) {
+    if (/(?:token|secret|key|pass|pwd|code|session|sid|auth|credential|gizli)/i.test(key)) return undefined
+    if (/^[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}$/.test(paramValue)) return undefined
+  }
+  return url.href
+}
+
+function projectProfile(claims, allow) {
+  if (!claims) return null
+  const view = {}
+  if (allow.name && claims.name !== undefined) view.name = claims.name
+  if (allow.picture && claims.picture !== undefined) view.picture = claims.picture
+  return Object.freeze(view)
+}
+
+function sameProfileView(a, b) {
+  if (a === b) return true
+  if (a === null || b === null) return false
+  return a.name === b.name && a.picture === b.picture &&
+    ('name' in a) === ('name' in b) && ('picture' in a) === ('picture' in b)
+}
+
 export class Idpass {
   #client
   #listeners = new Set()
@@ -14,9 +76,10 @@ export class Idpass {
   #reauth = false
   #signedOut = false
   #identity = null
+  #profile
   #session = 0
 
-  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate}) {
+  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate, profile}) {
     const url = new URL(returnTo)
     if (url.username || url.password || url.hash || url.search ||
         !(url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === 'localhost'))) {
@@ -25,6 +88,7 @@ export class Idpass {
     if (navigate !== undefined && typeof navigate !== 'function') {
       throw new TypeError('Geçersiz yönlendirici')
     }
+    parseProfilePermissions(profile)
     this.#client = client
     this.#returnTo = url.href
     this.#registration = registration
@@ -37,12 +101,16 @@ export class Idpass {
     client.onAuthLogout = () => this.#publish('guest')
     client.onAuthRefreshError = () => this.#expire()
     client.onTokenExpired = () => this.#publish('expired')
+    this.#profile = new ProfileSummary(this, profile)
   }
 
   get state() { return this.#state }
 
   // Issuer and subject together identify the person. Never part of the view state.
   get identity() { return this.#identity }
+
+  // Permitted display summary for the screen, kept separate from session state and tokens.
+  get profile() { return this.#profile.view }
 
   // keycloak-js parses the tokens. Accept them only for this realm and this client.
   #verified() {
@@ -66,6 +134,22 @@ export class Idpass {
     return Object.freeze({issuer, subject: access.sub})
   }
 
+  #extractProfileClaims() {
+    const id = this.#client.idTokenParsed
+    const access = this.#client.tokenParsed
+    const own = (source, key) => (source && typeof source === 'object' && Object.hasOwn(source, key) ? source[key] : undefined)
+    const clean = (key, sanitize) => sanitize(own(id, key)) ?? sanitize(own(access, key))
+    const first = clean('given_name', sanitizeName)
+    const last = clean('family_name', sanitizeName)
+    const joined = first && last ? `${first} ${last}` : (first ?? last)
+    const name = clean('name', sanitizeName) ?? joined
+    const picture = clean('picture', sanitizePicture)
+    const claims = {}
+    if (name !== undefined) claims.name = name
+    if (picture !== undefined) claims.picture = picture
+    return Object.freeze(claims)
+  }
+
   #settle(fallback) {
     if (this.#closed) return
     const identity = this.#verified()
@@ -78,11 +162,13 @@ export class Idpass {
         this.#publish('guest')
       }
       this.#identity = identity
+      verifiedProfiles.set(this, this.#extractProfileClaims())
       this.#publish('authenticated')
       return
     }
     const claimed = this.#client.authenticated
     this.#identity = null
+    verifiedProfiles.delete(this)
     if (claimed) {
       try { this.#client.clearToken?.() } catch {}
     }
@@ -98,9 +184,11 @@ export class Idpass {
 
   #publish(status) {
     if (this.#closed) return
-    if (status !== 'authenticated') this.#identity = null
-
-    if (status !== 'authenticated') this.#session++
+    if (status !== 'authenticated') {
+      this.#identity = null
+      verifiedProfiles.delete(this)
+      this.#session++
+    }
     this.#state = Object.freeze({status, authenticated: status === 'authenticated'})
     for (const listener of [...this.#listeners]) listener(this.#state)
   }
@@ -258,11 +346,64 @@ export class Idpass {
     this.#closed = true
     this.#navigate = undefined
     this.#identity = null
+    verifiedProfiles.delete(this)
     this.#state = Object.freeze({status: 'closed', authenticated: false})
     const listeners = [...this.#listeners]
     this.#listeners.clear()
     for (const key of ['onAuthLogout','onAuthRefreshError','onTokenExpired']) this.#client[key] = undefined
     for (const listener of listeners) listener(this.#state)
+  }
+}
+
+// Projects only permitted display fields onto the screen, separate from session state and tokens.
+export class ProfileSummary {
+  #auth
+  #allow
+  #view = null
+  #listeners = new Set()
+  #unsubscribe
+  #closed = false
+
+  constructor(auth, permissions = {}) {
+    if (!(auth instanceof Idpass)) throw new TypeError('Geçersiz kimlik istemcisi')
+    this.#auth = auth
+    this.#allow = parseProfilePermissions(permissions)
+    this.#unsubscribe = auth.subscribe(state => {
+      if (this.#closed) return
+      this.#sync(state.authenticated ? verifiedProfiles.get(this.#auth) ?? null : null)
+    })
+  }
+
+  get permissions() { return this.#allow }
+
+  get view() { return this.#view }
+
+  #sync(claims) {
+    const next = projectProfile(claims, this.#allow)
+    if (sameProfileView(this.#view, next)) return
+    this.#view = next
+    for (const listener of [...this.#listeners]) listener(this.#view)
+  }
+
+  subscribe(listener) {
+    if (this.#closed) throw new Error('Profil özeti kapalı')
+    this.#listeners.add(listener)
+    listener(this.#view)
+    return () => this.#listeners.delete(listener)
+  }
+
+  close() {
+    if (this.#closed) return
+    this.#closed = true
+    this.#unsubscribe?.()
+    this.#unsubscribe = undefined
+    const hadView = this.#view !== null
+    this.#view = null
+    const listeners = [...this.#listeners]
+    this.#listeners.clear()
+    if (hadView) {
+      for (const listener of listeners) listener(null)
+    }
   }
 }
 
