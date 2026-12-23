@@ -10,9 +10,7 @@ export class Idpass {
   #registration
   #locale
   #reauth = false
-
   #identity = null
-
   #session = 0
 
   constructor(client, {returnTo, registration = true, locale}) {
@@ -44,21 +42,29 @@ export class Idpass {
     if (!client.authenticated) return null
     const access = client.tokenParsed, id = client.idTokenParsed
     const base = typeof client.authServerUrl === 'string' ? client.authServerUrl.replace(/\/+$/, '') : ''
-    if (!base || typeof client.realm !== 'string' || typeof client.clientId !== 'string') return null
+    if (!base || typeof client.realm !== 'string' || !client.realm ||
+        typeof client.clientId !== 'string' || !client.clientId) return null
     const issuer = base + '/realms/' + encodeURIComponent(client.realm)
     const now = Date.now() / 1000
     const fresh = token => token && typeof token === 'object' && token.iss === issuer &&
-      typeof token.sub === 'string' && token.sub !== '' && typeof token.exp === 'number' && token.exp > now
+      typeof token.sub === 'string' && token.sub !== '' && Number.isFinite(token.exp) && token.exp > now
     if (!fresh(access) || access.azp !== client.clientId) return null
     if (id !== undefined) {
+      if (!fresh(id)) return null
       const audience = Array.isArray(id.aud) ? id.aud : [id.aud]
-      if (!fresh(id) || id.sub !== access.sub || !audience.includes(client.clientId)) return null
+      if (id.sub !== access.sub || !audience.includes(client.clientId) ||
+          ((audience.length > 1 || id.azp !== undefined) && id.azp !== client.clientId)) return null
     }
     return Object.freeze({issuer, subject: access.sub})
   }
 
   #settle(fallback) {
+    if (this.#closed) return
     const identity = this.#verified()
+    if (identity && this.#client.tokenParsed.email_verified !== true) {
+      this.#publish('unverified')
+      return
+    }
     if (identity) {
       this.#identity = identity
       this.#publish('authenticated')
@@ -163,7 +169,7 @@ export class Idpass {
   refresh() { return this.#renew('refresh', 30) }
   // Call before every protected action. The forced refresh lets Keycloak check and reset its idle limit.
   authorize() {
-    if (!this.#reauth && !this.#client.authenticated) return Promise.reject(new Error('Giriş gerekli'))
+    if (!this.#reauth && (!this.#client.authenticated || this.state.status === 'unverified' || this.state.status === 'rejected')) return Promise.reject(new Error('Giriş gerekli'))
     return this.#renew('authorize', -1)
   }
 
@@ -183,11 +189,14 @@ export class Idpass {
   ticket() { return this.state.authenticated ? this.#session : undefined }
   isCurrent(ticket) { return ticket !== undefined && this.ticket() === ticket }
   close() {
+    if (this.#closed) return
     this.#closed = true
     this.#identity = null
     this.#state = Object.freeze({status: 'closed', authenticated: false})
+    const listeners = [...this.#listeners]
     this.#listeners.clear()
     for (const key of ['onAuthLogout','onAuthRefreshError','onTokenExpired']) this.#client[key] = undefined
+    for (const listener of listeners) listener(this.#state)
   }
 }
 

@@ -1,3 +1,4 @@
+import {claims} from './provider.mjs'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import test from 'node:test'
@@ -12,7 +13,7 @@ function keycloak() {
   server.session = () => {
     const client = {authenticated: false, logins: [], refreshes: 0}
     let lastSeen, tokenExp
-    const open = () => { client.authenticated = true; lastSeen = server.now; tokenExp = server.now + server.tokenLife }
+    const open = () => { Object.assign(client, claims('user-29')); client.authenticated = true; lastSeen = server.now; tokenExp = server.now + server.tokenLife }
     client.init = async () => { open(); return true }
     client.login = async options => { client.logins.push(options); open() }
     client.clearToken = () => { client.authenticated = false }

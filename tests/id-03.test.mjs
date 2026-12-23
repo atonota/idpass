@@ -14,7 +14,7 @@ function keycloak(audience) {
     login: async () => {
       provider.authenticated = true
       provider.token = 'access-secret'
-      provider.tokenParsed = {iss: issuer, sub: 'user-42', azp: audience, exp, preferred_username: 'deneme'}
+      provider.tokenParsed = {iss: issuer, sub: 'user-42', azp: audience, exp, email_verified: true, preferred_username: 'deneme'}
       provider.idTokenParsed = {iss: issuer, sub: 'user-42', aud: audience, exp, email: 'deneme@example.test'}
     },
     clearToken() {
@@ -55,6 +55,9 @@ for (const [label, change] of [
   ['başka sağlayıcı', p => { p.tokenParsed.iss = p.idTokenParsed.iss = 'https://evil.test/realms/idpass-local' }],
   ['süresi geçmiş yanıt', p => { p.tokenParsed.exp = 1 }],
   ['kimlik belirteci başka kişiye ait', p => { p.idTokenParsed.sub = 'user-7' }],
+  ['birden fazla hedef ve farklı istemci', p => { p.idTokenParsed.aud = ['idpass-local','other']; p.idTokenParsed.azp = 'other' }],
+  ['boş kimlik yanıtı', p => { p.idTokenParsed = null }],
+  ['doğrulama bilgisi yok', p => { delete p.tokenParsed.email_verified }],
   ['kullanıcı numarası yok', p => { delete p.tokenParsed.sub }],
 ]) {
   test('Doğrulanmayan yanıt reddedilir: ' + label, async () => {

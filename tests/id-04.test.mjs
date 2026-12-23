@@ -1,3 +1,4 @@
+import {claims} from './provider.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {Idpass, ProtectedPage} from '../headless.mjs'
@@ -18,6 +19,7 @@ function keycloakServer() {
         async init() {
           const token = 'session-' + (++next)
           sessions.add(token)
+          Object.assign(adapter, claims(token))
           adapter.token = token
           adapter.authenticated = true
           return true
@@ -110,4 +112,13 @@ test('Sağlayıcı çıkışı hata verse de yerel oturum kapanır', async () =>
   await assert.rejects(first.auth.logout())
   assert.equal(first.adapter.token, undefined)
   assert.equal(first.page.content, null)
+})
+
+test('İstemci kapanınca korunan içeriği siler', async () => {
+  const first = device(keycloakServer())
+  await first.page.open()
+  assert.notEqual(first.page.content, null)
+  first.auth.close()
+  assert.equal(first.page.content, null)
+  assert.equal(first.auth.ticket(), undefined)
 })
