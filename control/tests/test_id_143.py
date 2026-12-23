@@ -100,6 +100,21 @@ class Id143Test(unittest.TestCase):
                 )
         self.assertEqual(len(store.records), 1)
 
+    def test_environment_is_selected_by_the_admin_at_creation(self):
+        for target in ("live", "test"):
+            store = MemoryStore()
+            result = register_application(
+                {"organization": ADA, "application_name": "Portal", "environment": target},
+                session=Session(), access=Access(), store=store,
+            )
+            self.assertEqual(store.records[0]["environment"], target)
+            self.assertEqual(result["environment"], target)
+        with self.assertRaises(InvalidRequest):
+            register_application(
+                {"organization": ADA, "application_name": "Portal", "environment": "misc"},
+                session=Session(), access=Access(), store=MemoryStore(),
+            )
+
     def test_id_143_b_same_admin_cannot_register_under_bora(self):
         store = MemoryStore()
         with self.assertRaises(PermissionDenied):

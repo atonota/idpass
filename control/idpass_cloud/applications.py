@@ -32,7 +32,7 @@ ORGANIZATION_DOCTYPE = "Idpass Organization"
 MEMBER_DOCTYPE = "Idpass Organization Member"
 APPLICATION_DOCTYPE = "Idpass Application"
 ADMIN_ROLE = "Admin"
-ALLOWED_FIELDS = frozenset({"organization", "application_name"})
+ALLOWED_FIELDS = frozenset({"organization", "application_name", "environment"})
 MAX_NAME_LENGTH = 140
 ORGANIZATION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,139}$")
 CLIENT_ID = re.compile(r"^idpass-[0-9a-f]{32}$")
@@ -110,6 +110,9 @@ def register_application(
         raise InvalidRequest("İstek geçersiz")
     if set(body) - ALLOWED_FIELDS:
         raise InvalidRequest("İstekte izin verilmeyen alan var")
+    environment = body.get("environment", "test")
+    if environment not in ("test", "live"):
+        raise InvalidRequest("Uygulama ortamı geçersiz")
     organization = _clean_organization(body.get("organization"))
     application_name = _clean_name(body.get("application_name"))
     key = name_key(application_name)
@@ -166,6 +169,7 @@ def register_application(
             application_name=application_name,
             name_key=key,
             client_id=client_id,
+            environment=environment,
         )
     except BACKEND_ERRORS:
         raise SaveFailed("Uygulama kaydedilemedi") from None
@@ -182,6 +186,7 @@ def register_application(
         "application_name": application_name,
         "client_id": client_id,
         "public_client": True,
+        "environment": environment,
     }
 
 
@@ -247,7 +252,7 @@ class FrappeApplicationStore:
         )
 
     def insert(
-        self, *, organization: str, application_name: str, name_key: str, client_id: str
+        self, *, organization: str, application_name: str, name_key: str, client_id: str, environment: str
     ) -> dict:
         doc = self._frappe.get_doc(
             {
@@ -257,6 +262,7 @@ class FrappeApplicationStore:
                 "name_key": name_key,
                 "client_id": client_id,
                 "public_client": 1,
+                "environment": environment,
             }
         )
         from .records import insert_record
