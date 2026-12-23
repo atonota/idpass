@@ -76,3 +76,35 @@ Giriş ve kayıtta dil seçmek için kurucu seçeneklerine `locale: 'tr-TR'` vey
 Görünüm yalnız `status` ve `authenticated` değerlerini alır. Kişiyi eşleştirmek için `auth.identity` değerini okuyun. Bu değer yalnız sağlayıcı adresini (`issuer`) ve kalıcı kullanıcı numarasını (`subject`) taşır. Uygulama yetkisini sunucuda ayrıca denetleyin.
 
 Çıkış yalnız bu cihazın oturumunu kapatır. `auth.logout()` önce yerel oturumu geçersiz kılar. Sonra Keycloak çıkışını kayıtlı dönüş adresiyle tamamlar. Korunan sayfayı `new ProtectedPage(auth, yukle)` ile açın. Oturum kapanınca sayfa içeriği silinir. Eski oturumla gelen geç yanıt gösterilmez.
+
+## Telefon numarası doğrulaması
+
+Telefon doğrulamasını uygulama sunucusunda yapın. Tarayıcıda kod üretmeyin.
+`@atonota/idpass/phone` yolundan `PhoneVerification` sınıfını alın.
+Sınıfa bir gönderici ve bir kullanıcı dizini verin.
+Gönderici kodu kısa mesajla iletir. Kullanıcı dizini sonucu Keycloak kullanıcısına yazar.
+
+```js
+import { PhoneVerification, KeycloakPhoneDirectory } from '@atonota/idpass/phone'
+const directory = new KeycloakPhoneDirectory({url:'http://localhost:8080', realm:'idpass-local', accessToken})
+const phones = new PhoneVerification({sender, directory})
+await phones.request({identity, phone:'+905320000001', operation:'verify-phone'})
+const result = await phones.confirm({identity, phone:'+905320000001', operation:'verify-phone', code})
+```
+
+1. Kişiyi `auth.identity` değeriyle belirleyin.
+2. `request` çağrısıyla kod isteyin. Kod 6 haneli olur.
+3. Kullanıcı kodu yazınca `confirm` çağrısını yapın.
+
+Kod yalnız istendiği kişi, numara ve işlem için geçerlidir.
+Başka numaraya gönderilen kod doğrulamayı başarısız bırakır.
+Kod 5 dakika geçerlidir ve yalnız bir kez kullanılır.
+5 yanlış denemeden sonra kod geçersiz olur.
+Yeni kod istenirse eski kod geçersiz olur.
+
+Bellekte kodun kendisi tutulmaz. Yalnız anahtarlı özeti tutulur.
+Kod, numara ve anahtar günlüğe ve hata iletisine yazılmaz.
+Doğrulanan numara Keycloak kullanıcısında `phone_number` alanına yazılır.
+`phone_number_verified` alanı da `true` olur.
+Kullanıcı bu iki alanı kendisi değiştiremez. Alanlar `keycloak.json` içinde tanımlıdır.
+Dizin için `manage-users` yetkili bir hizmet hesabı belirteci kullanın.
