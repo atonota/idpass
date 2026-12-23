@@ -6,6 +6,7 @@
 const REQUESTED = 'idpassDeletionRequestedAt'
 const VERIFIED = 'idpassDeletionVerifiedAt'
 const CANCEL_BEFORE = 'idpassDeletionCancelBefore'
+const FIELDS = [REQUESTED, VERIFIED, CANCEL_BEFORE]
 // Strict UTC instant, read the same way as deletion.mjs. A time without a zone would be read as local time.
 // This module always writes milliseconds.
 const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/
@@ -244,6 +245,34 @@ export class OwnDeletionRequests {
         throw new Error('Silme talebi kaydedilemedi')
       }
       return this.#pending(subject, saved, true)
+    })
+  }
+
+  // Takes back the caller's own open request. input is {token, subject?}.
+  // It works only while the request is open and the deadline Keycloak holds has not passed.
+  // A deleted account stays deleted. Nothing is written for it.
+  async cancel(input) {
+    const subject = await this.#caller(input, false)
+    const issuer = this.#issuer
+    return this.#locked(subject, async ({current, read, update}) => {
+      const facts = await current()
+      if (facts === null) return Object.freeze({status: 'gone', issuer, subject})
+      if (facts.requestedAt === undefined) return Object.freeze({status: 'kept', reason: 'not-requested', issuer, subject})
+      if (await this.#caller(input, false) !== subject) throw new Error('Oturum değişti')
+      if (input.requestedAt !== undefined && input.requestedAt !== instant(facts.requestedAt)) {
+        return Object.freeze({status: 'kept', reason: 'request-changed', issuer, subject})
+      }
+      // A request without a readable deadline cannot prove that it is still in time.
+      if (facts.cancelBefore === undefined || this.#clock() >= facts.cancelBefore) {
+        return Object.freeze({status: 'kept', reason: 'too-late', issuer, subject})
+      }
+      await update({}, [...FIELDS])
+      const saved = await read()
+      if (saved === null || saved.requestedAt !== undefined ||
+          saved.verifiedAt !== undefined || saved.cancelBefore !== undefined) {
+        throw new Error('Silme talebi iptal edilemedi')
+      }
+      return Object.freeze({status: 'cancelled', issuer, subject})
     })
   }
 }
