@@ -28,6 +28,13 @@ await auth.start()
 Giriş ve kayıt için sağlayıcıya yönlendirin. Arayüz durumu tek başına sunucu yetkisi vermez.
 Başlatma başarısız olursa yeni bir sağlayıcı ve istemci oluşturun.
 
+## Kayıt
+
+Kayıt ekranı e-posta, ad ve soyad ister. Bu alanları `keycloak.json` içindeki kullanıcı profili zorunlu tutar.
+Keycloak her e-posta adresine tek hesap açar. Yeni hesap doğrulanmamış başlar.
+Kullanıcı parolasını e-postayı doğruladıktan sonra Keycloak ekranında belirler.
+Aynı adresle yeni kayıt gelirse Keycloak hesap açmaz. Ekran mevcut hesabın bilgisini göstermez.
+
 ## Yerel deneme
 
 - Node.js 24 ile `npm test` çalıştırın. Testler bellekteki örnek sağlayıcıyı kullanır.
