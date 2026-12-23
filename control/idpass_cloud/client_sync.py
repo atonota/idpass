@@ -19,6 +19,7 @@ Production use: the sync() endpoint wires the real Frappe objects and the Keyclo
 
 from __future__ import annotations
 
+import http.client
 import json
 import re
 import urllib.error
@@ -26,11 +27,15 @@ import urllib.parse
 import urllib.request
 from collections.abc import Mapping
 
-
 try:  # Frappe is only present on a real site. The core logic runs without it.
     import frappe as _frappe
 except ImportError:  # pragma: no cover - depends on the environment
     _frappe = None
+
+if _frappe is None:
+    BACKEND_ERRORS = (LookupError, OSError, RuntimeError, TypeError, ValueError)
+else:
+    from .records import BACKEND_ERRORS
 
 APPLICATION_DOCTYPE = "Idpass Application"
 REDIRECT_DOCTYPE = "Idpass Redirect URI"
@@ -209,7 +214,7 @@ def sync_application(body: object, *, session, access, store, keycloak, check_re
         user = session.current_user()
     except NotSignedIn:
         raise
-    except Exception:
+    except BACKEND_ERRORS:
         raise NotSignedIn("Oturum doğrulanamadı") from None
     if not isinstance(user, str) or user.strip() in ("", "Guest"):
         raise NotSignedIn("Oturum doğrulanamadı")
@@ -218,14 +223,14 @@ def sync_application(body: object, *, session, access, store, keycloak, check_re
     try:
         exists = store.lock_application(client_id) is True
         allowed = exists and access.can_manage_application(user, client_id) is True
-    except Exception:
+    except BACKEND_ERRORS:
         raise denied from None
     if not allowed:
         raise denied
 
     try:
         record = store.get_application(client_id)
-    except Exception:
+    except BACKEND_ERRORS:
         raise SyncFailed(SYNC_FAILED) from None
     name, redirects = _clean_record(record, client_id, check_redirect)
     desired = desired_client(client_id, name.strip(), redirects)
@@ -236,13 +241,13 @@ def sync_application(body: object, *, session, access, store, keycloak, check_re
         status, keycloak_id = _apply(keycloak, desired, record.get("keycloak_id"))
     except SyncFailed:
         raise
-    except Exception:
+    except (*BACKEND_ERRORS, http.client.HTTPException):
         # Timeouts and every other Keycloak error end here. Nothing is marked as done.
         raise SyncFailed(SYNC_FAILED) from None
 
     try:
         store.mark_synced(client_id, keycloak_id)
-    except Exception:
+    except BACKEND_ERRORS:
         raise SyncFailed(SYNC_FAILED) from None
 
     return {

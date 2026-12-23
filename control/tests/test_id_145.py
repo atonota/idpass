@@ -3,14 +3,13 @@
 import io
 import json
 import pathlib
-import socket
 import sys
 import unittest
 import urllib.error
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 
-from control.idpass_cloud.client_sync import (  # noqa: E402
+from control.idpass_cloud.client_sync import (
     ClientExists,
     InvalidRequest,
     KeycloakClientAdmin,
@@ -162,7 +161,7 @@ class Id145Test(unittest.TestCase):
     def test_cut_off_create_does_not_make_a_second_client(self):
         store, keycloak = MemoryStore(), MemoryKeycloak()
         # Keycloak made the client, but the answer never arrived.
-        keycloak.fail_after["create_client"] = socket.timeout("timed out")
+        keycloak.fail_after["create_client"] = TimeoutError("timed out")
         with self.assertRaises(SyncFailed):
             run(store, keycloak)
         self.assertEqual(store.synced, [])
@@ -281,7 +280,7 @@ class KeycloakClientAdminTest(unittest.TestCase):
         return KeycloakClientAdmin("https://id.example", "idpass", "idpass-admin", "s", timeout=3, opener=opener), opener
 
     def test_timeout_is_raised_and_sync_fails(self):
-        admin, _ = self.admin([urllib.error.URLError(socket.timeout("timed out"))])
+        admin, _ = self.admin([urllib.error.URLError(TimeoutError("timed out"))])
         store = MemoryStore()
         with self.assertRaises(SyncFailed):
             run(store, admin)
