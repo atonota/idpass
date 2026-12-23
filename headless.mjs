@@ -560,7 +560,7 @@ export class VerificationPolicy {
 // admin-only user attribute. The client cannot lower it: callers pass no risk, and an unreadable,
 // unknown or conflicting value counts as high risk.
 export class RiskPolicy {
-  static #LOW = new Set(['low', 'normal'])
+  static #LOW = new Set(['low'])
   static #CLAIM = /^[a-z][a-z0-9_]{0,63}$/
   #claim
   #high
@@ -1687,7 +1687,7 @@ export class Idpass {
       this.#sessionId = sid ?? null
       this.#lastIdentity = identity
       this.#eventScope = identity.organization ?? null
-      this.#readRisk()
+      this.#lastRisk = this.#riskPolicy.riskOf(this.#client.tokenParsed, this.#client.idTokenParsed)
       this.#shared = this.#captureDisclosure()
       this.#roles = this.#groupRoles?.resolve(this.#client.tokenParsed) ?? Object.freeze([])
       verifiedProfiles.set(this, this.#extractProfileClaims())
@@ -2753,8 +2753,9 @@ export class Idpass {
   }
 
   #readRisk() {
-    this.#lastRisk = this.#riskPolicy.riskOf(this.#client.tokenParsed, this.#client.idTokenParsed)
-    return this.#lastRisk
+    // A live claim can raise the requirement. Only a verified session update can lower it.
+    if (this.#lastRisk === 'high') return 'high'
+    return this.#riskPolicy.riskOf(this.#client.tokenParsed, this.#client.idTokenParsed)
   }
 
   // The level the live session must meet. A high risk session needs the stricter level.

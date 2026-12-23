@@ -133,7 +133,7 @@ function openSpace({clientId, adapterOptions} = {}) {
     removed.push({deviceId, subject: identity.subject})
     return 'kaldırıldı'
   })
-  return {clock, keycloak, auth, permitted, removed, removeDevice}
+  return {clock, client, keycloak, auth, permitted, removed, removeDevice}
 }
 
 async function signIn(space, credentials) {
@@ -214,6 +214,16 @@ test('id-91.test.mjs#iki: ID-91-B istemci tarafından düşük gösterilen risk 
   space.clock.advance(90)
   assert.equal(space.auth.risk, 'high')
 
+  // A client cannot change a verified decision by editing both parsed token objects.
+  for (const risk of [undefined, 'low']) {
+    for (const claims of [space.client.tokenParsed, space.client.idTokenParsed]) {
+      if (risk === undefined) delete claims.idp_risk
+      else claims.idp_risk = risk
+    }
+    assert.equal(space.auth.risk, 'high')
+    assert.equal(space.auth.isVerifiedFor('remove-device'), false)
+  }
+
   // The client says "low risk" in the request. The risk value is ignored and Keycloak still asks for the high level.
   const claimed = space.auth.verifyIdentity({maxAge: 300, acr: '1', risk: 'low'})
   await tick()
@@ -234,6 +244,7 @@ test('id-91.test.mjs#iki: ID-91-B istemci tarafından düşük gösterilen risk 
   assert.equal(policy.riskOf({idp_risk: 'low'}, {idp_risk: 'high'}), 'high')
   assert.equal(policy.riskOf({idp_risk: 'bilinmiyor'}), 'high')
   assert.equal(policy.riskOf({idp_risk: ['low']}), 'high')
+  assert.equal(policy.riskOf({idp_risk: 'normal'}), 'high')
   assert.equal(policy.riskOf({}, {}), 'low')
   // The high level never weakens the operation's own level.
   const strict = new RiskPolicy({high: {maxAge: 60, acr: '2'}})
