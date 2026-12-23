@@ -46,6 +46,7 @@
     "./login-help": "./login-help.mjs",
     "./enterprise": "./enterprise.mjs",
     "./directory": "./directory.mjs",
-    "./org-admin": "./org-admin.mjs"
+    "./org-admin": "./org-admin.mjs",
+    "./retention": "./retention.mjs"
   }
 }
