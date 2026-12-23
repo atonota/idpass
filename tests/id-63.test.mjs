@@ -44,6 +44,8 @@ function render(page, {account} = {}) {
       const commons = read('theme/login/user-profile-commons.ftl')
       for (const attribute of profile().attributes) {
         if (attribute.name === 'username' && realm.registrationEmailAsUsername) continue
+        // Keycloak shows a person only the attributes their role may view.
+        if (!attribute.permissions?.view?.includes('user')) continue
         fields.push({name: attribute.name, type: attribute.name === 'email' ? 'email' : 'text', autocomplete: profilePurpose(attribute, commons) ?? macroDefault})
       }
       continue
