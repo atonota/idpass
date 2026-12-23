@@ -52,6 +52,25 @@ Oturum 5 dakika boş kalırsa Keycloak oturumu kapatır. Korunan işlemden önce
 Keycloak kayıtlı ve kayıtsız adres başvurularına aynı yansız yanıtı gösterir.
 Süreli sıfırlama bağlantısı (15 dakika) yalnız kayıtlı adrese gönderilir. E-posta ile parola gönderilmez.
 
+## Giriş yöntemleri ve dış bağlantılar
+
+Kullanıcı Google gibi bir dış hesap bağlantısını kaldırabilir. Son giriş yolu ise korunur.
+
+```js
+import { KeycloakAccount, SignInMethods } from '@atonota/idpass/account'
+const methods = new SignInMethods(auth, new KeycloakAccount(adapter))
+await methods.load()            // methods.state.methods listeyi verir
+await methods.unlink('google')  // yalnız Keycloak bağlantısını kaldırır
+```
+
+1. İstemci kaldırmadan hemen önce yöntemleri Keycloak'tan yeniden sayar.
+2. Parola, geçiş anahtarı ve bağlı dış hesaplar giriş yöntemi sayılır.
+3. Tek kullanımlık kod gibi ikinci adımlar giriş yöntemi sayılmaz.
+4. Başka yöntem yoksa istemci kaldırmayı reddeder. Hata kodu `LAST_SIGN_IN_METHOD` olur.
+5. Bu durumda `methods.state.status` değeri `needsSecondMethod` olur. Ekranda kullanıcıdan ikinci bir yöntem isteyin.
+
+İstemci dış sağlayıcıdaki hesabı silmez. Keycloak da sunucuda son giriş yolunu ayrıca korur.
+
 ## Yerel deneme
 
 - Node.js 24 ile `npm test` çalıştırın. Testler bellekteki örnek sağlayıcıyı kullanır.
