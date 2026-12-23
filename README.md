@@ -442,6 +442,37 @@ const sonuc = await auth.freezeAccount(kullaniciNumarasi, {
 - Yönetici kendi hesabını donduramaz.
 - Parola Keycloak'ta kalır. idpass parolayı görmez ve saklamaz.
 
+## Onaylı hesap silme
+
+Sunucudaki silme işi onaylı talebi tamamlar. İş Keycloak yönetim bağlantısını kullanır.
+
+```js
+import { ApprovedAccountDeletion, KeycloakDeletionAccounts } from '@atonota/idpass/deletion'
+
+const accounts = new KeycloakDeletionAccounts({ url, realm, token: servisAnahtari })
+const silme = new ApprovedAccountDeletion({ accounts })
+const sonuc = await silme.run({ issuer, subject })
+```
+
+- `issuer` sağlayıcı adresidir. `subject` Keycloak'taki kalıcı kullanıcı numarasıdır.
+- `token` işlevi servis hesabının erişim anahtarını verir. Bu hesapta `manage-users` yetkisi olmalıdır.
+- Keycloak dört alanı tutar. Bu alanları yalnız yönetici görür ve değiştirir.
+  - `idpassDeletionRequestedAt`: talebin zamanı.
+  - `idpassDeletionVerifiedAt`: onayın zamanı.
+  - `idpassDeletionCancelBefore`: iptal süresinin sonu.
+  - `idpassDeletionHold`: koruma kararı.
+- Koruma kararı varsa hesap silinmez. Sonuç `kept` ve neden `hold` olur.
+- Talep onaylı değilse hesap silinmez. Neden `not-approved` olur.
+- İptal süresi bitmediyse hesap silinmez. Neden `not-due` olur.
+- İptal süresi onay zamanından sonra olmalıdır. Eski talebin süresi yeni talebe sayılmaz.
+- Tarihler tam UTC biçiminde olmalıdır. Örnek: `2026-12-01T09:05:00.000Z`.
+- Keycloak profilinde bu dört alan yoksa iş durur. Bu durumda hesap silinmez.
+- Bütün koşullar uygunsa iş kaydı silmeden hemen önce yeniden okur.
+- Keycloak koşullu silme sunmaz. Koruma kararını yazan işlem aynı hesapta bu işle aynı anda çalışmamalıdır.
+- Sonra Keycloak hesabı siler. Silme doğrulanınca sonuç `deleted` olur.
+- Silinen kimlikle giriş yapılamaz. Keycloak bu kişinin oturumlarını da kapatır.
+- idpass parolayı görmez ve saklamaz.
+
 ## Oturum açıkken parola değiştirme
 
 Kullanıcı giriş yaptıysa `auth.changePassword()` çağırın.
@@ -713,6 +744,30 @@ Olay bu oturuma aitse durum `guest` olur. Durumdaki `relogin` değeri `true` olu
 Bundan sonra istemci yenileme isteği göndermez. Kullanıcı yeniden giriş yapmalıdır.
 Keycloak birden çok sunucuyla çalışabilir. Bir sunucu kapanan oturumu henüz silmemiş olabilir.
 Bu sunucunun geç gelen yenileme yanıtı da kapanan oturumu açmaz.
+## Bekleyen çıkış bildirimini yeniden gönderme
+
+Bir uygulama çıkış bildirimine yanıt vermeyebilir. Örneğin uygulama o sırada kapalı olabilir.
+Aktarıcı bu uygulamayı kayıt deposunda bekliyor diye tutar.
+Yanıt veren uygulama onaylı diye kaydedilir.
+
+1. Aktarıcıyı `new LogoutRelay({issuer, verify, store, authorize})` ile oluşturun.
+2. `store` için kendi deponuzu verin. Vermezseniz `MemoryLogoutStore` kullanılır.
+3. `authorize(istek)` işlevi yöneticinin yetkisini denetler. İzin için `true` dönmelidir.
+4. Başarısız bildirimleri `await relay.pendingResends()` ile listeleyin.
+5. Yönetici `await relay.resend({id, clientId})` ile bildirimi yeniden gönderir.
+
+`id` değeri bildirimin işlem numarasıdır. Bu değer Keycloak belirtecindeki `jti` değeridir.
+Yeniden gönderilen bildirim aynı işlem numarasını taşır.
+Dinleyici ikinci değer olarak `{id, attempt}` alır. `attempt` kaçıncı deneme olduğunu gösterir.
+Onaylı uygulama bildirimi tekrar almaz. Yalnız bekleyen uygulama alır.
+Dinleyici hatasız biterse kayıt onaylı olur ve bekleme biter.
+Yetki yoksa `resend` "Yeniden gönderme yetkisi yok" hatası verir. Hiçbir uygulama bildirim almaz.
+Bekleyen kayıt yoksa `resend` "Bekleyen çıkış bildirimi yok" hatası verir.
+Uygulama yine yanıt vermezse `resend` "Çıkış bildirimi iletilemedi" hatası verir. Kayıt beklemede kalır.
+Devam eden gönderimler `relay.pending()` listesinde kalır. Aktarıcı aynı bildirimi eş zamanlı göndermez.
+Kayıt belirteci tutmaz. Her Keycloak alanı kendi kayıtlarını kullanır.
+Aktarıcı kendiliğinden yeniden göndermez. Yeniden gönderimi yönetici başlatır.
+Kendi deponuz `get(issuer, id, clientId)`, `save(kayıt)` ve `list()` işlevlerini taşımalıdır.
 ## Telefon numarası doğrulaması
 
 Telefon doğrulamasını uygulama sunucusunda yapın. Tarayıcıda kod üretmeyin.
