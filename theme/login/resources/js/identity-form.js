@@ -274,7 +274,7 @@
       if (event.defaultPrevented) return;
       form.setAttribute('data-at-submitting', 'true');
       // The application may cancel submission after capture. Keep a retry possible.
-      Promise.resolve().then(function () {
+      setTimeout(function () {
         if (!event.defaultPrevented) return;
         form.removeAttribute('data-at-submitting');
         for (var j = 0; j < buttons.length; j += 1) {
