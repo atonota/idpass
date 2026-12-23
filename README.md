@@ -275,3 +275,4 @@ Doğrulanan numara Keycloak kullanıcısında `phone_number` alanına yazılır.
 `phone_number_verified` alanı da `true` olur.
 Kullanıcı bu iki alanı kendisi değiştiremez. Alanlar `keycloak.json` içinde tanımlıdır.
 Dizin için `manage-users` yetkili bir hizmet hesabı belirteci kullanın.
+Ekranda profil özeti göstermek için `new ProfileSummary(auth, {name: true, picture: true})` oluşturun veya kurucuya `profile: {name: true, picture: true}` verip `auth.profile` değerini okuyun. Görünen ad ve resim yalnız açık izinle seçilir; oturum durumu ve gizli belirteçler bu görünüm nesnesine girmez.
