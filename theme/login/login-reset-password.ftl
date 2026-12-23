@@ -1,7 +1,9 @@
 <#--
   ATONOTA: Source Keycloak 26.8.2, keycloak.v2/login/login-reset-password.ftl.
-  One difference: stock class names carry the "at-" prefix of this theme (AJA-5436, white label).
-  The rename list is in login-style/build.sh.
+  Differences:
+  1. Stock class names carry the "at-" prefix of this theme (AJA-5436, white label).
+     The rename list is in login-style/build.sh.
+  2. The account field has autocomplete="username", so password managers fill it (ID-63).
 -->
 <#import "template.ftl" as layout>
 <#import "field.ftl" as field>
@@ -14,7 +16,7 @@
             <#assign label>
                 <#if !realm.loginWithEmailAllowed>${msg("username")}<#elseif !realm.registrationEmailAsUsername>${msg("usernameOrEmail")}<#else>${msg("email")}</#if>
             </#assign>
-            <@field.input name="username" label=label value=auth.attemptedUsername!'' autofocus=true />
+            <@field.input name="username" label=label value=auth.attemptedUsername!'' autofocus=true autocomplete="username" />
 
             <@buttons.actionGroup>
               <@buttons.button id="at-form-buttons" label="doSubmit"/>
