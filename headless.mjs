@@ -3,6 +3,18 @@
 // Live owner of each adapter. Two live applications must never share one adapter's session.
 const owners = new WeakMap()
 const HOOKS = ['onAuthLogout', 'onAuthRefreshError', 'onTokenExpired']
+// keycloak-js exchanges the return code in init and allows init only once per adapter.
+// Every application on the same adapter shares that one result, so a processed return is never reopened.
+const inits = new WeakMap()
+
+function initOnce(client, options) {
+  let init = inits.get(client)
+  if (!init) {
+    init = Promise.resolve().then(() => client.init(options))
+    inits.set(client, init)
+  }
+  return init
+}
 
 export class Idpass {
   #client
@@ -121,7 +133,7 @@ export class Idpass {
     if (this.#closed) return Promise.reject(new Error('İstemci kapalı'))
     this.#init ??= Promise.resolve().then(() => {
       if (this.#closed) return false
-      return this.#client.init({flow: 'standard', pkceMethod: 'S256', redirectUri: this.#returnTo})
+      return initOnce(this.#client, {flow: 'standard', pkceMethod: 'S256', redirectUri: this.#returnTo})
     }).then(() => {
       this.#settle('guest')
       return this.state
