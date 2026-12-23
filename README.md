@@ -221,6 +221,22 @@ const sonuc = await auth.freezeAccount(kullaniciNumarasi, {
 - Yetki varsa Keycloak hesabı kapatır. Sonuç `frozen` olur.
 - Hesap kapanınca kullanıcı yeni giriş yapamaz.
 - Yönetici kendi hesabını donduramaz.
+## Hesap silme talebi
+
+Kullanıcı yalnız kendi hesabı için silme talebi açabilir.
+
+```js
+const talep = await auth.requestDeletion(auth.identity.subject)
+const bekleyen = await auth.deletionRequest()
+```
+
+- Son giriş 5 dakikadan eskiyse idpass kullanıcıyı Keycloak'a gönderir.
+- Keycloak parolayı yeniden sorar. Talep bu yeni girişe bağlanır.
+- Başka bir kullanıcı numarası verilirse talep açılmaz.
+- Talep Keycloak hesabında iki tarih olarak durur.
+- Aynı hesapta yalnız bir bekleyen talep olur.
+- `auth.deletionRequest()` bekleyen talebi döndürür. Talep yoksa `null` döner.
+- Sonucu kullanıcıya gösterin. Örneğin talebin tarihini ekrana yazın.
 - Parola Keycloak'ta kalır. idpass parolayı görmez ve saklamaz.
 
 ## Yerel deneme
