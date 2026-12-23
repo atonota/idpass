@@ -1,10 +1,10 @@
 <#--
   ATONOTA: Source Keycloak 26.8.2, keycloak.v2/login/login-update-password.ftl.
-  One difference: the form holds a hidden username field, so the new password is saved for the right account.
-  The macro is in account-field.ftl. Reason: AJA-648.
+  Two differences:
+  1. The form holds a hidden username field, so the new password is saved for the right account (account-field.ftl, AJA-648).
+  2. The optional checkbox for keeping or ending other sessions is omitted because previous sessions of the account are always ended when password renewal completes (ID-08).
 -->
 <#import "template.ftl" as layout>
-<#import "password-commons.ftl" as passwordCommons>
 <#import "field.ftl" as field>
 <#import "buttons.ftl" as buttons>
 <#import "password-validation.ftl" as validator>
@@ -18,10 +18,6 @@
             <@account.usernameField/>
             <@field.password name="password-new" label=msg("passwordNew") fieldName="password" autocomplete="new-password" autofocus=true />
             <@field.password name="password-confirm" label=msg("passwordConfirm") autocomplete="new-password" />
-
-            <div class="${properties.kcFormGroupClass!}">
-                <@passwordCommons.logoutOtherSessions/>
-            </div>
 
             <@buttons.actionGroup horizontal=true>
                 <#if isAppInitiatedAction??>
