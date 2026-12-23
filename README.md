@@ -76,3 +76,36 @@ Giriş ve kayıtta dil seçmek için kurucu seçeneklerine `locale: 'tr-TR'` vey
 Görünüm yalnız `status` ve `authenticated` değerlerini alır. Kişiyi eşleştirmek için `auth.identity` değerini okuyun. Bu değer yalnız sağlayıcı adresini (`issuer`) ve kalıcı kullanıcı numarasını (`subject`) taşır. Uygulama yetkisini sunucuda ayrıca denetleyin.
 
 Çıkış yalnız bu cihazın oturumunu kapatır. `auth.logout()` önce yerel oturumu geçersiz kılar. Sonra Keycloak çıkışını kayıtlı dönüş adresiyle tamamlar. Korunan sayfayı `new ProtectedPage(auth, yukle)` ile açın. Oturum kapanınca sayfa içeriği silinir. Eski oturumla gelen geç yanıt gösterilmez.
+
+## Yeni cihaz girişi uyarısı
+
+Keycloak her girişi `LOGIN` olayı olarak kaydeder. Olaylar 7 gün saklanır.
+`@atonota/idpass/alerts` modülü bu olayları sunucuda okur. Modül tarayıcıda çalışmaz.
+Modül tarayıcı bilgisini ve IP adresini birleştirir. Sonra bu değerden bir özet üretir.
+Kişi, sağlayıcı adresi ve kalıcı kullanıcı numarasıyla eşleşir.
+
+Modül her olay için şu sonuçlardan birini verir:
+
+- Kişinin ilk cihazı için sonuç `first-device` olur. Modül uyarı göndermez.
+- Cihaz daha önce görüldüyse sonuç `known` olur. Modül uyarı göndermez.
+- Cihaz yeniyse sonuç `alerted` olur. Modül doğrulanmış adrese uyarı gönderir.
+- Adres doğrulanmamışsa sonuç `unverified` olur. Modül uyarı göndermez.
+- Olayda tarayıcı ve IP bilgisi yoksa sonuç `undefined-device` olur. Modül uyarı göndermez.
+- Olay daha önce işlendiyse sonuç `duplicate` olur. Modül ikinci uyarı göndermez.
+
+Uyarıda giriş zamanı, tarayıcı ve IP adresi yazar. Uyarıda bağlantı yoktur.
+Parola, doğrulama kodu ve oturum numarası uyarıya ve kayda girmez.
+Gönderim başarısız olursa modül olayı işlenmiş saymaz. Sonraki okumada olay yeniden denenir.
+
+```js
+import {KeycloakAdmin, MemoryDeviceRegistry, NewDeviceAlerts, SmtpMailer} from '@atonota/idpass/alerts'
+const keycloak = new KeycloakAdmin({url:'http://localhost:8080', realm:'idpass-local', token: hizmetAnahtariAl})
+const mailer = new SmtpMailer({host:'idpass-mail', port:1025, from:'no-reply@idpass.local'})
+const alerts = new NewDeviceAlerts({keycloak, mailer, registry: new MemoryDeviceRegistry()})
+await alerts.poll()
+```
+
+`hizmetAnahtariAl` işlevi `idpass-alerts` hizmet hesabının erişim anahtarını döndürür.
+Bu hesabın yalnız `view-events` ve `view-users` yetkisi vardır. Hesabın parolası depoda yoktur.
+Keycloak parolayı ilk açılışta üretir. Parolayı yönetim ekranından alın.
+`MemoryDeviceRegistry` bilgiyi bellekte tutar. Üretimde aynı yöntemleri taşıyan kalıcı bir kayıt verin.

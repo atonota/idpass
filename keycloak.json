@@ -24,6 +24,9 @@
     "starttls": "false"
   },
   "resetPasswordAllowed": true,
+  "eventsEnabled": true,
+  "eventsExpiration": 604800,
+  "enabledEventTypes": ["LOGIN"],
   "bruteForceProtected": true,
   "components": {
     "org.keycloak.userprofile.UserProfileProvider": [
@@ -51,5 +54,21 @@
     "redirectUris": ["http://localhost:5173/"],
     "webOrigins": ["http://localhost:5173"],
     "attributes": {"pkce.code.challenge.method":"S256","post.logout.redirect.uris":"http://localhost:5173/"}
+  }, {
+    "clientId": "idpass-alerts",
+    "enabled": true,
+    "protocol": "openid-connect",
+    "publicClient": false,
+    "clientAuthenticatorType": "client-secret",
+    "serviceAccountsEnabled": true,
+    "standardFlowEnabled": false,
+    "implicitFlowEnabled": false,
+    "directAccessGrantsEnabled": false
+  }],
+  "users": [{
+    "username": "service-account-idpass-alerts",
+    "enabled": true,
+    "serviceAccountClientId": "idpass-alerts",
+    "clientRoles": {"realm-management": ["view-events", "view-users"]}
   }]
 }
