@@ -597,6 +597,7 @@ export class Idpass {
   #clock
   #waitTimer
   // Time limit of the running sign-in. close() clears it and ends the wait.
+  #desktop
   #loginLimit
   #callbackFailed = false
   #page
@@ -625,7 +626,7 @@ export class Idpass {
   #onNetwork
   #offline
 
-  constructor(client, {returnTo, logoutReceiver, network, timings, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, clock, verificationCooldown = 60, identityProviders, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin'}) {
+  constructor(client, {returnTo, desktop, logoutReceiver, network, timings, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, clock, verificationCooldown = 60, identityProviders, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin'}) {
     if (theme !== undefined || tokens !== undefined) {
       throw new TypeError('Tema yapılandırması durumdan ayrı verilmelidir')
     }
@@ -636,6 +637,10 @@ export class Idpass {
     if (navigate !== undefined && typeof navigate !== 'function') {
       throw new TypeError('Geçersiz yönlendirici')
     }
+    if (desktop !== undefined && (!desktop || typeof desktop.run !== 'function' || typeof desktop.cancel !== 'function')) {
+      throw new TypeError('Geçersiz masaüstü girişi')
+    }
+    this.#desktop = desktop
     if (logoutReceiver !== undefined && typeof logoutReceiver?.attach !== 'function') {
       throw new TypeError('Geçersiz çıkış alıcısı')
     }
@@ -1277,6 +1282,7 @@ export class Idpass {
   // Another app of the same realm then opens without asking for the password again.
   #initOptions() {
     const options = {flow: 'standard', pkceMethod: 'S256', redirectUri: this.#returnTo}
+    if (this.#desktop) options.responseMode = 'query'
     if (!this.#sharedSession) return options
     options.onLoad = 'check-sso'
     if (this.#silentCheck) options.silentCheckSsoRedirectUri = this.#silentCheck
@@ -1508,6 +1514,17 @@ export class Idpass {
   }
 
   // returnPath: the in-app screen to open after sign-in. Unlisted or outside paths open the start screen.
+  #openDesktop(kind) {
+    const create = kind === 'register' && typeof this.#client.createRegisterUrl === 'function'
+      ? options => this.#client.createRegisterUrl(options)
+      : options => this.#client.createLoginUrl(kind === 'register' ? {...options, action: 'register'} : options)
+    if (typeof this.#client.createLoginUrl !== 'function') throw new Error('Masaüstü girişi desteklenmiyor')
+    return this.#desktop.run(redirectUri => create({...this.#entryOptions(), redirectUri}))
+  }
+
+  // Ends a waiting desktop sign-in. Its listener closes and the state returns to guest.
+  cancelLogin() { this.#desktop?.cancel() }
+
   login(...args) {
     this.#dropRemoval()
     const refused = this.#refuseCredentials(args)
@@ -1522,6 +1539,7 @@ export class Idpass {
       this.#rememberProvider()
       this.#remember(args[0]?.returnPath)
       await this.#onReadyServer(async () => {
+        if (this.#desktop) return this.#openDesktop('login')
         if (this.#app) return this.#openMobile('login')
         started = this.#markLoginStart()
         await this.#limitLogin(() => this.#client.login(this.#entryOptions()), () => { timedOut = this.#clock.now() })
@@ -1696,7 +1714,7 @@ export class Idpass {
     if (missing) return missing
     return this.#run('register', () => {
       this.#remember(args[0]?.returnPath)
-      return this.#onReadyServer(() => this.#app ? this.#openMobile('register') : this.#client.register(this.#entryOptions()))
+      return this.#onReadyServer(() => this.#desktop ? this.#openDesktop('register') : this.#app ? this.#openMobile('register') : this.#client.register(this.#entryOptions()))
     }, state => {
       if (state.authenticated) this.#resume()
     })
@@ -2477,6 +2495,7 @@ export class Idpass {
     this.#appState = undefined
     this.#expectedProvider = undefined
     this.#brokeredProvider = undefined
+    this.#desktop?.cancel()
     this.#identity = null
     this.#sessionId = null
     this.#logoutSession = null

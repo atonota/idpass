@@ -385,6 +385,34 @@ Giriş ekranındaki tüm alan, düğme ve bağlantılara pozitif `tabindex` kull
 
 Parola kurtarma e-postası da bu dili kullanır. İstemci kurtarma adresine `kc_locale` değerini ekler. Keycloak bu değeri hesapta kayıtlı eski dilden önce kullanır. E-postadaki bağlantı dile göre değişmez. Bir satırın çevirisi eksikse Keycloak önce Türkçe, sonra İngilizce metni kullanır.
 
+## Masaüstü girişi
+
+Masaüstü uygulaması girişi sistem tarayıcısında açar. Uygulama parolayı hiç görmez.
+
+1. Uygulama `idpass/desktop` paketinden bir `DesktopLogin` nesnesi oluşturur.
+2. `openBrowser` işlevi adresi sistem tarayıcısında açar.
+3. `resume` işlevi dönüş adresini pencerenin keycloak-js bağdaştırıcısına verir.
+4. Uygulama bu nesneyi `Idpass` kurucusuna `desktop` seçeneğiyle verir.
+
+```js
+import {Idpass} from '@atonota/idpass'
+import {DesktopLogin} from '@atonota/idpass/desktop'
+
+const desktop = new DesktopLogin({openBrowser, resume})
+const idpass = new Idpass(keycloak, {returnTo, desktop})
+```
+
+Girişte idpass `127.0.0.1` üzerinde geçici bir dinleyici açar. Keycloak sonucu bu dinleyiciye gönderir. Sonuç yalnız girişi başlatan pencereye ulaşır. Durum değeri tutmayan yanıtı dinleyici reddeder.
+
+Dinleyici dört durumda kapanır:
+
+- Doğru yanıt gelince.
+- Kullanıcı Keycloak ekranında girişi iptal edince.
+- Uygulama `cancelLogin()` çağırınca ya da pencere kapanınca.
+- Varsayılan 5 dakikalık süre dolunca.
+
+İptal edilen giriş hata vermez. Durum “guest” olur. Keycloak istemcisinde dönüş adresi olarak `http://127.0.0.1` kayıtlı olmalıdır. Canlı Keycloak ile bu akış henüz denenmedi.
+
 ## Giriş yanıtının doğrulanması
 
 İstemci keycloak-js kitaplığının çözdüğü belirteçleri denetler. Belirteç bu kimlik alanından ve bu istemci için verilmiş olmalıdır. Süresi de geçmemiş olmalıdır. Başka uygulama için verilen yanıt oturum açmaz. Bu durumda istemci belirteçleri siler ve durumu `rejected` yapar.
