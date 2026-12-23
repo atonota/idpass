@@ -3,6 +3,9 @@
 // boş alanı bulur ve hatayı o alanın altına yazar. Metinler formun data-at-empty-* özniteliklerinden gelir.
 // Hata alanın erişilebilir açıklamasıdır (aria-describedby). İlk boş alan odak alır.
 // Betik çalışmazsa sunucu yine boş e-posta alanını adıyla bildirir (login.ftl).
+// Kod alanı (ID-65): data-at-code-length taşıyan alana yapıştırılan metin tek değer olur.
+// Eksik kod gönderilmez. Hata metni formun data-at-short-* özniteliğinden gelir.
+// Kod hiçbir yerde sayıya çevrilmez. Böylece baştaki sıfır korunur. Kod günlüğe yazılmaz.
 (function () {
   var ERROR_CLASS = 'at-m-error';
 
@@ -55,6 +58,21 @@
     describe(parts.input, id, true);
   }
 
+  function codeLength(input) {
+    var length = parseInt(input.getAttribute('data-at-code-length') || '', 10);
+    return length > 0 ? length : 0;
+  }
+
+  // Panodaki metinden kodu çıkarır. Örneğin "012 345", "012-345" ve "Kodunuz: 012345" metni "012345" olur.
+  function pastedCode(text, length) {
+    var joined = String(text).replace(/(\d)[\s-]+(?=\d)/g, '$1');
+    var runs = joined.match(/\d+/g) || [];
+    for (var i = 0; i < runs.length; i += 1) {
+      if (runs[i].length === length) return runs[i];
+    }
+    return runs.join('').slice(0, length);
+  }
+
   function requiredNames(form) {
     return (form.getAttribute('data-at-required') || '').split(/\s+/).filter(Boolean);
   }
@@ -87,22 +105,45 @@
         // Gizli ya da görünmeyen alan denetlenmez. Örneğin yeniden girişte e-posta yalnız yazıdır.
         if (!parts || !parts.container || parts.input.type === 'hidden' || !parts.input.offsetParent) continue;
         var value = parts.input.type === 'password' ? parts.input.value : parts.input.value.trim();
-        checked.push({ parts: parts, name: names[i], empty: value === '' });
+        var length = codeLength(parts.input);
+        var short = value !== '' && length > 0 && !new RegExp('^\\d{' + length + '}$').test(value);
+        checked.push({ parts: parts, name: names[i], empty: value === '', short: short });
       }
-      var anyEmpty = checked.some(function (field) { return field.empty; });
-      if (!anyEmpty) return;
+      var anyInvalid = checked.some(function (field) { return field.empty || field.short; });
+      if (!anyInvalid) {
+        // Form gider. Önceki eksik kod hatası ekranda kalmaz.
+        for (var k = 0; k < checked.length; k += 1) clearError(checked[k].parts, checked[k].name);
+        return;
+      }
       // Form gönderilmez. Formun kendi onsubmit kuralı da çalışmaz, böylece düğme açık kalır.
       event.preventDefault();
       event.stopImmediatePropagation();
       for (var j = 0; j < checked.length; j += 1) {
         var field = checked[j];
         clearError(field.parts, field.name);
-        if (field.empty) {
-          showError(field.parts, field.name, form.getAttribute('data-at-empty-' + field.name) || '');
+        if (field.empty || field.short) {
+          var kind = field.empty ? 'data-at-empty-' : 'data-at-short-';
+          showError(field.parts, field.name, form.getAttribute(kind + field.name) || '');
           if (!firstEmpty) firstEmpty = field.parts.input;
         }
       }
       if (firstEmpty) firstEmpty.focus();
+    },
+    true
+  );
+
+  // Yapıştırılan kod alandaki eski değerin yerine geçer. Tarayıcı metni ayrıca eklemez.
+  document.addEventListener(
+    'paste',
+    function (event) {
+      var input = event.target;
+      if (!(input instanceof HTMLInputElement) || !input.hasAttribute('data-at-code-length')) return;
+      var data = event.clipboardData;
+      var text = data ? data.getData('text') || data.getData('text/plain') : '';
+      if (!text) return;
+      event.preventDefault();
+      input.value = pastedCode(text, codeLength(input));
+      input.dispatchEvent(new Event('input', { bubbles: true }));
     },
     true
   );
