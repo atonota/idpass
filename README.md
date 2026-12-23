@@ -34,6 +34,22 @@ Keycloak kayıtta e-posta doğrulamasını zorunlu tutar. Bağlantı yalnız kay
 Bağlantı 15 dakika geçerlidir. Süresi biten bağlantı hesabı doğrulamaz.
 Jetonda `email_verified` değeri doğru değilse istemci erişimi açmaz. Bu durumda durum `unverified` olur.
 `unverified` durumunda kullanıcıyı yeniden `auth.login()` ile Keycloak sayfasına gönderin.
+
+### Doğrulama e-postasını yeniden gönderme
+
+Doğrulama iletisi gelmezse kullanıcı yeni ileti isteyebilir.
+Bu seçenek yalnız `unverified` durumunda vardır.
+`auth.verificationWait()` kalan bekleme süresini saniye olarak verir.
+Değer `0` ise yeniden gönderme düğmesini açın.
+Düğmeye basılınca `auth.resendVerification()` çağırın.
+İstemci kullanıcıyı Keycloak doğrulama sayfasına gönderir. Keycloak iletiyi yalnız hesabın kayıtlı adresine yollar.
+İstemci adres almaz ve adresi değiştirmez.
+İki istek arasında 60 saniye bekleme vardır. Bu süre `keycloak.json` dosyasındaki `emailResendCooldownSeconds` ayarıdır.
+Bekleme bitmeden yapılan çağrı yeni ileti oluşturmaz. Çağrı "Yeniden göndermek için bekleyin" hatası verir.
+Hatanın `retryAfter` alanı kalan saniyeyi taşır. Bu süreyi kullanıcıya gösterin.
+Keycloak da aynı süreyi sunucuda uygular. Sayfa yenilense bile ikinci ileti oluşmaz.
+Keycloak sayfası bu durumda kalan süreyi Türkçe yazar.
+Ayarı değiştirirseniz istemcide `verificationCooldown` seçeneğini aynı değere getirin.
 Başlatma başarısız olursa yeni bir sağlayıcı ve istemci oluşturun.
 
 ## Kayıt

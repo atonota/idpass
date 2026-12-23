@@ -15,8 +15,10 @@ export class Idpass {
   #signedOut = false
   #identity = null
   #session = 0
+  #verificationCooldown
+  #verificationUntil = 0
 
-  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate}) {
+  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate, verificationCooldown = 60}) {
     const url = new URL(returnTo)
     if (url.username || url.password || url.hash || url.search ||
         !(url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === 'localhost'))) {
@@ -25,6 +27,11 @@ export class Idpass {
     if (navigate !== undefined && typeof navigate !== 'function') {
       throw new TypeError('Geçersiz yönlendirici')
     }
+    // Keep equal to emailResendCooldownSeconds in keycloak.json. Keycloak enforces it on the server too.
+    if (!Number.isInteger(verificationCooldown) || verificationCooldown < 1) {
+      throw new TypeError('Geçersiz bekleme süresi')
+    }
+    this.#verificationCooldown = verificationCooldown
     this.#client = client
     this.#returnTo = url.href
     this.#registration = registration
@@ -99,6 +106,7 @@ export class Idpass {
   #publish(status) {
     if (this.#closed) return
     if (status !== 'authenticated') this.#identity = null
+    if (status === 'authenticated' || status === 'guest' || status === 'logout') this.#verificationUntil = 0
 
     if (status !== 'authenticated') this.#session++
     this.#state = Object.freeze({status, authenticated: status === 'authenticated'})
@@ -226,6 +234,29 @@ export class Idpass {
       await navigate(target)
     })
   }
+  // Seconds until a new verification email may be requested. Undefined when no verification is pending.
+  verificationWait() {
+    if (this.state.status !== 'unverified') return undefined
+    return Math.max(0, Math.ceil((this.#verificationUntil - Date.now()) / 1000))
+  }
+
+  // Opens Keycloak's verify-email action. Keycloak sends the link only to the account's address.
+  resendVerification() {
+    if (this.#closed) return Promise.reject(new Error('İstemci kapalı'))
+    if (this.#pending?.action === 'verifyEmail') return this.#pending.promise
+    const wait = this.verificationWait()
+    if (wait === undefined) return Promise.reject(new Error('Doğrulama beklenmiyor'))
+    if (wait > 0) {
+      return Promise.reject(Object.assign(new Error('Yeniden göndermek için bekleyin'), {retryAfter: wait}))
+    }
+    this.#verificationUntil = Date.now() + this.#verificationCooldown * 1000
+    return this.#run('verifyEmail', () => this.#client.login({...this.#baseOptions(), action: 'VERIFY_EMAIL'}))
+      .catch(error => {
+        this.#verificationUntil = 0
+        throw error
+      })
+  }
+
   refresh() { return this.#renew('refresh', 30) }
   // Call before every protected action. The forced refresh lets Keycloak check and reset its idle limit.
   authorize() {
