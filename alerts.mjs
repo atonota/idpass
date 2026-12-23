@@ -58,15 +58,35 @@ export class KeycloakAdmin {
 
   async #get(path, query = {}) {
     const url = new URL(this.#base + '/admin/realms/' + encodeURIComponent(this.#realm) + path)
-    for (const [key, value] of Object.entries(query)) url.searchParams.set(key, String(value))
+    for (const [key, value] of Object.entries(query)) {
+      for (const item of [value].flat()) url.searchParams.append(key, String(item))
+    }
     const response = await this.#fetch(url, {redirect: 'error', headers: {authorization: 'Bearer ' + await this.#token(), accept: 'application/json'}})
     if (!response.ok) throw new Error('Keycloak isteği başarısız: ' + response.status)
     return response.json()
   }
 
-  async loginEvents({first = 0, max = 100} = {}) {
-    const events = await this.#get('/events', {type: 'LOGIN', first, max})
+  // With user set, Keycloak returns only that account's sign-ins.
+  async loginEvents({first = 0, max = 100, user} = {}) {
+    const query = {type: user === undefined ? ['LOGIN', 'REFRESH_TOKEN'] : 'LOGIN', first, max}
+    if (user !== undefined) {
+      if (typeof user !== 'string' || !user) throw new TypeError('Geçersiz kullanıcı numarası')
+      query.user = user
+    }
+    const events = await this.#get('/events', query)
     return Array.isArray(events) ? events : []
+  }
+
+  // Keycloak checks the person's own access token and names the account. Returns null when it refuses.
+  async accountOf(accessToken) {
+    if (typeof accessToken !== 'string' || !accessToken || control.test(accessToken)) return null
+    const response = await this.#fetch(this.issuer + '/protocol/openid-connect/userinfo', {
+      redirect: 'error', headers: {authorization: 'Bearer ' + accessToken, accept: 'application/json'},
+    })
+    if (response.status === 401 || response.status === 403) return null
+    if (!response.ok) throw new Error('Keycloak isteği başarısız: ' + response.status)
+    const info = await response.json()
+    return typeof info?.sub === 'string' && info.sub ? info.sub : null
   }
 
   async user(id) { return this.#get('/users/' + encodeURIComponent(id)) }
@@ -155,7 +175,8 @@ function message({from, to, subject, text}) {
 
 const when = new Intl.DateTimeFormat('tr-TR', {dateStyle: 'full', timeStyle: 'short', timeZone: 'UTC'})
 
-// Decides per Keycloak LOGIN event: first device, known device, new device, duplicate or undefined device.
+// Decides per Keycloak event. A sign-in from a new device is high risk and alerts the owner once.
+// A first device, a known device and a token refresh are low risk and stay silent.
 export class NewDeviceAlerts {
   #keycloak
   #mailer
@@ -182,7 +203,7 @@ export class NewDeviceAlerts {
 
   handle(event) {
     const id = typeof event?.id === 'string' && event.id ? event.id : null
-    if (!id || event.type !== 'LOGIN' || typeof event.userId !== 'string' || !event.userId) {
+    if (!id || !['LOGIN', 'REFRESH_TOKEN'].includes(event.type) || typeof event.userId !== 'string' || !event.userId) {
       return Promise.resolve({result: 'ignored'})
     }
     if (this.#running.has(id)) return this.#running.get(id).then(() => ({id, result: 'duplicate'}))
@@ -195,29 +216,34 @@ export class NewDeviceAlerts {
 
   async #process(id, event) {
     if (await this.#registry.seen(id)) return {id, result: 'duplicate'}
+    // A refresh keeps an existing session alive. It is routine and never teaches a device.
+    if (event.type === 'REFRESH_TOKEN') {
+      await this.#registry.markSeen(id)
+      return {id, result: 'routine', risk: 'low'}
+    }
     const ip = clean(event.ipAddress, 64)
     const agent = clean(event.details?.user_agent, 200)
     const account = this.#keycloak.issuer + '\n' + event.userId
     if (!ip && !agent) {
       await this.#registry.markSeen(id)
-      return {id, result: 'undefined-device'}
+      return {id, result: 'undefined-device', risk: 'unknown'}
     }
     const device = createHash('sha256').update(agent + '\n' + ip).digest('hex')
-    const finish = async result => {
+    const finish = async (result, risk = 'low') => {
       await this.#registry.remember(account, device)
       await this.#registry.markSeen(id)
-      return {id, result}
+      return {id, result, risk}
     }
     if (!await this.#registry.hasDevices(account)) return finish('first-device')
     if (await this.#registry.knows(account, device)) return finish('known')
     const to = verifiedAddress(await this.#keycloak.user(event.userId))
-    if (!to) return finish('unverified')
+    if (!to) return finish('unverified', 'high')
     try {
       await this.#mailer.send({to, subject: 'Hesabınıza yeni bir cihazdan giriş yapıldı', text: warning(event, agent, ip)})
     } catch {
       throw new Error('Uyarı gönderilemedi')
     }
-    return finish('alerted')
+    return finish('alerted', 'high')
   }
 }
 
@@ -228,10 +254,18 @@ function warning(event, agent, ip) {
     '',
     'Giriş zamanı: ' + time,
     'Tarayıcı: ' + (agent || 'bilinmiyor'),
-    'IP adresi: ' + (ip || 'bilinmiyor'),
+    'IP adresi: ' + (shortIp(ip) || 'bilinmiyor'),
     '',
+    'Bu girişi inceleyin.',
     'Bu girişi siz yaptıysanız bir şey yapmanız gerekmez.',
     'Girişi siz yapmadıysanız parolanızı hemen değiştirin.',
     'Bu iletide bağlantı yoktur. Parolanızı her zamanki giriş sayfasından değiştirin.',
   ].join('\n')
+}
+
+// Safe view: the mail shows only the network part of the address, never the full address.
+function shortIp(ip) {
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) return ip.replace(/\.\d{1,3}$/, '.x')
+  if (ip.includes(':')) return ip.split(':').slice(0, 3).join(':') + ':…'
+  return ''
 }
