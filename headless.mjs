@@ -523,6 +523,7 @@ export class Idpass {
   #channel = null
   #passwordChange = null
 
+  #brokeredProvider
   #verificationCooldown
   #verificationUntil = 0
   #account
@@ -863,7 +864,7 @@ export class Idpass {
     const provider = access.identity_provider
     if (this.#expectedProvider !== undefined && provider !== this.#expectedProvider) return null
     if (provider === undefined) return Object.freeze({issuer, subject: access.sub})
-    if (typeof provider !== 'string' || !this.#providers.has(provider)) return null
+    if (typeof provider !== 'string' || (!this.#providers.has(provider) && provider !== this.#brokeredProvider)) return null
     // idp_tenant comes from the Keycloak user record. Keycloak copies it from the provider at each login.
     const allowed = this.#organizations.get(provider)
     if (!allowed) return Object.freeze({issuer, subject: access.sub, provider})
@@ -1216,6 +1217,7 @@ export class Idpass {
     if (missing) return missing
     return this.#run('login', async () => {
       this.#expectedProvider = undefined
+      this.#brokeredProvider = undefined
       if (this.#app) return this.#openMobile('login')
       await this.#client.login(this.#entryOptions())
       if (this.#client.authenticated) this.#reauth = false
@@ -1229,13 +1231,22 @@ export class Idpass {
     return this.#run('switchAccount', async () => {
       const client = this.#client
       const token = client.token, parsed = client.tokenParsed
+      const previousExpected = this.#expectedProvider, previousBrokered = this.#brokeredProvider
+      this.#expectedProvider = undefined
+      this.#brokeredProvider = undefined
       try {
         await client.login({...this.#baseOptions(), prompt: 'select_account'})
       } catch {
+        this.#expectedProvider = previousExpected
+        this.#brokeredProvider = previousBrokered
         return
       }
       selected = client.authenticated === true && (client.token !== token || client.tokenParsed !== parsed)
       if (selected) this.#reauth = false
+      else {
+        this.#expectedProvider = previousExpected
+        this.#brokeredProvider = previousBrokered
+      }
     }).then(state => {
       if (!selected || !state.authenticated) throw new Error('Hesap seçilmedi')
       this.#signedOut = false
@@ -1276,6 +1287,7 @@ export class Idpass {
       const visible = await this.#visibleProviders()
       if (!alias || !visible.has(alias)) throw new Error('Sağlayıcı kullanılamıyor')
       return this.#run('login', async () => {
+        this.#brokeredProvider = alias
         this.#expectedProvider = this.#providers.has(alias) ? alias : undefined
         await this.#client.login({...this.#entryOptions(), idpHint: alias})
         if (this.#client.authenticated) this.#reauth = false
@@ -1284,6 +1296,7 @@ export class Idpass {
     if (typeof target === 'string' && this.#providers.has(target)) {
       return this.#run('login', async () => {
         this.#expectedProvider = target
+        this.#brokeredProvider = undefined
         await this.#client.login({...this.#entryOptions(), idpHint: target})
         if (this.#client.authenticated) this.#reauth = false
       })
@@ -1954,6 +1967,8 @@ export class Idpass {
     this.#page?.removeEventListener('visibilitychange', this.#onVisible)
     this.#page = undefined
     this.#appState = undefined
+    this.#expectedProvider = undefined
+    this.#brokeredProvider = undefined
     this.#identity = null
     this.#shared = null
     verifiedProfiles.delete(this)

@@ -517,6 +517,26 @@
         "syncMode": "IMPORT",
         "defaultScope": "openid email profile"
       }
+    },
+    {
+      "alias": "apple",
+      "displayName": "Apple",
+      "providerId": "apple",
+      "enabled": true,
+      "trustEmail": true,
+      "storeToken": false,
+      "linkOnly": false,
+      "hideOnLogin": false,
+      "firstBrokerLoginFlowAlias": "idpass first broker login",
+      "config": {
+        "clientId": "${IDPASS_APPLE_SERVICE_ID:idpass-local-apple}",
+        "clientSecret": "${vault.idpass_apple_private_key}",
+        "teamId": "${IDPASS_APPLE_TEAM_ID:LOCALTEAM1}",
+        "keyId": "${IDPASS_APPLE_KEY_ID:LOCALKEY01}",
+        "syncMode": "IMPORT",
+        "defaultScope": "name%20email",
+        "tokenExchangeAccountLinkingEnabled": "false"
+      }
     }
   ],
   "identityProviderMappers": [
