@@ -3,7 +3,8 @@ import {LoginTimings} from './timings.mjs'
 import {ProviderOutages} from './outages.mjs'
 import {LoginLimit} from './login-limit.mjs'
 import {RefreshRate} from './refresh-rate.mjs'
-export {LoginTimings, LoginLimit, RefreshRate}
+import {GroupRoles} from './group-roles.mjs'
+export {LoginTimings, LoginLimit, RefreshRate, GroupRoles}
 // Keycloak's required action that registers a passkey. The private key stays on the user's device.
 const PASSKEY_TYPE = 'webauthn-passwordless'
 const PASSKEY_ACTION = 'webauthn-register-passwordless'
@@ -949,6 +950,8 @@ export class Idpass {
   #onVisible
   #cancelled = false
   #adminRole
+  #groupRoles
+  #roles = null
   #app
   #appState
   #extension
@@ -984,7 +987,7 @@ export class Idpass {
   #refreshingDepth = 0
   #refreshHookFired = false
 
-  constructor(client, {returnTo, desktop, extension, logoutReceiver, network, sessionStore, timings, refreshRate, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, loginLimit, clock, verificationCooldown = 60, identityProviders, outages, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin', verificationPolicy = VerificationPolicy.DEFAULT, now}) {
+  constructor(client, {returnTo, desktop, extension, logoutReceiver, network, sessionStore, timings, refreshRate, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, loginLimit, clock, verificationCooldown = 60, identityProviders, outages, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin', groupRoles = {}, verificationPolicy = VerificationPolicy.DEFAULT, now}) {
     if (theme !== undefined || tokens !== undefined) {
       throw new TypeError('Tema yapılandırması durumdan ayrı verilmelidir')
     }
@@ -1045,6 +1048,8 @@ export class Idpass {
     const resolvedNow = now ?? clock?.now ?? (() => Date.now())
     if (typeof resolvedNow !== 'function') throw new TypeError('Geçersiz saat kaynağı')
     this.#adminRole = adminRole
+    // Approved group and role pairs. The app receives only roles from these pairs.
+    this.#groupRoles = groupRoles instanceof GroupRoles ? groupRoles : new GroupRoles(groupRoles)
     this.#now = resolvedNow
     this.#verificationPolicy = verificationPolicy instanceof VerificationPolicy
       ? verificationPolicy
@@ -1399,6 +1404,8 @@ export class Idpass {
 
   // Issuer and subject together identify the person. Never part of the view state.
   get identity() { return this.#identity }
+  // Roles Keycloak gave through an approved group. Identity information only, never a data permission.
+  get roles() { return this.state.authenticated ? this.#roles : null }
   // Permitted account profile snapshot or configured display summary, kept separate from session state and tokens.
   get profile() { return this.#profile ? this.#profile.view : this.#userProfile.data }
   get userProfile() { return this.#userProfile }
@@ -1559,13 +1566,14 @@ export class Idpass {
           (this.#sessionId !== null && sid !== null && this.#sessionId !== sid))) {
         this.#publish('guest')
       }
-      const previous = JSON.stringify([this.#identity, this.#shared, verifiedProfiles.get(this)])
+      const previous = JSON.stringify([this.#identity, this.#shared, verifiedProfiles.get(this), this.#roles])
       this.#identity = identity
       this.#sessionId = sid ?? null
       this.#lastIdentity = identity
       this.#shared = this.#captureDisclosure()
+      this.#roles = this.#groupRoles.resolve(this.#client.tokenParsed)
       verifiedProfiles.set(this, this.#extractProfileClaims())
-      const changed = previous !== JSON.stringify([identity, this.#shared, verifiedProfiles.get(this)])
+      const changed = previous !== JSON.stringify([identity, this.#shared, verifiedProfiles.get(this), this.#roles])
       this.#publish('authenticated', undefined, changed)
       return
     }
@@ -1574,6 +1582,7 @@ export class Idpass {
     this.#sessionId = null
     if (fallback !== 'expired' || claimed) this.#lastIdentity = null
     this.#shared = null
+    this.#roles = null
     verifiedProfiles.delete(this)
     if (claimed) this.#dropToken()
     this.#publish(claimed ? 'rejected' : fallback)
@@ -1608,6 +1617,7 @@ export class Idpass {
       this.#sessionId = null
       this.#passkey = Object.freeze({status: 'idle'})
       this.#shared = null
+      this.#roles = null
       verifiedProfiles.delete(this)
       this.#session++
       if (status !== 'login' && status !== 'register') {
@@ -3304,6 +3314,7 @@ export class Idpass {
     this.#lastIdentity = null
     this.#userProfile.close()
     this.#shared = null
+    this.#roles = null
     verifiedProfiles.delete(this)
     this.#state = AuthState.CLOSED
     const listeners = [...this.#listeners]

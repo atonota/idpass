@@ -128,6 +128,27 @@ Kiracıya konuk olarak eklenen kişi o kiracının numarasıyla gelir. Microsoft
 Hesap, Keycloak'ın kalıcı kullanıcı numarasıyla eşleşir. Aynı e-postalı başka hesap varsa Keycloak yeni hesap açmaz.
 Kiracı numarası `IDPASS_MICROSOFT_TENANT_ID`, uygulama numarası `IDPASS_MICROSOFT_CLIENT_ID` ortam değişkeninden gelir.
 Uygulama sırrı Keycloak kasasında `idpass_microsoft_client_secret` adıyla durur. Sır depoya yazılmaz.
+## Kurum gruplarına bağlı roller
+
+Keycloak, rolü kullanıcıya grup üyeliğiyle verir.
+Onaylı grup ve rol çiftleri `keycloak.json` dosyasındadır.
+Deneme kurumunda tek çift vardır: `/deneme-kurumu/okuyucular` grubu `okuma` rolünü alır.
+`/deneme-kurumu/genel` grubunun rolü yoktur.
+
+```js
+import {Idpass, GroupRoles} from '@atonota/idpass'
+const auth = new Idpass(adapter, {
+  returnTo:'http://localhost:5173/',
+  groupRoles:new GroupRoles({'/deneme-kurumu/okuyucular':['okuma']}),
+})
+```
+
+Keycloak, erişim jetonuna `idpass_groups` ve `idpass_roles` alanlarını yazar.
+İstemci bir rolü yalnız iki koşulda iletir. Jetonda onaylı grup ve o grubun rolü birlikte bulunmalıdır.
+Uygulama rolleri `auth.roles` ile okur. Girişte rol yoksa değer boş listedir. Giriş yoksa değer `null` olur.
+Yönetici çalışanı gruba ekleyebilir. Bu durumda `auth.refresh()` yeni rolü getirir.
+Rol yalnız kimlik bilgisidir. Uygulama içi veri yetkisini uygulama kendisi verir.
+
 ## Dönüş adresi
 
 Keycloak girişten sonra adrese tek kullanımlık değerler ekler. Örneğin yetki kodu `code` ve `state` değerleriyle gelir.

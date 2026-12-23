@@ -273,6 +273,36 @@
             "id.token.claim": "true",
             "introspection.token.claim": "true"
           }
+        },
+        {
+          "name": "organization groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "consentRequired": false,
+          "config": {
+            "claim.name": "idpass_groups",
+            "full.path": "true",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "introspection.token.claim": "true",
+            "userinfo.token.claim": "false"
+          }
+        },
+        {
+          "name": "organization roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-client-role-mapper",
+          "consentRequired": false,
+          "config": {
+            "usermodel.clientRoleMapping.clientId": "idpass-local",
+            "claim.name": "idpass_roles",
+            "multivalued": "true",
+            "jsonType.label": "String",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "introspection.token.claim": "true",
+            "userinfo.token.claim": "false"
+          }
         }
       ]
     },
@@ -331,25 +361,33 @@
     }
   ],
   "users": [
-  {
-    "username": "service-account-idpass-alerts",
-    "enabled": true,
-    "serviceAccountClientId": "idpass-alerts",
-    "clientRoles": {
-      "realm-management": [
-        "view-events",
-        "view-users"
-      ]
+    {
+      "username": "service-account-idpass-alerts",
+      "enabled": true,
+      "serviceAccountClientId": "idpass-alerts",
+      "clientRoles": {
+        "realm-management": [
+          "view-events",
+          "view-users"
+        ]
+      }
     }
-  }
-],
+  ],
   "roles": {
     "realm": [
       {
         "name": "idpass-admin",
         "description": "Yönetici. Girişte parola ve doğrulama uygulaması kodu gerekir."
       }
-    ]
+    ],
+    "client": {
+      "idpass-local": [
+        {
+          "name": "okuma",
+          "description": "Deneme kurumunda yalnız okuma. Uygulama veri yetkisini kendisi verir."
+        }
+      ]
+    }
   },
   "otpPolicyType": "totp",
   "otpPolicyAlgorithm": "HmacSHA1",
@@ -657,6 +695,27 @@
         "claim": "tid",
         "user.attribute": "idp_tenant"
       }
+    }
+  ],
+  "groups": [
+    {
+      "name": "deneme-kurumu",
+      "path": "/deneme-kurumu",
+      "subGroups": [
+        {
+          "name": "okuyucular",
+          "path": "/deneme-kurumu/okuyucular",
+          "clientRoles": {
+            "idpass-local": [
+              "okuma"
+            ]
+          }
+        },
+        {
+          "name": "genel",
+          "path": "/deneme-kurumu/genel"
+        }
+      ]
     }
   ]
 }
