@@ -44,6 +44,7 @@
     "./closures": "./closures.mjs",
     "./group-roles": "./group-roles.mjs",
     "./deletion": "./deletion.mjs",
+    "./deletion-requests": "./deletion-requests.mjs",
     "./cleanup": "./cleanup.mjs",
     "./login-help": "./login-help.mjs",
     "./enterprise": "./enterprise.mjs",
