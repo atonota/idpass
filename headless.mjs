@@ -15,8 +15,11 @@ export class Idpass {
   #signedOut = false
   #identity = null
   #session = 0
+  #screens
+  #storage
+  #route
 
-  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate}) {
+  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate, screens = [], storage, route}) {
     const url = new URL(returnTo)
     if (url.username || url.password || url.hash || url.search ||
         !(url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === 'localhost'))) {
@@ -30,6 +33,16 @@ export class Idpass {
     this.#registration = registration
     this.#resetPassword = resetPassword
     this.#navigate = navigate
+    if (!Array.isArray(screens) || (route !== undefined && typeof route !== 'function')) {
+      throw new TypeError('Geçersiz ekran listesi')
+    }
+    this.#screens = new Set(screens.map(screen => {
+      const path = this.#inApp(screen)
+      if (path === null) throw new TypeError('Geçersiz ekran listesi')
+      return path
+    }))
+    this.#storage = storage === undefined ? defaultStorage() : storage
+    this.#route = route
     if (locale !== undefined) {
       const lang = typeof locale === 'string' && /^(tr|en)(-[a-z]{2})?$/i.test(locale) ? locale.slice(0,2).toLowerCase() : 'tr'
       this.#locale = lang
@@ -40,6 +53,56 @@ export class Idpass {
   }
 
   get state() { return this.#state }
+
+  // Only a same-origin absolute path is in-app. "//host", "\\host" and full addresses are not.
+  #inApp(path) {
+    if (typeof path !== 'string' || !/^\/(?![/\\])/.test(path) || /[\\\u0000-\u001f\u007f]/.test(path)) return null
+    const base = new URL(this.#returnTo)
+    const url = new URL(path, base)
+    if (url.origin !== base.origin || url.username || url.password) return null
+    return url.pathname
+  }
+
+  #startPath() { return new URL(this.#returnTo).pathname }
+
+  #returnKey() { return 'idpass:return:' + this.#returnTo }
+
+  // The screen the user asked for travels with this login, never in the redirect address.
+  #remember(path) {
+    const storage = this.#storage
+    if (!storage) return
+    try {
+      if (path === undefined) { storage.removeItem(this.#returnKey()); return }
+      const screen = this.#inApp(path)
+      const target = screen !== null && this.#screens.has(screen) ? screen : this.#startPath()
+      const transaction = globalThis.crypto?.randomUUID?.() ?? String(Math.random()).slice(2)
+      storage.setItem(this.#returnKey(), JSON.stringify({transaction, target, expires: Date.now() + RETURN_TTL}))
+    } catch {}
+  }
+
+  // Single use: the record is removed on the first return, whatever the outcome.
+  #resume() {
+    const storage = this.#storage
+    if (!storage) return
+    let record
+    try {
+      record = JSON.parse(storage.getItem(this.#returnKey()) ?? 'null')
+      storage.removeItem(this.#returnKey())
+    } catch { return }
+    if (!record || typeof record !== 'object' || typeof record.transaction !== 'string' || !record.transaction) return
+    if (!this.#state.authenticated || this.#closed) return
+    const screen = Number.isFinite(record.expires) && record.expires > Date.now() ? this.#inApp(record.target) : null
+    const target = screen !== null && this.#screens.has(screen) ? screen : this.#startPath()
+    this.#open(target)
+  }
+
+  #open(path) {
+    if (this.#route) { this.#route(path); return }
+    const location = globalThis.location
+    if (typeof location?.replace !== 'function') return
+    const url = new URL(path, this.#returnTo)
+    if (location.href !== url.href) location.replace(url.href)
+  }
 
   // Issuer and subject together identify the person. Never part of the view state.
   get identity() { return this.#identity }
@@ -112,6 +175,7 @@ export class Idpass {
       return this.#client.init({flow: 'standard', pkceMethod: 'S256', redirectUri: this.#returnTo})
     }).then(() => {
       this.#settle('guest')
+      this.#resume()
       return this.state
     }).catch(() => {
       this.#publish('error')
@@ -196,15 +260,26 @@ export class Idpass {
     return this.#run(action, () => this.#client.updateToken(minValidity))
   }
 
-  login() {
+  // returnPath: the in-app screen to open after sign-in. Unlisted or outside paths open the start screen.
+  login({returnPath} = {}) {
     return this.#run('login', async () => {
+      this.#remember(returnPath)
       await this.#client.login(this.#entryOptions())
       if (this.#client.authenticated) this.#reauth = false
+    }).then(state => {
+      if (state.authenticated) this.#resume()
+      return this.state
     })
   }
-  register() {
+  register({returnPath} = {}) {
     if (!this.#registration) return Promise.reject(new Error('Kayıt kapalı'))
-    return this.#run('register', () => this.#client.register(this.#entryOptions()))
+    return this.#run('register', async () => {
+      this.#remember(returnPath)
+      await this.#client.register(this.#entryOptions())
+    }).then(state => {
+      if (state.authenticated) this.#resume()
+      return this.state
+    })
   }
   resetPassword() {
     if (!this.#resetPassword) return Promise.reject(new Error('Parola sıfırlama kapalı'))
@@ -266,16 +341,25 @@ export class Idpass {
   }
 }
 
+const RETURN_TTL = 30 * 60 * 1000
+
+function defaultStorage() {
+  try { return globalThis.sessionStorage ?? null } catch { return null }
+}
+
 // Holds a protected page's content only while the session that loaded it is live.
 export class ProtectedPage {
   #auth
   #load
   #content = null
   #listeners = new Set()
+  #path
 
-  constructor(auth, load) {
+  // path: this page's in-app address. After sign-in the user returns here if the client lists it.
+  constructor(auth, load, {path} = {}) {
     this.#auth = auth
     this.#load = load
+    this.#path = path
     auth.subscribe(state => { if (!state.authenticated) this.clear() })
   }
 
@@ -297,7 +381,7 @@ export class ProtectedPage {
     await this.#auth.start()
     if (this.#auth.ticket() === undefined) {
       this.clear()
-      if (['guest', 'expired'].includes(this.#auth.state.status)) await this.#auth.login()
+      if (['guest', 'expired'].includes(this.#auth.state.status)) await this.#auth.login(this.#path === undefined ? undefined : {returnPath: this.#path})
       return null
     }
     await this.#auth.authorize()

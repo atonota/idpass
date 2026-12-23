@@ -76,3 +76,16 @@ Giriş ve kayıtta dil seçmek için kurucu seçeneklerine `locale: 'tr-TR'` vey
 Görünüm yalnız `status` ve `authenticated` değerlerini alır. Kişiyi eşleştirmek için `auth.identity` değerini okuyun. Bu değer yalnız sağlayıcı adresini (`issuer`) ve kalıcı kullanıcı numarasını (`subject`) taşır. Uygulama yetkisini sunucuda ayrıca denetleyin.
 
 Çıkış yalnız bu cihazın oturumunu kapatır. `auth.logout()` önce yerel oturumu geçersiz kılar. Sonra Keycloak çıkışını kayıtlı dönüş adresiyle tamamlar. Korunan sayfayı `new ProtectedPage(auth, yukle)` ile açın. Oturum kapanınca sayfa içeriği silinir. Eski oturumla gelen geç yanıt gösterilmez.
+
+## Girişten sonra hedef ekrana dönüş
+
+Kullanıcı girişten sonra istediği ekrana dönebilir. Bunun için iki ayar gerekir.
+
+1. Kurucuya izinli ekranları verin. Örnek: `screens: ['/profile']`.
+2. Girişi ekranın yoluyla başlatın. Örnek: `auth.login({returnPath: '/profile'})`.
+
+`new ProtectedPage(auth, yukle, {path: '/profile'})` bu yolu girişe kendisi ekler.
+İstemci yolu bu girişe ait tek kullanımlık bir kayıtta tutar. Kayıt oturum deposundadır ve 30 dakika geçerlidir.
+Keycloak'a giden dönüş adresi değişmez. Dönüşte istemci kaydı siler ve ekranı açar.
+Yol listede yoksa istemci başlangıç ekranını açar. Başka alan adı içeren yol da başlangıç ekranına döner.
+Tek sayfalı uygulamada ekranı kendi yönlendiricinizle açmak için `route: path => router.replace(path)` verin.
