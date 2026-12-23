@@ -3,8 +3,17 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "exports": {".": "./headless.mjs", "./frappe": "./frappe.mjs", "./notices": "./notices.mjs"},
-  "scripts": {"test": "node --test tests/*.test.mjs"},
-  "peerDependencies": {"keycloak-js": ">=26 <27"},
-  "license": "MIT"
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  },
+  "peerDependencies": {
+    "keycloak-js": ">=26 <27"
+  },
+  "license": "MIT",
+  "exports": {
+    ".": "./headless.mjs",
+    "./frappe": "./frappe.mjs",
+    "./notices": "./notices.mjs",
+    "./alerts": "./alerts.mjs"
+  }
 }
