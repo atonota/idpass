@@ -407,6 +407,17 @@ test('Frappe olmadan ve fromFrappe ile ad/soyad güncellemesi çalışır, gizli
   assert.equal(partialFirst.displayName, 'Kerem Can Aydın')
   const partialLast = await auth.updateProfile({lastName: 'Öztürk'})
   assert.equal(partialLast.displayName, 'Kerem Can Öztürk')
+  const compoundLast = await auth.updateProfile({
+    firstName: 'Kerem',
+    lastName: 'Aydın Öztürk',
+    displayName: 'Kerem Aydın Öztürk',
+  })
+  assert.deepEqual(compoundLast, {
+    firstName: 'Kerem',
+    lastName: 'Aydın Öztürk',
+    displayName: 'Kerem Aydın Öztürk',
+    email: 'kerem@id-78.example.test',
+  })
 
   // Validation and secret non-leakage checks
   for (const invalid of [

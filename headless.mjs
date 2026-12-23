@@ -45,31 +45,43 @@ function validateUpdateShape(changes) {
 }
 
 function resolveUpdatedNames(changes, {hasFirst, hasLast, hasDisplay}, current) {
-  let fromDisplay = null
+  let fullDisplay = null
   if (hasDisplay) {
     if (typeof changes.displayName !== 'string' || PROHIBITED_PERSON_NAME.test(changes.displayName)) {
       throw new Error('Geçersiz profil adı')
     }
-    const full = changes.displayName.trim().replace(/\s+/g, ' ')
-    const splitAt = full.lastIndexOf(' ')
-    if (splitAt <= 0 || splitAt === full.length - 1) {
+    fullDisplay = changes.displayName.trim().replace(/\s+/g, ' ')
+    if (!fullDisplay || !fullDisplay.includes(' ')) {
       throw new Error('Geçersiz profil adı')
     }
-    fromDisplay = {
-      firstName: normalizeNamePart(full.slice(0, splitAt)),
-      lastName: normalizeNamePart(full.slice(splitAt + 1)),
+  }
+  if (fullDisplay !== null) {
+    let firstName, lastName
+    if (hasFirst && hasLast) {
+      firstName = normalizeNamePart(changes.firstName)
+      lastName = normalizeNamePart(changes.lastName)
+    } else if (hasFirst) {
+      firstName = normalizeNamePart(changes.firstName)
+      if (!fullDisplay.startsWith(firstName + ' ')) throw new Error('Geçersiz profil adı')
+      lastName = normalizeNamePart(fullDisplay.slice(firstName.length + 1))
+    } else if (hasLast) {
+      lastName = normalizeNamePart(changes.lastName)
+      if (!fullDisplay.endsWith(' ' + lastName)) throw new Error('Geçersiz profil adı')
+      firstName = normalizeNamePart(fullDisplay.slice(0, fullDisplay.length - lastName.length - 1))
+    } else {
+      const splitAt = fullDisplay.lastIndexOf(' ')
+      firstName = normalizeNamePart(fullDisplay.slice(0, splitAt))
+      lastName = normalizeNamePart(fullDisplay.slice(splitAt + 1))
     }
+    if (`${firstName} ${lastName}` !== fullDisplay) {
+      throw new Error('Geçersiz profil adı')
+    }
+    return {firstName, lastName}
   }
-  const firstName = hasFirst
-    ? normalizeNamePart(changes.firstName)
-    : (fromDisplay ? fromDisplay.firstName : normalizeNamePart(current.firstName))
-  const lastName = hasLast
-    ? normalizeNamePart(changes.lastName)
-    : (fromDisplay ? fromDisplay.lastName : normalizeNamePart(current.lastName))
-  if (fromDisplay && (firstName !== fromDisplay.firstName || lastName !== fromDisplay.lastName)) {
-    throw new Error('Geçersiz profil adı')
+  return {
+    firstName: hasFirst ? normalizeNamePart(changes.firstName) : normalizeNamePart(current.firstName),
+    lastName: hasLast ? normalizeNamePart(changes.lastName) : normalizeNamePart(current.lastName),
   }
-  return {firstName, lastName}
 }
 
 function projectAllowedProfile(account) {
