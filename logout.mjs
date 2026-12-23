@@ -463,6 +463,7 @@ export class LogoutRelay {
   #issuer
   #verify
   #maxTokenAge
+  #answerTimeout
   #store
   #authorize
   #clients = new Map()
@@ -470,8 +471,9 @@ export class LogoutRelay {
 
   // verify(token, {issuer, audience, maxTokenAge}) comes from the provider library.
   // It must check the signature, the issuer and the audience and return {payload}.
+  // answerTimeout is how long, in milliseconds, receive waits for each application to answer.
   // store keeps the delivery records. authorize(request) allows a resend only when it returns true.
-  constructor({issuer, verify, maxTokenAge = 120, store = new MemoryLogoutStore(), authorize}) {
+  constructor({issuer, verify, maxTokenAge = 120, answerTimeout = 10000, store = new MemoryLogoutStore(), authorize}) {
     const url = new URL(issuer)
     if (url.username || url.password || url.hash || url.search ||
         !/\/realms\/[^/]+$/.test(url.pathname) ||
@@ -480,6 +482,7 @@ export class LogoutRelay {
     }
     if (typeof verify !== 'function') throw new TypeError('Geçersiz doğrulayıcı')
     if (!Number.isFinite(maxTokenAge) || maxTokenAge <= 0) throw new TypeError('Geçersiz bildirim süresi')
+    if (!Number.isFinite(answerTimeout) || answerTimeout <= 0) throw new TypeError('Geçersiz yanıt süresi')
     if (!store || ['get', 'save', 'list'].some(name => typeof store[name] !== 'function')) {
       throw new TypeError('Geçersiz bildirim kaydı deposu')
     }
@@ -487,6 +490,7 @@ export class LogoutRelay {
     this.#issuer = url.href
     this.#verify = verify
     this.#maxTokenAge = maxTokenAge
+    this.#answerTimeout = answerTimeout
     this.#store = store
     this.#authorize = authorize
   }
@@ -528,6 +532,8 @@ export class LogoutRelay {
     const results = await Promise.allSettled([...new Set(targets)].map(clientId =>
       this.#deliver({id: claims.jti, clientId, subject: subject ?? null, session: session ?? null})))
     if (results.some(result => result.status === 'rejected')) throw new Error(NOT_DELIVERED)
+    // Without an answer the logout is not reported as done.
+    if (results.some(result => result.value === 'pending')) throw new Error('Çıkış bildirimine yanıt bekleniyor')
     return true
   }
 
@@ -550,20 +556,18 @@ export class LogoutRelay {
       record.id === id && record.status === 'pending' && (clientId === undefined || record.clientId === clientId))
     if (waiting.length === 0) throw new Error(NOTHING_PENDING)
     const results = await Promise.allSettled(waiting.map(record => this.#deliver(record)))
-    const sent = waiting.filter((_, index) => results[index].status === 'fulfilled').map(record => record.clientId)
+    const sent = waiting
+      .filter((_, index) => results[index].status === 'fulfilled' && results[index].value === 'completed')
+      .map(record => record.clientId)
     if (sent.length < waiting.length) throw new Error(NOT_DELIVERED)
-    const pending = (await this.pending()).filter(record => record.id === id).map(record => record.clientId)
+    const pending = (await this.#store.list())
+      .filter(record => record.id === id && record.status === 'pending')
+      .map(record => record.clientId)
     return {id, sent, pending}
   }
 
-  // Applications that got a notice but have not answered yet: {id, clientId, subject, session, attempts}.
-  async pending() {
-    return (await this.#store.list())
-      .filter(record => record.status === 'pending')
-      .map(({id, clientId, subject, session, attempts}) => Object.freeze({id, clientId, subject, session, attempts}))
-  }
-
   // Keycloak may retry a notice and an admin may resend it. Each notice ends a session once.
+  // Each delivery is kept with its application and session, so a silent application stays visible.
   #deliver({id, clientId, subject, session}) {
     const now = Date.now()
     for (const [key, delivery] of this.#seen) {
@@ -571,26 +575,70 @@ export class LogoutRelay {
     }
     const key = JSON.stringify([id, clientId])
     const prior = this.#seen.get(key)
-    if (prior) return prior.pending
-    const delivery = {until: Infinity}
-    const ended = Object.freeze({type: 'session-ended', issuer: this.#issuer, subject: subject ?? undefined, session: session ?? undefined})
-    const base = {id, clientId, subject, session}
+    if (prior && prior.status !== 'failed') return this.#answer(prior.pending)
+    const base = {id, clientId, subject: subject ?? null, session: session ?? null}
+    const delivery = {clientId, subject: base.subject, session: base.session, status: 'pending', until: Infinity}
+    const ended = Object.freeze({
+      type: 'session-ended',
+      issuer: this.#issuer,
+      subject: base.subject ?? undefined,
+      session: base.session ?? undefined,
+    })
     delivery.pending = (async () => {
       const stored = await this.#store.get(id, clientId)
-      if (stored?.status === 'confirmed') return
+      if (stored?.status === 'confirmed') {
+        delivery.status = 'completed'
+        delivery.until = stored.until ?? (Date.now() + this.#maxTokenAge * 1000)
+        return
+      }
       const attempts = (stored?.attempts ?? 0) + 1
       await this.#store.save({...base, status: 'pending', attempts, until: Infinity})
       const listener = this.#clients.get(clientId)
       if (!listener) throw new Error(NOT_DELIVERED)
       await listener(ended, Object.freeze({id, attempt: attempts}))
-      await this.#store.save({...base, status: 'confirmed', attempts, until: Date.now() + this.#maxTokenAge * 1000})
-    })().then(() => {
+      const until = Date.now() + this.#maxTokenAge * 1000
+      delivery.status = 'completed'
+      delivery.until = until
+      await this.#store.save({...base, status: 'confirmed', attempts, until})
+    })().catch(error => {
+      // A failed delivery may be sent again. Until then it is shown as failed, never as completed.
+      delivery.status = 'failed'
       delivery.until = Date.now() + this.#maxTokenAge * 1000
-    }, error => {
-      this.#seen.delete(key)
       throw error
     })
     this.#seen.set(key, delivery)
-    return delivery.pending
+    return this.#answer(delivery.pending)
   }
+
+  // Waits for one application's answer, at most answerTimeout milliseconds.
+  #answer(pending) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => resolve('pending'), this.#answerTimeout)
+      pending.then(() => { clearTimeout(timer); resolve('completed') }, error => { clearTimeout(timer); reject(error) })
+    })
+  }
+
+  // Every kept delivery: {clientId, subject, session, status}. Status is pending, completed or failed.
+  deliveries() {
+    const now = Date.now()
+    const list = []
+    for (const [key, delivery] of this.#seen) {
+      if (delivery.until <= now) { this.#seen.delete(key); continue }
+      const {clientId, subject, session, status} = delivery
+      list.push(Object.freeze({clientId, subject, session, status}))
+    }
+    return list
+  }
+
+  // Applications that got the notice but have not answered yet.
+  pending() {
+    const format = records => records
+      .filter(record => record.status === 'pending')
+      .map(({clientId, subject, session}) => Object.freeze({clientId, subject, session, status: 'pending'}))
+    const records = this.#store.list()
+    return typeof records?.then === 'function' ? records.then(format) : format(records)
+  }
+
+  // Applications that answered. A silent application never appears here.
+  completed() { return this.deliveries().filter(item => item.status === 'completed') }
 }
