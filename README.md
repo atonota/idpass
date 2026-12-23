@@ -76,3 +76,17 @@ Giriş ve kayıtta dil seçmek için kurucu seçeneklerine `locale: 'tr-TR'` vey
 Görünüm yalnız `status` ve `authenticated` değerlerini alır. Kişiyi eşleştirmek için `auth.identity` değerini okuyun. Bu değer yalnız sağlayıcı adresini (`issuer`) ve kalıcı kullanıcı numarasını (`subject`) taşır. Uygulama yetkisini sunucuda ayrıca denetleyin.
 
 Çıkış yalnız bu cihazın oturumunu kapatır. `auth.logout()` önce yerel oturumu geçersiz kılar. Sonra Keycloak çıkışını kayıtlı dönüş adresiyle tamamlar. Korunan sayfayı `new ProtectedPage(auth, yukle)` ile açın. Oturum kapanınca sayfa içeriği silinir. Eski oturumla gelen geç yanıt gösterilmez.
+
+## Doğrulama uygulaması
+
+Üye giriş yaptıktan sonra `auth.configureAuthenticator()` çağırın.
+Bu çağrı Keycloak'un kendi kurulum sayfasını açar.
+Üye uygulamayı bağlar ve üretilen kodu girer.
+Keycloak yöntemi ancak ilk geçerli koddan sonra kaydeder.
+Sonraki girişte Keycloak bu uygulamanın kodunu ister.
+Üye sayfayı kapatırsa hesaba yeni yöntem eklenmez.
+Üye "İptal" düğmesine basarsa da yöntem eklenmez.
+Dönüşte `auth.lastAction` değeri sonucu gösterir.
+Örneğin `{action: 'CONFIGURE_TOTP', status: 'cancelled'}` döner.
+Gizli anahtar ve kodlar uygulamaya gelmez.
+Keycloak hesap ekranı da aynı kurulum seçeneğini gösterir.

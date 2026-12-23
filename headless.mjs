@@ -15,6 +15,7 @@ export class Idpass {
   #signedOut = false
   #identity = null
   #session = 0
+  #action = null
 
   constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate}) {
     const url = new URL(returnTo)
@@ -37,7 +38,15 @@ export class Idpass {
     client.onAuthLogout = () => this.#publish('guest')
     client.onAuthRefreshError = () => this.#expire()
     client.onTokenExpired = () => this.#publish('expired')
+    // keycloak-js reports the application initiated action result after the redirect back.
+    client.onActionUpdate = (status, action) => {
+      if (typeof action !== 'string' || !['success', 'cancelled', 'error'].includes(status)) return
+      this.#action = Object.freeze({action, status})
+    }
   }
+
+  // Result of the last Keycloak account action, for example {action: 'CONFIGURE_TOTP', status: 'cancelled'}.
+  get lastAction() { return this.#action }
 
   get state() { return this.#state }
 
@@ -226,6 +235,15 @@ export class Idpass {
       await navigate(target)
     })
   }
+  // Opens Keycloak's own authenticator app setup page (application initiated action CONFIGURE_TOTP).
+  // Keycloak saves the method only after the first valid code. Closing or cancelling adds nothing.
+  // The secret and the codes stay in Keycloak and never reach this client or its view state.
+  configureAuthenticator() {
+    if (!this.state.authenticated) return Promise.reject(new Error('Giriş gerekli'))
+    this.#action = null
+    return this.#run('configureAuthenticator', () =>
+      this.#client.login({...this.#baseOptions(), action: 'CONFIGURE_TOTP'}))
+  }
   refresh() { return this.#renew('refresh', 30) }
   // Call before every protected action. The forced refresh lets Keycloak check and reset its idle limit.
   authorize() {
@@ -261,7 +279,8 @@ export class Idpass {
     this.#state = Object.freeze({status: 'closed', authenticated: false})
     const listeners = [...this.#listeners]
     this.#listeners.clear()
-    for (const key of ['onAuthLogout','onAuthRefreshError','onTokenExpired']) this.#client[key] = undefined
+    this.#action = null
+    for (const key of ['onAuthLogout','onAuthRefreshError','onTokenExpired','onActionUpdate']) this.#client[key] = undefined
     for (const listener of listeners) listener(this.#state)
   }
 }
