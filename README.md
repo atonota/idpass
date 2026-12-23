@@ -713,3 +713,22 @@ Dönüş değeri şunlardan biridir:
 - Bekleyen silme isteği yoksa değer `none` olur.
 
 İstemci yalnız seçilen anahtarı siler. Parola ya da başka bir geçiş anahtarı kalmalıdır. Tek giriş yolu varsa `removePasskey` "Son giriş yolu silinemez" hatası verir. Oturum açık kalır. Bekleyen istek yalnız anahtar numarasını ve kullanıcı numarasını saklar. Oturum anahtarı saklanmaz.
+
+## Hazır sunucuya giriş
+
+Birden çok Keycloak sunucusu varsa `ReadyServers` kullanın.
+Sınıf her giriş isteğinden önce `/health/ready` adresini sorar.
+Yalnız `UP` yanıtı veren sunucu isteği alır.
+Hazır sunucular sırayla istek alır.
+Hazır sunucu yoksa giriş başlamaz.
+
+```js
+import {Idpass} from '@atonota/idpass'
+import {ReadyServers} from '@atonota/idpass/servers'
+
+const servers = new ReadyServers([
+  {url: 'https://kc-1.example.com', health: 'https://kc-1.example.com:9000/health/ready'},
+  {url: 'https://kc-2.example.com', health: 'https://kc-2.example.com:9000/health/ready'},
+])
+const auth = new Idpass(keycloak, {returnTo: 'https://app.example.com/', servers})
+```

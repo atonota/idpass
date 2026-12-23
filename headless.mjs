@@ -551,8 +551,9 @@ export class Idpass {
   #messages
   #errorCode
   #identityProviders
+  #servers
 
-  constructor(client, {returnTo, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, clock, verificationCooldown = 60, identityProviders, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin'}) {
+  constructor(client, {returnTo, servers, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, clock, verificationCooldown = 60, identityProviders, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin'}) {
     if (theme !== undefined || tokens !== undefined) {
       throw new TypeError('Tema yapılandırması durumdan ayrı verilmelidir')
     }
@@ -600,6 +601,9 @@ export class Idpass {
     owners.get(client)?.close()
     this.#client = client
     this.#identityProviders = identityProviders
+    // Optional ReadyServers. Login, registration and reset then go only to a ready Keycloak node.
+    if (servers !== undefined && typeof servers?.pick !== 'function') throw new TypeError('Geçersiz sunucu listesi')
+    this.#servers = servers
     this.#returnTo = home
     this.#registrationAllowed = registration
     // Registration is offered only when the app allows it and the provider can start Keycloak's own form.
@@ -1257,6 +1261,21 @@ export class Idpass {
     return Promise.reject(new Error('Doğrudan parola girişi kapalı'))
   }
 
+  // Points the adapter at a ready Keycloak node for one entry request, then restores the configured address.
+  // Tokens keep the realm's public issuer, so identity checks still use the configured address.
+  async #onReadyServer(call) {
+    if (!this.#servers) return call()
+    const client = this.#client
+    const configured = client.authServerUrl
+    const node = await this.#servers.pick()
+    client.authServerUrl = node
+    try {
+      return await call()
+    } finally {
+      if (client.authServerUrl === node) client.authServerUrl = configured
+    }
+  }
+
   login(...args) {
     this.#dropRemoval()
     const refused = this.#refuseCredentials(args)
@@ -1268,8 +1287,7 @@ export class Idpass {
       this.#expectedProvider = undefined
       this.#brokeredProvider = undefined
       this.#rememberProvider()
-      if (this.#app) return this.#openMobile('login')
-      await this.#client.login(this.#entryOptions())
+      await this.#onReadyServer(() => this.#app ? this.#openMobile('login') : this.#client.login(this.#entryOptions()))
       if (this.#client.authenticated) this.#reauth = false
     })
   }
@@ -1285,7 +1303,7 @@ export class Idpass {
       this.#expectedProvider = undefined
       this.#brokeredProvider = undefined
       try {
-        await client.login({...this.#baseOptions(), prompt: 'select_account'})
+        await this.#onReadyServer(() => client.login({...this.#baseOptions(), prompt: 'select_account'}))
       } catch {
         this.#expectedProvider = previousExpected
         this.#brokeredProvider = previousBrokered
@@ -1340,7 +1358,7 @@ export class Idpass {
         this.#brokeredProvider = alias
         this.#expectedProvider = alias
         this.#rememberProvider(alias)
-        await this.#client.login({...this.#entryOptions(), idpHint: alias})
+        await this.#onReadyServer(() => this.#client.login({...this.#entryOptions(), idpHint: alias}))
         if (this.#client.authenticated) this.#reauth = false
       })
     }
@@ -1349,7 +1367,7 @@ export class Idpass {
         this.#expectedProvider = target
         this.#rememberProvider(target)
         this.#brokeredProvider = undefined
-        await this.#client.login({...this.#entryOptions(), idpHint: target})
+        await this.#onReadyServer(() => this.#client.login({...this.#entryOptions(), idpHint: target}))
         if (this.#client.authenticated) this.#reauth = false
       })
     }
@@ -1370,13 +1388,13 @@ export class Idpass {
     }
     const missing = this.#redirect('register')
     if (missing) return missing
-    return this.#run('register', () => this.#app ? this.#openMobile('register') : this.#client.register(this.#entryOptions()))
+    return this.#run('register', () => this.#onReadyServer(() => this.#app ? this.#openMobile('register') : this.#client.register(this.#entryOptions())))
   }
   resetPassword() {
     if (!this.#resetPassword) return Promise.reject(new Error('Parola sıfırlama kapalı'))
     const missing = this.#redirect('resetPassword')
     if (missing) return missing
-    return this.#run('resetPassword', async () => {
+    return this.#run('resetPassword', () => this.#onReadyServer(async () => {
       const options = this.#baseOptions()
       if (typeof this.#client.resetPassword === 'function') {
         if (!this.#messageLimit.take('resetPassword')) return
@@ -1392,7 +1410,7 @@ export class Idpass {
       // Over the limit no new recovery message may start. The reply stays the same neutral guest state.
       if (!this.#messageLimit.take('resetPassword')) return
       await navigate(target)
-    })
+    }))
   }
 
   #go(target) {
