@@ -3829,6 +3829,9 @@ export class SensitiveActionGuard {
       }
     }
     if (!this.#auth.isCurrent(ticket)) throw new Error('Oturum değişti')
+    if (!this.#auth.isVerifiedFor(level)) {
+      throw Object.assign(new Error('Doğrulama süresi doldu'), {code: 'INSUFFICIENT_VERIFICATION'})
+    }
     return {identity, ticket}
   }
 

@@ -800,6 +800,14 @@ test('Hesap değişince önceki kullanıcıya verilen izin işlemi başlatmaz', 
   }})
   await assert.rejects(guard.run(level, () => { calls++ }), /Oturum değişti/)
   assert.equal(calls, 0)
+  let valid = true
+  auth.isVerifiedFor = () => valid
+  const delayed = new SensitiveActionGuard(auth, {authorize: async () => {
+    valid = false
+    return true
+  }})
+  await assert.rejects(delayed.run(level, () => { calls++ }), {code: 'INSUFFICIENT_VERIFICATION'})
+  assert.equal(calls, 0)
   auth.isVerifiedFor = () => false
   await assert.rejects(guard.run(level, () => { calls++ }), {code: 'INSUFFICIENT_VERIFICATION'})
   assert.equal(calls, 0)
