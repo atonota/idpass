@@ -15,8 +15,9 @@ export class Idpass {
   #signedOut = false
   #identity = null
   #session = 0
+  #remote
 
-  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate}) {
+  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate, fetch}) {
     const url = new URL(returnTo)
     if (url.username || url.password || url.hash || url.search ||
         !(url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === 'localhost'))) {
@@ -30,6 +31,7 @@ export class Idpass {
     this.#registration = registration
     this.#resetPassword = resetPassword
     this.#navigate = navigate
+    this.#remote = new RemoteSessions(client, fetch)
     if (locale !== undefined) {
       const lang = typeof locale === 'string' && /^(tr|en)(-[a-z]{2})?$/i.test(locale) ? locale.slice(0,2).toLowerCase() : 'tr'
       this.#locale = lang
@@ -250,6 +252,45 @@ export class Idpass {
     })
   }
 
+  // Signed-in person's open sessions on all devices. Items carry no session ids or tokens.
+  async openSessions() {
+    const {ticket, identity} = await this.#signedIn()
+    const sessions = await this.#remote.list(identity)
+    this.#same(ticket, identity)
+    return sessions
+  }
+
+  // Ends one session that openSessions() listed. Other sessions, including this one, stay open.
+  async endSession(session) {
+    const {ticket, identity} = await this.#signedIn()
+    const owner = this.#remote.owner(session)
+    if (!owner) throw new Error('Oturum bulunamadı')
+    if (owner.issuer !== identity.issuer || owner.subject !== identity.subject) {
+      throw new Error('Oturum bu hesaba ait değil')
+    }
+    // Keycloak lists only the bearer's own sessions. That fresh list is the ownership proof.
+    const live = await this.#remote.find(owner.id)
+    this.#same(ticket, identity)
+    if (!live) throw new Error('Oturum bulunamadı')
+    if (live.current) throw new Error('Bu cihazdan çıkmak için çıkışı kullanın')
+    await this.#remote.end(owner.id)
+    this.#same(ticket, identity)
+  }
+
+  async #signedIn() {
+    if (this.#closed) throw new Error('İstemci kapalı')
+    await this.start()
+    await this.authorize()
+    const ticket = this.ticket(), identity = this.#identity
+    if (ticket === undefined || !identity) throw new Error('Giriş gerekli')
+    return {ticket, identity}
+  }
+
+  #same(ticket, identity) {
+    if (!this.isCurrent(ticket) || this.#identity?.issuer !== identity.issuer ||
+        this.#identity?.subject !== identity.subject) throw new Error('Oturum değişti')
+  }
+
   // Opaque marker for the current sign-in. It changes when the session ends.
   ticket() { return this.state.authenticated ? this.#session : undefined }
   isCurrent(ticket) { return ticket !== undefined && this.ticket() === ticket }
@@ -263,6 +304,95 @@ export class Idpass {
     this.#listeners.clear()
     for (const key of ['onAuthLogout','onAuthRefreshError','onTokenExpired']) this.#client[key] = undefined
     for (const listener of listeners) listener(this.#state)
+  }
+}
+
+// Keycloak Account REST API connection for the bearer's own sessions.
+// Session ids stay inside this object. The view only gets display fields.
+export class RemoteSessions {
+  #client
+  #fetch
+  #owners = new WeakMap()
+
+  constructor(client, fetch) {
+    if (fetch !== undefined && typeof fetch !== 'function') throw new TypeError('Geçersiz istek işlevi')
+    this.#client = client
+    this.#fetch = fetch ?? (typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : undefined)
+  }
+
+  #url(path) {
+    const client = this.#client
+    const base = typeof client.authServerUrl === 'string' ? client.authServerUrl.replace(/\/+$/, '') : ''
+    if (!base || typeof client.realm !== 'string' || !client.realm ||
+        typeof client.token !== 'string' || !client.token) throw new Error('Giriş gerekli')
+    return base + '/realms/' + encodeURIComponent(client.realm) + '/account/sessions' + path
+  }
+
+  async #request(method, path) {
+    if (!this.#fetch) throw new Error('İstek işlevi bulunamadı')
+    const url = this.#url(path)
+    try {
+      const response = await this.#fetch(url, {
+        method,
+        headers: {Authorization: 'Bearer ' + this.#client.token, Accept: 'application/json'},
+        credentials: 'omit',
+      })
+      if (!response?.ok) throw new Error()
+      return method === 'GET' ? await response.json() : undefined
+    } catch {
+      throw new Error('Hesap hizmeti yanıt vermedi')
+    }
+  }
+
+  // Keycloak 26 groups sessions by device. Each session gets its device's fields.
+  async #raw() {
+    const body = await this.#request('GET', '/devices')
+    if (!Array.isArray(body)) throw new Error('Hesap hizmeti yanıt vermedi')
+    return body.flatMap(device => (Array.isArray(device?.sessions) ? device.sessions : [])
+      .filter(item => typeof item?.id === 'string' && item.id)
+      .map(item => ({...item, os: device.os, osVersion: device.osVersion, device: device.device,
+        mobile: device.mobile, browser: item.browser ?? device.browser})))
+  }
+
+  async list(identity) {
+    return Object.freeze((await this.#raw()).map(item => {
+      const view = RemoteSessions.#view(item)
+      this.#owners.set(view, Object.freeze({id: item.id, issuer: identity.issuer, subject: identity.subject}))
+      return view
+    }))
+  }
+
+  owner(session) {
+    return session !== null && typeof session === 'object' ? this.#owners.get(session) : undefined
+  }
+
+  async find(id) {
+    const item = (await this.#raw()).find(candidate => candidate.id === id)
+    return item ? {current: item.current === true} : null
+  }
+
+  end(id) { return this.#request('DELETE', '/' + encodeURIComponent(id)) }
+
+  static #text(value) { return typeof value === 'string' && value ? value : null }
+  // Keycloak sends seconds. The view gets milliseconds for Date.
+  static #time(value) { return Number.isFinite(value) && value > 0 ? value * 1000 : null }
+
+  static #view(item) {
+    return Object.freeze({
+      os: RemoteSessions.#text(item.os),
+      osVersion: RemoteSessions.#text(item.osVersion),
+      browser: RemoteSessions.#text(item.browser),
+      device: RemoteSessions.#text(item.device),
+      mobile: item.mobile === true,
+      ipAddress: RemoteSessions.#text(item.ipAddress),
+      started: RemoteSessions.#time(item.started),
+      lastAccess: RemoteSessions.#time(item.lastAccess),
+      expires: RemoteSessions.#time(item.expires),
+      current: item.current === true,
+      apps: Object.freeze((Array.isArray(item.clients) ? item.clients : [])
+        .map(app => RemoteSessions.#text(app?.clientName) ?? RemoteSessions.#text(app?.clientId))
+        .filter(Boolean)),
+    })
   }
 }
 
