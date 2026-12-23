@@ -54,6 +54,31 @@ Sağlayıcı kapalıysa ya da listede yoksa çağrı "Sağlayıcı kullanılamı
 Aynı sağlayıcı listede bir kez kapalı görünürse istemci onu kapalı sayar.
 Liste okunamazsa çağrı hata verir. Bu durumda hiçbir sağlayıcı çağrılmaz.
 İstemci parola almaz.
+## Microsoft kurumsal girişi
+
+Uygulama Microsoft girişini izinli listeye ekler. İzinli kuruluşları da kendisi seçer.
+Kuruluş numarası, Microsoft Entra ID içindeki kiracı numarasıdır (tenant ID).
+
+```js
+const auth = new Idpass(adapter, {
+  returnTo:'http://localhost:5173/',
+  providers:['microsoft'],
+  organizations:{microsoft:['<kiracı numarası>']},
+})
+await auth.loginWith('microsoft')
+```
+
+Keycloak, Microsoft adreslerini yalnız izinli kiracı için kullanır. Ortak `common` adresi kullanılmaz.
+Keycloak, yanıttaki imzayı ve yayıncı adresini denetler. Başka kuruluşun yanıtı hesap açmaz.
+Her girişte Keycloak `tid` değerini kullanıcı kaydına `idp_tenant` olarak yazar. Bu alanı yalnız yönetici değiştirebilir.
+İstemci, jetondaki `idp_tenant` değerini izinli listeyle karşılaştırır.
+Değer listede yoksa istemci girişi reddeder. Durum `rejected` olur ve jetonlar silinir.
+Değer eksikse ya da kimlik jetonuyla çelişirse de sonuç aynıdır.
+Kuruluş doğrulanınca `auth.identity` içinde `organization` alanı görünür.
+Kiracıya konuk olarak eklenen kişi o kiracının numarasıyla gelir. Microsoft bu kişiyi kiracının üyesi sayar.
+Hesap, Keycloak'ın kalıcı kullanıcı numarasıyla eşleşir. Aynı e-postalı başka hesap varsa Keycloak yeni hesap açmaz.
+Kiracı numarası `IDPASS_MICROSOFT_TENANT_ID`, uygulama numarası `IDPASS_MICROSOFT_CLIENT_ID` ortam değişkeninden gelir.
+Uygulama sırrı Keycloak kasasında `idpass_microsoft_client_secret` adıyla durur. Sır depoya yazılmaz.
 ## Dönüş adresi
 
 Keycloak girişten sonra adrese tek kullanımlık değerler ekler. Örneğin yetki kodu `code` ve `state` değerleriyle gelir.

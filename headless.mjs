@@ -491,6 +491,9 @@ export class Idpass {
   #identity = null
   #profile
   #session = 0
+  #providers
+  #organizations
+  #expectedProvider
   #messageLimit
   #actionStatus = null
   #passkey = Object.freeze({status: 'idle'})
@@ -524,7 +527,7 @@ export class Idpass {
   #errorCode
   #identityProviders
 
-  constructor(client, {returnTo, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, tabs, fetch, storage, recoveryLimit, clock, verificationCooldown = 60, identityProviders, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin'}) {
+  constructor(client, {returnTo, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, tabs, fetch, storage, recoveryLimit, clock, verificationCooldown = 60, identityProviders, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin'}) {
     if (theme !== undefined || tokens !== undefined) {
       throw new TypeError('Tema yapılandırması durumdan ayrı verilmelidir')
     }
@@ -535,6 +538,19 @@ export class Idpass {
     if (navigate !== undefined && typeof navigate !== 'function') {
       throw new TypeError('Geçersiz yönlendirici')
     }
+    // Keycloak identity provider aliases this app accepts, for example ['microsoft'].
+    if (!Array.isArray(providers) || providers.some(alias => typeof alias !== 'string' || !/^[a-z0-9][a-z0-9_-]*$/i.test(alias))) {
+      throw new TypeError('Geçersiz sağlayıcı')
+    }
+    this.#providers = new Set(providers)
+    // Allowed organizations per provider, for example {microsoft: ['<Entra tenant id>']}.
+    if (!organizations || typeof organizations !== 'object' || Array.isArray(organizations) ||
+        Object.entries(organizations).some(([alias, list]) => !this.#providers.has(alias) ||
+          !Array.isArray(list) || list.length === 0 ||
+          list.some(id => typeof id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(id)))) {
+      throw new TypeError('Geçersiz kuruluş')
+    }
+    this.#organizations = new Map(Object.entries(organizations).map(([alias, list]) => [alias, new Set(list)]))
     if (tabs !== undefined && tabs !== false && typeof tabs !== 'function') {
       throw new TypeError('Geçersiz sekme kanalı')
     }
@@ -783,8 +799,20 @@ export class Idpass {
       const audience = Array.isArray(id.aud) ? id.aud : [id.aud]
       if (id.sub !== access.sub || !audience.includes(client.clientId) ||
           ((audience.length > 1 || id.azp !== undefined) && id.azp !== client.clientId)) return null
+      if (id.identity_provider !== undefined && id.identity_provider !== access.identity_provider) return null
+      if (id.idp_tenant !== undefined && id.idp_tenant !== access.idp_tenant) return null
     }
-    return Object.freeze({issuer, subject: access.sub})
+    // Keycloak adds identity_provider after a brokered login. It must name a provider this app lists.
+    const provider = access.identity_provider
+    if (this.#expectedProvider !== undefined && provider !== this.#expectedProvider) return null
+    if (provider === undefined) return Object.freeze({issuer, subject: access.sub})
+    if (typeof provider !== 'string' || !this.#providers.has(provider)) return null
+    // idp_tenant comes from the Keycloak user record. Keycloak copies it from the provider at each login.
+    const allowed = this.#organizations.get(provider)
+    if (!allowed) return Object.freeze({issuer, subject: access.sub, provider})
+    const organization = access.idp_tenant
+    if (typeof organization !== 'string' || !allowed.has(organization)) return null
+    return Object.freeze({issuer, subject: access.sub, provider, organization})
   }
 
   #extractProfileClaims() {
@@ -1059,6 +1087,7 @@ export class Idpass {
     const missing = this.#redirect('login')
     if (missing) return missing
     return this.#run('login', async () => {
+      this.#expectedProvider = undefined
       if (this.#app) return this.#openMobile('login')
       await this.#client.login(this.#entryOptions())
       if (this.#client.authenticated) this.#reauth = false
@@ -1111,14 +1140,27 @@ export class Idpass {
   }
 
   // Sends the browser to Keycloak, which hands off to the chosen provider. No credentials pass through here.
-  async loginWith(action) {
-    const alias = typeof action === 'string' && action.startsWith('idp:') ? action.slice(4) : ''
-    const visible = await this.#visibleProviders()
-    if (!alias || !visible.has(alias)) throw new Error('Sağlayıcı kullanılamıyor')
-    return this.#run('login', async () => {
-      await this.#client.login({...this.#entryOptions(), idpHint: alias})
-      if (this.#client.authenticated) this.#reauth = false
-    })
+  async loginWith(target) {
+    if (this.#closed) throw new Error('İstemci kapalı')
+    if (typeof target === 'string' && target.startsWith('idp:')) {
+      const alias = target.slice(4)
+      const visible = await this.#visibleProviders()
+      if (!alias || !visible.has(alias)) throw new Error('Sağlayıcı kullanılamıyor')
+      return this.#run('login', async () => {
+        this.#expectedProvider = this.#providers.has(alias) ? alias : undefined
+        await this.#client.login({...this.#entryOptions(), idpHint: alias})
+        if (this.#client.authenticated) this.#reauth = false
+      })
+    }
+    if (typeof target === 'string' && this.#providers.has(target)) {
+      return this.#run('login', async () => {
+        this.#expectedProvider = target
+        await this.#client.login({...this.#entryOptions(), idpHint: target})
+        if (this.#client.authenticated) this.#reauth = false
+      })
+    }
+    if (this.#identityProviders) throw new Error('Sağlayıcı kullanılamıyor')
+    throw new Error('Sağlayıcı izinli değil')
   }
 
   register(...args) {
