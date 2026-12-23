@@ -235,6 +235,20 @@ Görünüm yalnız `status` ve `authenticated` değerlerini alır. Kişiyi eşle
 
 Çıkış yalnız bu cihazın oturumunu kapatır. `auth.logout()` önce yerel oturumu geçersiz kılar. Sonra Keycloak çıkışını kayıtlı dönüş adresiyle tamamlar. Korunan sayfayı `new ProtectedPage(auth, yukle)` ile açın. Oturum kapanınca sayfa içeriği silinir. Eski oturumla gelen geç yanıt gösterilmez.
 
+## Başka cihazdaki oturumu kapatma
+
+Kullanıcı kaybolan cihazın oturumunu başka bir cihazdan kapatabilir.
+Önce `await auth.openSessions()` ile açık oturumları listeleyin.
+Listede oturum numarası ve oturum anahtarı yoktur.
+Sonra seçilen öğeyi `await auth.endSession(oturum)` çağrısına verin.
+İstemci seçilen oturumun aynı hesaba ait olduğunu denetler.
+Keycloak listesinde bulunmayan oturum için silme isteği gitmez.
+Yalnız seçilen oturum kapanır. Diğer oturumlar sürer.
+Kapanan cihaz bir sonraki korunan işlemde yeniden giriş ister.
+Bu cihazdan çıkmak için `auth.logout()` kullanın.
+Parola değişikliği zorunlu değildir.
+Testte istek işlevini `fetch` seçeneğiyle verin.
+
 ## Adres değişikliği uyarısı
 
 Keycloak yeni adresi onaylayınca `UPDATE_EMAIL` olayını kaydeder. Bu olay yalnız yeni kutudaki bağlantı açılınca oluşur.
