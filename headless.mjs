@@ -1,4 +1,20 @@
 // The caller owns a dedicated Keycloak adapter. Secrets never enter the view model.
+
+// Maps provider failures to known view states. The provider's raw text never leaves this module.
+const GUEST_ERRORS = new Set(['login_required', 'interaction_required', 'consent_required', 'account_selection_required'])
+
+function isCancelled(error) {
+  return (error?.error === 'access_denied' && !(error instanceof Error)) ||
+    (error instanceof Error && error.message === 'User closed the login window.')
+}
+
+// keycloak-js 26 throws {error, error_description} when the login page returns with an OAuth error.
+function callbackStatus(error) {
+  if (!error || typeof error !== 'object' || error instanceof Error || typeof error.error !== 'string') return undefined
+  if (isCancelled(error)) return 'cancelled'
+  return GUEST_ERRORS.has(error.error) ? 'guest' : 'error'
+}
+
 export class Idpass {
   #client
   #listeners = new Set()
@@ -110,10 +126,12 @@ export class Idpass {
     this.#init ??= Promise.resolve().then(() => {
       if (this.#closed) return false
       return this.#client.init({flow: 'standard', pkceMethod: 'S256', redirectUri: this.#returnTo})
-    }).then(() => {
-      this.#settle('guest')
-      return this.state
-    }).catch(() => {
+    }).then(() => this.#settle('guest'), error => {
+      // Keycloak returned an OAuth error to the redirect address. The adapter is ready for a new login.
+      const status = callbackStatus(error)
+      if (!status) throw error
+      this.#publish(status)
+    }).then(() => this.state).catch(() => {
       this.#publish('error')
       throw new Error('Kimlik hizmeti başlatılamadı')
     })
@@ -150,15 +168,18 @@ export class Idpass {
           }
         }
         return this.state
-      } catch {
+      } catch (error) {
         if (this.#pending?.promise !== promise || this.#closed) throw new Error('Oturum değişti')
         if (action === 'refresh' || action === 'authorize') {
           this.#client.clearToken?.()
           this.#expire()
           throw new Error('Yeniden giriş gerekli')
         }
-        this.#publish('error')
-        throw new Error('Kimlik işlemi tamamlanamadı')
+        // Release the lock before publishing so a re-enabled login button can start a new attempt at once.
+        this.#pending = undefined
+        const cancelled = isCancelled(error)
+        this.#publish(cancelled ? 'cancelled' : 'error')
+        throw new Error(cancelled ? (action === 'login' ? 'Giriş iptal edildi' : 'İşlem iptal edildi') : 'Kimlik işlemi tamamlanamadı')
       }
     }).finally(() => {
       if (this.#pending?.promise === promise) this.#pending = undefined

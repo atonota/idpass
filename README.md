@@ -36,6 +36,13 @@ Jetonda `email_verified` değeri doğru değilse istemci erişimi açmaz. Bu dur
 `unverified` durumunda kullanıcıyı yeniden `auth.login()` ile Keycloak sayfasına gönderin.
 Başlatma başarısız olursa yeni bir sağlayıcı ve istemci oluşturun.
 
+## Başarısız giriş
+
+Kullanıcı Keycloak sayfasında girişi iptal ederse durum `cancelled` olur.
+Keycloak başka bir hata dönerse durum `error` olur.
+Bu iki durumda giriş düğmesini hemen etkinleştirin. Yeni deneme için `auth.login()` çağırın.
+Keycloak'ın ham hata metni duruma ve hata mesajına girmez.
+
 ## Kayıt
 
 Kayıt ekranı e-posta, ad ve soyad ister. Bu alanları `keycloak.json` içindeki kullanıcı profili zorunlu tutar.
