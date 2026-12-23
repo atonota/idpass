@@ -9,6 +9,7 @@ export class Idpass {
   #returnTo
   #registration
   #locale
+  #identity = null
 
   constructor(client, {returnTo, registration = true, locale}) {
     const url = new URL(returnTo)
@@ -30,6 +31,43 @@ export class Idpass {
 
   get state() { return this.#state }
 
+  // Issuer and subject together identify the person. Never part of the view state.
+  get identity() { return this.#identity }
+
+  // keycloak-js parses the tokens. Accept them only for this realm and this client.
+  #verified() {
+    const client = this.#client
+    if (!client.authenticated) return null
+    const access = client.tokenParsed, id = client.idTokenParsed
+    const base = typeof client.authServerUrl === 'string' ? client.authServerUrl.replace(/\/+$/, '') : ''
+    if (!base || typeof client.realm !== 'string' || typeof client.clientId !== 'string') return null
+    const issuer = base + '/realms/' + encodeURIComponent(client.realm)
+    const now = Date.now() / 1000
+    const fresh = token => token && typeof token === 'object' && token.iss === issuer &&
+      typeof token.sub === 'string' && token.sub !== '' && typeof token.exp === 'number' && token.exp > now
+    if (!fresh(access) || access.azp !== client.clientId) return null
+    if (id !== undefined) {
+      const audience = Array.isArray(id.aud) ? id.aud : [id.aud]
+      if (!fresh(id) || id.sub !== access.sub || !audience.includes(client.clientId)) return null
+    }
+    return Object.freeze({issuer, subject: access.sub})
+  }
+
+  #settle(fallback) {
+    const identity = this.#verified()
+    if (identity) {
+      this.#identity = identity
+      this.#publish('authenticated')
+      return
+    }
+    const claimed = this.#client.authenticated
+    this.#identity = null
+    if (claimed) {
+      try { this.#client.clearToken?.() } catch {}
+    }
+    this.#publish(claimed ? 'rejected' : fallback)
+  }
+
   subscribe(listener) {
     if (this.#closed) throw new Error('İstemci kapalı')
     this.#listeners.add(listener)
@@ -39,6 +77,7 @@ export class Idpass {
 
   #publish(status) {
     if (this.#closed) return
+    if (status !== 'authenticated') this.#identity = null
     this.#state = Object.freeze({status, authenticated: status === 'authenticated'})
     for (const listener of [...this.#listeners]) listener(this.#state)
   }
@@ -48,8 +87,8 @@ export class Idpass {
     this.#init ??= Promise.resolve().then(() => {
       if (this.#closed) return false
       return this.#client.init({flow: 'standard', pkceMethod: 'S256', redirectUri: this.#returnTo})
-    }).then(active => {
-      this.#publish(active ? 'authenticated' : 'guest')
+    }).then(() => {
+      this.#settle('guest')
       return this.state
     }).catch(() => {
       this.#publish('error')
@@ -71,7 +110,8 @@ export class Idpass {
       try {
         await call()
         if (this.state.status === action) {
-          this.#publish(action !== 'logout' && this.#client.authenticated ? 'authenticated' : 'guest')
+          if (action === 'logout') this.#publish('guest')
+          else this.#settle('guest')
         }
         return this.state
       } catch {
@@ -96,6 +136,7 @@ export class Idpass {
   refresh() { return this.#run('refresh', () => this.#client.updateToken(30)) }
   close() {
     this.#closed = true
+    this.#identity = null
     this.#state = Object.freeze({status: 'closed', authenticated: false})
     this.#listeners.clear()
     for (const key of ['onAuthLogout','onAuthRefreshError','onTokenExpired']) this.#client[key] = undefined
