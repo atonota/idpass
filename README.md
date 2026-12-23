@@ -84,6 +84,25 @@ Sağlayıcı kapalıysa ya da listede yoksa çağrı "Sağlayıcı kullanılamı
 Aynı sağlayıcı listede bir kez kapalı görünürse istemci onu kapalı sayar.
 Liste okunamazsa çağrı hata verir. Bu durumda hiçbir sağlayıcı çağrılmaz.
 İstemci parola almaz.
+
+## Sağlayıcı kesintisi
+
+Bir sağlayıcı yanıt vermeyebilir. Bu durumda yalnız o sağlayıcı durur. Öteki sağlayıcılar çalışmaya devam eder.
+Bunun için `ProviderOutages` sınıfını `outages` seçeneğiyle verin.
+
+```js
+import {ProviderOutages} from '@atonota/idpass/outages'
+const outages = new ProviderOutages({threshold: 3, pause: 60000, storage: sessionStorage})
+const auth = new Idpass(keycloak, {returnTo, identityProviders, outages})
+```
+
+- İstemci her sağlayıcının yanıtını ayrı sayar. `outages.report()` bu sayıları verir.
+- Bir sağlayıcı art arda 3 kez hata verirse 60 saniye durur. Bu sayılar `threshold` ve `pause` seçenekleriyle değişir.
+- Duran sağlayıcı `identityProviders()` listesinde görünmez.
+- Duran sağlayıcıya istek gitmez. `loginWith` çağrısı "Sağlayıcı geçici olarak durduruldu" hatası verir.
+- Bekleme bitince tek bir deneme isteği gider. Deneme başarılı olursa sağlayıcı yeniden açılır. Deneme başarısız olursa sağlayıcı yeniden durur.
+- Kullanıcının vazgeçmesi kesinti sayılmaz.
+- Kayıtta yalnız sayılar ve zamanlar durur. Parola, kod ve oturum anahtarı kaydedilmez.
 ## Microsoft kurumsal girişi
 
 Uygulama Microsoft girişini izinli listeye ekler. İzinli kuruluşları da kendisi seçer.
