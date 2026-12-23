@@ -182,6 +182,26 @@ export class ErrorMessages {
 }
 
 // keycloak-js reports errors as {error, error_description}. Only the code is kept.
+const DIAGNOSTIC_CODES = new Set([
+  'temporarily_unavailable', 'invalid_request', 'invalid_client', 'invalid_grant',
+  'access_denied', 'server_error', 'login_required', 'interaction_required', 'invalid_scope',
+])
+const TRANSACTION_UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+
+// Never pass the original error, callback address, headers or server text to the sink.
+function logFailure(sink, reason) {
+  if (!sink) return
+  try {
+    const code = errorCode(reason)
+    const entry = {code: DIAGNOSTIC_CODES.has(code) ? code : 'unknown_error'}
+    const id = reason?.transactionId
+    if (typeof id === 'string' && TRANSACTION_UUID.test(id)) entry.transactionId = id
+    Promise.resolve(sink(Object.freeze(entry))).catch(() => {})
+  } catch {
+    // An unavailable log sink must not alter the authentication result.
+  }
+}
+
 function errorCode(reason) {
   const code = typeof reason === 'string' ? reason : reason?.error
   return typeof code === 'string' && /^[a-z_]{1,64}$/.test(code) ? code : undefined
@@ -414,6 +434,8 @@ export class ThemeCatalog {
 }
 
 const OPERATION_NAME = /^[a-z][a-z0-9-]{0,63}$/
+const ORGANIZATION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
+const MAX_AUTH_AGE_SECONDS = 604_800
 const ACR_VALUE = /^[A-Za-z0-9._:/-]{1,128}$/
 const AMR_VALUE = /^[A-Za-z0-9._:-]{1,64}$/
 const CREDENTIAL_FIELD = /^(?:password|passcode|secret|clientsecret|token|accesstoken|idtoken|refreshtoken|code|otp|username|email)$/i
@@ -421,6 +443,26 @@ const CREDENTIAL_FIELD = /^(?:password|passcode|secret|clientsecret|token|access
 function hasCredentialField(value) {
   if (!value || typeof value !== 'object') return false
   return Object.keys(value).some(key => CREDENTIAL_FIELD.test(key.replace(/[_-\s]/g, '')))
+}
+
+function hasThemeField(value) {
+  return Boolean(value && typeof value === 'object' && (Object.hasOwn(value, 'theme') || Object.hasOwn(value, 'tokens')))
+}
+
+function parseOrganizationKey(value) {
+  if (typeof value !== 'string') throw new TypeError('Geçersiz kurum anahtarı')
+  const key = value.trim()
+  if (!key || key === 'default' || !ORGANIZATION_ID.test(key)) {
+    throw new TypeError('Geçersiz kurum anahtarı')
+  }
+  return key
+}
+
+function validateMaxAgeSeconds(value, message = 'Geçersiz doğrulama tazelik süresi') {
+  if (!Number.isInteger(value) || value < 1 || value > MAX_AUTH_AGE_SECONDS) {
+    throw new TypeError(message)
+  }
+  return value
 }
 
 // Immutable verification requirement for a sensitive operation (fresh auth_time, ACR/LoA and/or AMR).
@@ -431,10 +473,7 @@ export class VerificationLevel {
     }
     let resolvedMaxAge
     if (maxAge !== undefined) {
-      if (!Number.isInteger(maxAge) || maxAge < 1 || maxAge > 86400) {
-        throw new TypeError('Geçersiz doğrulama tazelik süresi')
-      }
-      resolvedMaxAge = maxAge
+      resolvedMaxAge = validateMaxAgeSeconds(maxAge)
     }
 
     let resolvedAcr = []
@@ -555,6 +594,190 @@ export class VerificationPolicy {
 
   operations() {
     return this.#names
+  }
+}
+
+// Client-side policy for organization mandatory re-authentication age (OIDC max_age) and second-factor requirement.
+// Keeps organization sign-in policy decoupled from the Keycloak adapter and visual theme state.
+export class OrganizationPolicy {
+  static MAX_AGE_LIMIT = MAX_AUTH_AGE_SECONDS
+
+  #defaultMaxAge
+  #rules = new Map()
+  #names
+
+  constructor(config = {}) {
+    if (hasCredentialField(config)) throw new TypeError('Doğrudan parola girişi kapalı')
+    if (hasThemeField(config)) throw new TypeError('Tema yapılandırması durumdan ayrı verilmelidir')
+    if (!isPlainObject(config)) throw new TypeError('Geçersiz kurum politikası')
+
+    let defaultMaxAge
+    let rawOrganizations = config
+    const keys = Object.keys(config)
+    const isStructuredMaxAge = Object.hasOwn(config, 'maxAge') && !isPlainObject(config.maxAge)
+    const isStructuredOrgs = !isStructuredMaxAge &&
+      Object.hasOwn(config, 'organizations') &&
+      keys.every(key => key === 'organizations' || key === 'maxAge') &&
+      (!isPlainObject(config.organizations) ||
+        Object.keys(config.organizations).length === 0 ||
+        Object.values(config.organizations).every(entry => isPlainObject(entry)))
+
+    if (isStructuredMaxAge || isStructuredOrgs) {
+      if (keys.some(key => key !== 'maxAge' && key !== 'organizations')) {
+        throw new TypeError('Geçersiz kurum politikası')
+      }
+      if (config.maxAge !== undefined) {
+        defaultMaxAge = validateMaxAgeSeconds(config.maxAge, 'Geçersiz kurum politikası')
+      }
+      rawOrganizations = config.organizations === undefined ? {} : config.organizations
+      if (hasCredentialField(rawOrganizations)) throw new TypeError('Doğrudan parola girişi kapalı')
+      if (hasThemeField(rawOrganizations)) throw new TypeError('Tema yapılandırması durumdan ayrı verilmelidir')
+      if (!isPlainObject(rawOrganizations)) throw new TypeError('Geçersiz kurum politikası')
+    }
+
+    for (const [rawId, rule] of Object.entries(rawOrganizations)) {
+      if (hasCredentialField(rule)) throw new TypeError('Doğrudan parola girişi kapalı')
+      if (hasThemeField(rule)) throw new TypeError('Tema yapılandırması durumdan ayrı verilmelidir')
+      const id = rawId.trim()
+      if (!id || id === 'default' || !ORGANIZATION_ID.test(id) || !isPlainObject(rule)) {
+        throw new TypeError('Geçersiz kurum politikası')
+      }
+      if (Object.keys(rule).some(key => key !== 'maxAge' && key !== 'secondFactor')) {
+        throw new TypeError('Geçersiz kurum politikası')
+      }
+      if (Object.hasOwn(rule, 'secondFactor') && typeof rule.secondFactor !== 'boolean') {
+        throw new TypeError('Geçersiz kurum politikası')
+      }
+      let ruleMaxAge
+      if (Object.hasOwn(rule, 'maxAge') && rule.maxAge !== undefined) {
+        ruleMaxAge = validateMaxAgeSeconds(rule.maxAge, 'Geçersiz kurum politikası')
+      }
+      this.#rules.set(id, Object.freeze({
+        maxAge: ruleMaxAge,
+        secondFactor: rule.secondFactor === true,
+      }))
+    }
+
+    this.#defaultMaxAge = defaultMaxAge
+    this.#names = Object.freeze([...this.#rules.keys()])
+    Object.freeze(this)
+  }
+
+  static EMPTY = new OrganizationPolicy({})
+
+  static from(input = {}, {maxAge} = {}) {
+    if (hasCredentialField(input) || hasCredentialField(arguments[1])) {
+      throw new TypeError('Doğrudan parola girişi kapalı')
+    }
+    if (hasThemeField(input) || hasThemeField(arguments[1])) {
+      throw new TypeError('Tema yapılandırması durumdan ayrı verilmelidir')
+    }
+    const resolvedDefault = maxAge === undefined
+      ? undefined
+      : validateMaxAgeSeconds(maxAge, 'Geçersiz kurum politikası')
+
+    const base = input instanceof OrganizationPolicy ? input : new OrganizationPolicy(input)
+    if (resolvedDefault === undefined) return base
+    const combinedDefault = base.#defaultMaxAge === undefined
+      ? resolvedDefault
+      : Math.min(base.#defaultMaxAge, resolvedDefault)
+    if (combinedDefault === base.#defaultMaxAge) return base
+
+    const organizations = {}
+    for (const [id, rule] of base.#rules.entries()) {
+      organizations[id] = {
+        secondFactor: rule.secondFactor,
+        ...(rule.maxAge !== undefined ? {maxAge: rule.maxAge} : {}),
+      }
+    }
+    return new OrganizationPolicy({maxAge: combinedDefault, organizations})
+  }
+
+  get defaultMaxAge() { return this.#defaultMaxAge }
+
+  organizations() { return this.#names }
+
+  has(organization) {
+    return typeof organization === 'string' && this.#rules.has(organization.trim())
+  }
+
+  ruleFor(organization) {
+    if (hasCredentialField(organization)) throw new TypeError('Doğrudan parola girişi kapalı')
+    if (typeof organization !== 'string') return null
+    return this.#rules.get(organization.trim()) ?? null
+  }
+
+  secondFactorFor(organization) {
+    return this.ruleFor(organization)?.secondFactor === true
+  }
+
+  maxAgeFor(organization) {
+    if (hasCredentialField(organization)) throw new TypeError('Doğrudan parola girişi kapalı')
+    if (organization === undefined || organization === null) return this.#defaultMaxAge
+    const key = parseOrganizationKey(organization)
+    const orgMaxAge = this.#rules.get(key)?.maxAge
+    if (orgMaxAge !== undefined && this.#defaultMaxAge !== undefined) {
+      return Math.min(orgMaxAge, this.#defaultMaxAge)
+    }
+    return orgMaxAge ?? this.#defaultMaxAge
+  }
+
+  maxAgeForOrganizations(candidates) {
+    const list = []
+    for (const item of candidates ?? []) {
+      if (typeof item === 'string') {
+        const trimmed = item.trim()
+        if (trimmed && trimmed !== 'default' && ORGANIZATION_ID.test(trimmed)) list.push(trimmed)
+      }
+    }
+    if (list.length === 0) return this.#defaultMaxAge
+    const ages = list.map(id => this.maxAgeFor(id))
+    if (ages.every(age => age !== undefined)) return Math.min(...ages)
+    return this.#defaultMaxAge
+  }
+
+  levelFor(organization) {
+    const maxAge = this.maxAgeFor(organization)
+    return maxAge === undefined ? null : new VerificationLevel({maxAge})
+  }
+
+  isFresh(claims, {organization, nowSeconds = Date.now() / 1000} = {}) {
+    if (hasCredentialField(claims) || hasCredentialField(arguments[1])) {
+      throw new TypeError('Doğrudan parola girişi kapalı')
+    }
+    let maxAge = this.#defaultMaxAge
+    if (organization !== undefined && organization !== null) {
+      if (typeof organization !== 'string') return false
+      const trimmed = organization.trim()
+      if (!trimmed || trimmed === 'default' || !ORGANIZATION_ID.test(trimmed)) return false
+      maxAge = this.maxAgeFor(trimmed)
+    }
+    if (maxAge === undefined) return true
+    if (!claims || typeof claims !== 'object' || !Number.isFinite(nowSeconds)) return false
+    const authTime = claims.auth_time
+    return Number.isFinite(authTime) && authTime >= 0 && authTime <= nowSeconds + 1 && (nowSeconds - authTime) <= maxAge
+  }
+
+  loginOptions(baseOptions = {}, {organization, forceLogin = false} = {}) {
+    if (hasCredentialField(baseOptions) || hasCredentialField(arguments[1])) {
+      throw new TypeError('Doğrudan parola girişi kapalı')
+    }
+    const maxAge = this.maxAgeFor(organization)
+    const options = {...baseOptions}
+    if (forceLogin) options.prompt = 'login'
+    if (maxAge !== undefined) options.maxAge = maxAge
+    return options
+  }
+
+  toSecondFactorMap() {
+    const map = {}
+    for (const [id, rule] of this.#rules.entries()) {
+      map[id] = {
+        secondFactor: rule.secondFactor,
+        ...(rule.maxAge !== undefined ? {maxAge: rule.maxAge} : {}),
+      }
+    }
+    return map
   }
 }
 
@@ -824,6 +1047,8 @@ const ATTACH = Symbol('idpass.extension.attach')
 const CLEAR = Symbol('idpass.extension.clear')
 const RUN_FLOW = Symbol('idpass.extension.flow')
 const START_EXT = Symbol('idpass.extension.start')
+const REOPEN_PAGE = Symbol('idpass.page.reopen')
+const IS_STALE_AUTH = Symbol('idpass.stale.auth')
 // keycloak-js exchanges the return code in init and allows init only once per adapter.
 // Every application on the same adapter shares that one result, so a processed return is never reopened.
 const inits = new WeakMap()
@@ -1039,6 +1264,7 @@ export class Idpass {
   #hooks
   #messages
   #errorCode
+  #errorLog
   #identityProviders
   #outages
   #timings
@@ -1062,8 +1288,13 @@ export class Idpass {
   #refreshHookFired = false
   #loginHelp
   #organization
+  #organizationPolicy
+  #expectedOrganization
+  #lastOrganization = null
+  #lastProvider = null
+  #staleAuth = false
 
-  constructor(client, {returnTo, desktop, extension, logoutReceiver, network, sessionStore, timings, refreshRate, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, loginLimit, loginHelp, organization, clock, verificationCooldown = 60, identityProviders, outages, providers = [], organizations = {}, enterprises = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin', organizationPolicies = {}, groupRoles, directory, verificationPolicy = VerificationPolicy.DEFAULT, riskPolicy = RiskPolicy.DEFAULT, now}) {
+  constructor(client, {returnTo, errorLog, desktop, extension, logoutReceiver, network, sessionStore, timings, refreshRate, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, loginLimit, loginHelp, organization, maxAge, clock, verificationCooldown = 60, identityProviders, outages, providers = [], organizations = {}, enterprises = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin', organizationPolicies = {}, groupRoles, directory, verificationPolicy = VerificationPolicy.DEFAULT, riskPolicy = RiskPolicy.DEFAULT, now}) {
     if (theme !== undefined || tokens !== undefined) {
       throw new TypeError('Tema yapılandırması durumdan ayrı verilmelidir')
     }
@@ -1129,8 +1360,9 @@ export class Idpass {
     if (typeof adminRole !== 'string' || adminRole === '') throw new TypeError('Geçersiz yönetici rolü')
     const resolvedNow = now ?? clock?.now ?? (() => Date.now())
     if (typeof resolvedNow !== 'function') throw new TypeError('Geçersiz saat kaynağı')
-    // Per-organization sign-in rule, for example {'<idp_tenant>': {secondFactor: true}}.
-    this.#secondFactor = new SecondFactorPolicy({adminRole, organizations: organizationPolicies})
+    // Per-organization sign-in rule, for example {'<idp_tenant>': {secondFactor: true, maxAge: 900}}.
+    this.#organizationPolicy = OrganizationPolicy.from(organizationPolicies, {maxAge})
+    this.#secondFactor = new SecondFactorPolicy({adminRole, organizations: this.#organizationPolicy.toSecondFactorMap()})
     // Approved group-role pairs or live membership filter.
     if (groupRoles === undefined) {
       this.#groupRoles = undefined
@@ -1171,7 +1403,7 @@ export class Idpass {
     this.#loginHelp = loginHelp === undefined
       ? LoginHelp.DEFAULT
       : (loginHelp instanceof LoginHelp ? loginHelp : new LoginHelp(loginHelp))
-    this.#organization = organization === undefined ? null : LoginHelp.parseKey(organization)
+    this.#organization = organization === undefined ? null : parseOrganizationKey(organization)
     this.#disclosure = new Disclosure(scopes)
     if (app !== undefined) this.#app = Idpass.#mobileApp(app, home)
     // A new application on the same adapter, for example after a reopen, replaces the old one.
@@ -1241,6 +1473,7 @@ export class Idpass {
       setTimeout: clock?.setTimeout ?? ((fn, ms) => globalThis.setTimeout(fn, ms)),
       clearTimeout: clock?.clearTimeout ?? (id => globalThis.clearTimeout(id)),
     }
+    this.#errorLog = errorLog
     this.#location = location
     this.#history = history
     if (app !== undefined) this.#app = Idpass.#mobileApp(app, this.#returnTo)
@@ -1468,7 +1701,7 @@ export class Idpass {
   }
 
   // Opens Keycloak in the system browser, never in an embedded view that could read the password.
-  async #openMobile(kind, options = this.#entryOptions()) {
+  async #openMobile(kind, options = this.#entryOptions({kind})) {
     if (typeof this.#client.createLoginUrl !== 'function') throw new Error('Mobil giriş desteklenmiyor')
     const url = this.#mobileLoginUrl(await (kind === 'register' && typeof this.#client.createRegisterUrl === 'function'
       ? this.#client.createRegisterUrl(options)
@@ -1517,6 +1750,18 @@ export class Idpass {
 
   // What the app asks for, split into required and optional fields with their purpose.
   disclosure() { return this.#disclosure.describe(this.#locale) }
+
+  get organizationPolicy() { return this.#organizationPolicy }
+
+  // Reads the maximum authentication age (in seconds) required by the client policy for the organization.
+  maxAge(organization) {
+    if (this.#closed) throw new Error('İstemci kapalı')
+    if (arguments.length > 1 || hasCredentialField(organization)) {
+      throw new TypeError('Doğrudan parola girişi kapalı')
+    }
+    if (organization !== undefined) return this.#organizationPolicy.maxAgeFor(organization)
+    return this.#policyMaxAge()
+  }
 
   // Sign-in help selected strictly from verified records, preserving general support.
   loginHelp(context) {
@@ -1594,6 +1839,10 @@ export class Idpass {
     // Keycloak adds identity_provider after a brokered login. It must name a provider this app lists.
     const provider = access.identity_provider
     if (this.#expectedProvider !== undefined && provider !== this.#expectedProvider) return null
+    if (this.#expectedOrganization !== undefined) {
+      const tokenTenant = access.idp_tenant
+      if (tokenTenant !== undefined && tokenTenant !== this.#expectedOrganization) return null
+    }
     if (provider === undefined) return Object.freeze({issuer, subject: access.sub})
     if (typeof provider !== 'string' || (!this.#providers.has(provider) && provider !== this.#brokeredProvider)) return null
     // idp_tenant comes from the Keycloak user record. Keycloak copies it from the provider at each login.
@@ -1607,7 +1856,47 @@ export class Idpass {
     if (!allowed) return Object.freeze({issuer, subject: access.sub, provider})
     const organization = access.idp_tenant
     if (typeof organization !== 'string' || !allowed.has(organization)) return null
+    if (this.#expectedOrganization !== undefined && organization !== this.#expectedOrganization) return null
     return Object.freeze({issuer, subject: access.sub, provider, organization})
+  }
+
+  #tokenOrganization(identity) {
+    if (identity?.organization) return identity.organization
+    const rawTenant = this.#client.tokenParsed?.idp_tenant ?? this.#client.idTokenParsed?.idp_tenant
+    if (typeof rawTenant === 'string') {
+      const trimmed = rawTenant.trim()
+      if (trimmed && trimmed !== 'default' && ORGANIZATION_ID.test(trimmed)) return trimmed
+    }
+    return this.#expectedOrganization ?? this.#organization
+  }
+
+  #currentOrganization() {
+    const verified = this.#identity ?? this.#verified()
+    if (verified) return this.#tokenOrganization(verified)
+    return this.#expectedOrganization ?? this.#lastOrganization ?? this.#organization
+  }
+
+  #policyMaxAge({organization, provider} = {}) {
+    if (organization !== undefined) return this.#organizationPolicy.maxAgeFor(organization)
+    const activeOrg = this.#currentOrganization()
+    if (activeOrg !== null) {
+      const orgAge = this.#organizationPolicy.maxAgeFor(activeOrg)
+      if (orgAge !== undefined) return orgAge
+    }
+    const providerKey = provider ?? this.#expectedProvider ?? this.#lastProvider ?? undefined
+    if (providerKey !== undefined) {
+      const allowed = this.#organizations.get(providerKey)
+      if (allowed) {
+        const providerAge = this.#organizationPolicy.maxAgeForOrganizations(allowed)
+        if (providerAge !== undefined) return providerAge
+      }
+    }
+    if (this.#organizations.size > 0) {
+      const allAllowed = new Set([...this.#organizations.values()].flatMap(set => [...set]))
+      const inferred = this.#organizationPolicy.maxAgeForOrganizations(allAllowed)
+      if (inferred !== undefined) return inferred
+    }
+    return this.#organizationPolicy.defaultMaxAge
   }
 
   #extractProfileClaims() {
@@ -1700,6 +1989,35 @@ export class Idpass {
       return
     }
     if (identity) {
+      const tokenOrg = this.#tokenOrganization(identity)
+      const requiredMaxAge = this.#organizationPolicy.maxAgeFor(tokenOrg)
+      if (requiredMaxAge !== undefined) {
+        const claims = this.#verificationClaims()
+        const fresh = claims !== null &&
+          this.#organizationPolicy.isFresh(claims, {organization: tokenOrg, nowSeconds: this.#now() / 1000})
+        if (!fresh) {
+          const activeSignIn = this.#pending?.action === 'login' || this.#pending?.action === 'switchAccount'
+          this.#identity = null
+          this.#sessionId = null
+          this.#shared = null
+          this.#roles = null
+          verifiedProfiles.delete(this)
+          this.#dropToken()
+          if (activeSignIn) {
+            this.#reauth = true
+            this.#staleAuth = false
+            this.#lastIdentity = null
+            this.#publish('rejected')
+          } else {
+            this.#staleAuth = true
+            this.#lastIdentity = identity
+            this.#lastOrganization = tokenOrg
+            this.#lastProvider = identity.provider ?? null
+            this.#publish('expired', 'session-expired')
+          }
+          return
+        }
+      }
       const sid = this.#client.tokenParsed.sid ?? this.#client.idTokenParsed?.sid ??
         (typeof this.#client.sessionId === 'string' && this.#client.sessionId !== '' ? this.#client.sessionId : null)
       if (this.#identity && (this.#identity.issuer !== identity.issuer || this.#identity.subject !== identity.subject ||
@@ -1707,9 +2025,12 @@ export class Idpass {
         this.#publish('guest')
       }
       const previous = JSON.stringify([this.#identity, this.#shared, verifiedProfiles.get(this), this.#roles])
+      this.#staleAuth = false
       this.#identity = identity
       this.#sessionId = sid ?? null
       this.#lastIdentity = identity
+      this.#lastOrganization = tokenOrg
+      this.#lastProvider = identity.provider ?? null
       this.#eventScope = identity.organization ?? null
       this.#lastRisk = this.#riskPolicy.riskOf(this.#client.tokenParsed, this.#client.idTokenParsed)
       this.#shared = this.#captureDisclosure()
@@ -1947,6 +2268,7 @@ export class Idpass {
   }
 
   #fail(reason, status = 'error') {
+    if (status === 'error') logFailure(this.#errorLog, reason)
     this.#errorCode = errorCode(reason) ?? this.#errorCode
     this.#publish(status)
   }
@@ -2160,8 +2482,12 @@ export class Idpass {
     return this.#disclosure.empty ? options : {...options, scope: this.#disclosure.scope}
   }
 
-  #entryOptions() {
+  #entryOptions({kind = 'login', organization, provider} = {}) {
     const options = this.#baseOptions()
+    if (kind === 'login') {
+      const maxAge = this.#policyMaxAge({organization, provider})
+      if (maxAge !== undefined) options.maxAge = maxAge
+    }
     return this.#reauth ? {...options, prompt: 'login'} : options
   }
 
@@ -2186,7 +2512,7 @@ export class Idpass {
     if (this.#signedOut || this.#cancelled) return Promise.reject(new Error('Giriş gerekli'))
     // A failed refresh during an outage would end a session Keycloak still holds. Wait for the connection.
     if (['offline', 'reconnecting'].includes(this.#state.status)) return Promise.reject(new Error('Bağlantı bekleniyor'))
-    if (this.#reauth) return Promise.reject(new Error('Yeniden giriş gerekli'))
+    if (this.#reauth || this.#staleAuth) return Promise.reject(new Error('Yeniden giriş gerekli'))
     const requiredValidity = this.#unknownSession !== null ? -1 : minValidity
     return this.#run(action, () => this.#callUpdateToken(requiredValidity, true))
   }
@@ -2200,8 +2526,8 @@ export class Idpass {
     return Promise.reject(new RedirectUnavailable())
   }
 
-  async #openExtension(kind) {
-    const options = {...this.#entryOptions(), redirectUri: this.#extension.returnTo}
+  async #openExtension(kind, customOptions) {
+    const options = {...(customOptions ?? this.#entryOptions({kind})), redirectUri: this.#extension.returnTo}
     const build = kind === 'register'
       ? (typeof this.#client.createRegisterUrl === 'function'
           ? () => this.#client.createRegisterUrl(options)
@@ -2227,10 +2553,11 @@ export class Idpass {
 
   // Keycloak alone checks the password. This library never takes credentials,
   // so a direct password request gets no session and never reaches the adapter.
-  #refuseCredentials(args) {
+  #refuseCredentials(args, {allowOrganization = false} = {}) {
     const [first, ...rest] = args
     const allowedFirst = first === undefined ||
-      (isPlainObject(first) && Object.keys(first).every(key => key === 'returnPath'))
+      (isPlainObject(first) && Object.keys(first).every(key =>
+        key === 'returnPath' || (allowOrganization && key === 'organization')))
     if (allowedFirst && rest.every(arg => arg === undefined)) return null
     return Promise.reject(new Error('Doğrudan parola girişi kapalı'))
   }
@@ -2258,21 +2585,40 @@ export class Idpass {
   }
 
   // returnPath: the in-app screen to open after sign-in. Unlisted or outside paths open the start screen.
-  #openDesktop(kind) {
+  #openDesktop(kind, customOptions) {
     const create = kind === 'register' && typeof this.#client.createRegisterUrl === 'function'
       ? options => this.#client.createRegisterUrl(options)
       : options => this.#client.createLoginUrl(kind === 'register' ? {...options, action: 'register'} : options)
     if (typeof this.#client.createLoginUrl !== 'function') throw new Error('Masaüstü girişi desteklenmiyor')
-    return this.#desktop.run(redirectUri => create({...this.#entryOptions(), redirectUri}))
+    const base = customOptions ?? this.#entryOptions({kind})
+    return this.#desktop.run(redirectUri => create({...base, redirectUri}))
   }
 
   // Ends a waiting desktop sign-in. Its listener closes and the state returns to guest.
   cancelLogin() { this.#desktop?.cancel() }
 
+  get [IS_STALE_AUTH]() { return this.#staleAuth }
+
+  [REOPEN_PAGE](returnPath) {
+    if (this.#lastProvider && this.#providers.has(this.#lastProvider)) {
+      this.#remember(returnPath)
+      return this.loginWith(this.#lastProvider)
+    }
+    return this.login(returnPath === undefined ? undefined : {returnPath})
+  }
+
   login(...args) {
     this.#dropRemoval()
-    const refused = this.#refuseCredentials(args)
+    const refused = this.#refuseCredentials(args, {allowOrganization: true})
     if (refused) return refused
+    let requestedOrganization
+    if (args[0]?.organization !== undefined) {
+      try {
+        requestedOrganization = parseOrganizationKey(args[0].organization)
+      } catch (error) {
+        return Promise.reject(error)
+      }
+    }
     if (!this.#closed && this.#waiting()) {
       const retryAfter = Math.max(1, Math.ceil((this.state.retryAt - this.#clock.now()) / 1000))
       return Promise.reject(Object.assign(new Error('Yeniden denemeden önce bekleyin'), {retryAfter}))
@@ -2285,16 +2631,25 @@ export class Idpass {
     const promise = this.#run('login', async () => {
       this.#expectedProvider = undefined
       this.#brokeredProvider = undefined
+      this.#expectedOrganization = requestedOrganization
       this.#rememberProvider()
       this.#remember(args[0]?.returnPath)
-      await this.#onReadyServer(async () => {
-        if (this.#extension) return this.#openExtension('login')
-        if (this.#desktop) return this.#openDesktop('login')
-        if (this.#app) return this.#openMobile('login')
-        started = this.#markLoginStart()
-        await this.#limitLogin(() => this.#client.login(this.#entryOptions()), () => { timedOut = this.#clock.now() })
-      })
-      if (this.#client.authenticated) this.#reauth = false
+      const options = this.#entryOptions({kind: 'login', organization: requestedOrganization})
+      try {
+        await this.#onReadyServer(async () => {
+          if (this.#extension) return this.#openExtension('login', options)
+          if (this.#desktop) return this.#openDesktop('login', options)
+          if (this.#app) return this.#openMobile('login', options)
+          started = this.#markLoginStart()
+          await this.#limitLogin(() => this.#client.login(options), () => { timedOut = this.#clock.now() })
+        })
+        if (this.#client.authenticated) {
+          this.#reauth = false
+          this.#staleAuth = false
+        }
+      } finally {
+        this.#expectedOrganization = undefined
+      }
     }, state => {
       if (state.authenticated) this.#resume()
     })
@@ -2464,9 +2819,10 @@ export class Idpass {
   }
 
   // Measures the answer of one provider. A cancel or a rate limit is not an outage.
-  async #providerLogin(alias) {
+  async #providerLogin(alias, organization) {
+    const options = {...this.#entryOptions({kind: 'login', organization, provider: alias}), idpHint: alias}
     try {
-      await this.#client.login({...this.#entryOptions(), idpHint: alias})
+      await this.#client.login(options)
     } catch (reason) {
       if (this.#outages && !isCancelled(reason) && RetryWait.read(reason, this.#clock.now()) === undefined) this.#outages.record(alias, false)
       throw reason
@@ -2487,8 +2843,20 @@ export class Idpass {
   }
 
   // Sends the browser to Keycloak, which hands off to the chosen provider. No credentials pass through here.
-  async loginWith(target) {
+  async loginWith(target, ...extra) {
     if (this.#closed) throw new Error('İstemci kapalı')
+    if (extra.length > 1 || hasCredentialField(target) || hasCredentialField(extra[0])) {
+      throw new TypeError('Doğrudan parola girişi kapalı')
+    }
+    let requestedOrganization
+    if (extra[0] !== undefined) {
+      if (!isPlainObject(extra[0]) || Object.keys(extra[0]).some(key => key !== 'organization')) {
+        throw new TypeError('Doğrudan parola girişi kapalı')
+      }
+      if (extra[0].organization !== undefined) {
+        requestedOrganization = parseOrganizationKey(extra[0].organization)
+      }
+    }
     if (typeof target === 'string' && target.startsWith('idp:')) {
       const alias = target.slice(4)
       const visible = await this.#visibleProviders()
@@ -2497,19 +2865,39 @@ export class Idpass {
       return this.#run('login', async () => {
         this.#brokeredProvider = alias
         this.#expectedProvider = alias
+        this.#expectedOrganization = requestedOrganization
         this.#rememberProvider(alias)
-        await this.#onReadyServer(() => this.#providerLogin(alias))
-        if (this.#client.authenticated) this.#reauth = false
+        try {
+          await this.#onReadyServer(() => this.#providerLogin(alias, requestedOrganization))
+          if (this.#client.authenticated) {
+            this.#reauth = false
+            this.#staleAuth = false
+          }
+        } finally {
+          this.#expectedOrganization = undefined
+        }
       })
     }
     if (typeof target === 'string' && this.#providers.has(target)) {
+      if (requestedOrganization !== undefined) {
+        const allowed = this.#organizations.get(target)
+        if (allowed && !allowed.has(requestedOrganization)) throw new Error('Geçersiz kuruluş')
+      }
       this.#admitProvider(target)
       return this.#run('login', async () => {
         this.#expectedProvider = target
+        this.#expectedOrganization = requestedOrganization
         this.#rememberProvider(target)
         this.#brokeredProvider = undefined
-        await this.#onReadyServer(() => this.#providerLogin(target))
-        if (this.#client.authenticated) this.#reauth = false
+        try {
+          await this.#onReadyServer(() => this.#providerLogin(target, requestedOrganization))
+          if (this.#client.authenticated) {
+            this.#reauth = false
+            this.#staleAuth = false
+          }
+        } finally {
+          this.#expectedOrganization = undefined
+        }
       })
     }
     if (this.#identityProviders) throw new Error('Sağlayıcı kullanılamıyor')
@@ -2549,7 +2937,7 @@ export class Idpass {
     if (missing) return missing
     return this.#run('register', () => {
       this.#remember(args[0]?.returnPath)
-      return this.#onReadyServer(() => this.#extension ? this.#openExtension('register') : this.#desktop ? this.#openDesktop('register') : this.#app ? this.#openMobile('register') : this.#client.register(this.#entryOptions()))
+      return this.#onReadyServer(() => this.#extension ? this.#openExtension('register') : this.#desktop ? this.#openDesktop('register') : this.#app ? this.#openMobile('register') : this.#client.register(this.#entryOptions({kind: 'register'})))
     }, state => {
       if (state.authenticated) this.#resume()
     })
@@ -2796,17 +3184,47 @@ export class Idpass {
     return this.#verificationPolicy.levelFor(operation)
   }
 
-  // Reports whether the live session already meets the operation's verification level without redirecting.
+  #resolveVerificationTarget(target) {
+    if (target === undefined) {
+      const maxAge = this.#policyMaxAge()
+      return {level: maxAge === undefined ? null : new VerificationLevel({maxAge}), policyOnly: true}
+    }
+    if (isPlainObject(target) && Object.keys(target).length === 1 && Object.hasOwn(target, 'organization')) {
+      const org = parseOrganizationKey(target.organization)
+      const maxAge = this.#policyMaxAge({organization: org})
+      return {level: maxAge === undefined ? null : new VerificationLevel({maxAge}), policyOnly: true, organization: org}
+    }
+    const base = target instanceof VerificationLevel
+      ? target
+      : (isPlainObject(target) ? VerificationLevel.from(target) : this.verificationLevel(target))
+    const orgMaxAge = this.#policyMaxAge()
+    const level = orgMaxAge !== undefined && (base.maxAge === undefined || orgMaxAge < base.maxAge)
+      ? new VerificationLevel({
+          maxAge: orgMaxAge,
+          ...(base.acr.length > 0 ? {acr: [...base.acr]} : {}),
+          ...(base.amr.length > 0 ? {amr: [...base.amr]} : {}),
+        })
+      : base
+    return {level, policyOnly: false}
+  }
+
+  // Reports whether the live session already meets the operation's or organization's verification level without redirecting.
   isVerifiedFor(target) {
     if (arguments.length > 1 || hasCredentialField(target)) {
       throw new TypeError('Doğrudan parola girişi kapalı')
     }
-    const level = target instanceof VerificationLevel
-      ? target
-      : (isPlainObject(target) ? VerificationLevel.from(target) : this.verificationLevel(target))
-    if (!this.state.authenticated || !this.#identity || this.#reauth || this.#signedOut) return false
+    const {level, policyOnly, organization} = this.#resolveVerificationTarget(target)
+    if (organization !== undefined && this.#identity?.organization !== organization) return false
+    if (!this.state.authenticated || !this.#identity || this.#reauth || this.#staleAuth || this.#signedOut) return false
+    const risk = this.#verified() ? this.#readRisk() : this.#lastRisk
+    if (level === null) {
+      if (risk !== 'high') return true
+      const claims = this.#verificationClaims()
+      return claims !== null && this.#riskPolicy.high.satisfies(claims, this.#now() / 1000)
+    }
     const claims = this.#verificationClaims()
-    return claims !== null && this.#riskLevel(level).satisfies(claims, this.#now() / 1000)
+    const effective = policyOnly && risk === 'low' ? level : this.#riskLevel(level)
+    return claims !== null && effective.satisfies(claims, this.#now() / 1000)
   }
 
   // Risk of the live session as Keycloak reported it in the verified token: 'high', 'low' or null without a session.
@@ -2835,11 +3253,9 @@ export class Idpass {
       return Promise.reject(new TypeError('Doğrudan parola girişi kapalı'))
     }
     if (this.#pending) return Promise.reject(new Error('Başka işlem sürüyor'))
-    let level
+    let resolved
     try {
-      level = target instanceof VerificationLevel
-        ? target
-        : (isPlainObject(target) ? VerificationLevel.from(target) : this.verificationLevel(target))
+      resolved = this.#resolveVerificationTarget(target)
     } catch (error) {
       return Promise.reject(error)
     }
@@ -2855,7 +3271,27 @@ export class Idpass {
         throw Object.assign(new Error('Giriş gerekli'), {code: 'AUTH_REQUIRED'})
       }
 
-      if (priorStatus === 'unavailable' || this.isVerifiedFor(level)) {
+      if (target === undefined) resolved = this.#resolveVerificationTarget(undefined)
+      const {level, policyOnly, organization} = resolved
+      if (organization !== undefined && expectedIdentity.organization !== organization) {
+        throw Object.assign(new Error('Giriş gerekli'), {code: 'AUTH_REQUIRED'})
+      }
+      const currentRisk = this.#verified() ? this.#readRisk() : this.#lastRisk
+      const effectiveLevel = level ?? (currentRisk === 'high' ? this.#riskPolicy.high : null)
+
+      if (effectiveLevel === null) {
+        await this.authorize()
+        if (!this.state.authenticated ||
+            this.#identity?.issuer !== expectedIdentity.issuer ||
+            this.#identity?.subject !== expectedIdentity.subject ||
+            this.#identity?.organization !== expectedIdentity.organization ||
+            !this.isVerifiedFor(target)) {
+          throw Object.assign(new Error('Giriş gerekli'), {code: 'AUTH_REQUIRED'})
+        }
+        return this.state
+      }
+
+      if (priorStatus === 'unavailable' || this.isVerifiedFor(target)) {
         try {
           await this.authorize()
         } catch (error) {
@@ -2865,7 +3301,8 @@ export class Idpass {
         if (this.state.authenticated &&
             this.#identity?.issuer === expectedIdentity.issuer &&
             this.#identity?.subject === expectedIdentity.subject &&
-            this.isVerifiedFor(level)) {
+            this.#identity?.organization === expectedIdentity.organization &&
+            this.isVerifiedFor(target)) {
           return this.state
         }
       }
@@ -2877,9 +3314,33 @@ export class Idpass {
       const priorToken = this.#client.token
       const priorAccess = this.#client.tokenParsed
       const priorId = this.#client.idTokenParsed
+      const providerHint = expectedIdentity.provider ?? this.#lastProvider ?? undefined
 
       await this.#run('reauthenticate', async () => {
-        const options = this.#riskLevel(level).loginOptions(this.#baseOptions())
+        const riskLevel = policyOnly && (this.#verified() ? this.#readRisk() : this.#lastRisk) === 'low'
+          ? effectiveLevel
+          : this.#riskLevel(effectiveLevel)
+        const options = policyOnly && riskLevel.acr.length === 0 && !this.#reauth
+          ? this.#organizationPolicy.loginOptions(this.#baseOptions(), {
+              organization: organization ?? this.#currentOrganization(),
+              forceLogin: false,
+            })
+          : riskLevel.loginOptions(this.#baseOptions())
+        if (options.maxAge === undefined && riskLevel.maxAge !== undefined) {
+          options.maxAge = riskLevel.maxAge
+        }
+        if (providerHint) {
+          options.idpHint = providerHint
+          this.#expectedProvider = providerHint
+        }
+        if (this.#extension) {
+          await this.#openExtension('login', options)
+          return
+        }
+        if (this.#desktop) {
+          await this.#openDesktop('login', options)
+          return
+        }
         if (this.#app) {
           await this.#openMobile('login', options)
           return
@@ -2899,6 +3360,7 @@ export class Idpass {
           return
         }
         this.#reauth = false
+        this.#staleAuth = false
       })
 
       if (this.#app && this.#appState) return this.state
@@ -2913,10 +3375,11 @@ export class Idpass {
       if (!this.state.authenticated || !this.#identity) {
         throw Object.assign(new Error('Ek doğrulama tamamlanmadı'), {code: 'REAUTH_FAILED'})
       }
-      if (this.#identity.issuer !== expectedIdentity.issuer || this.#identity.subject !== expectedIdentity.subject) {
+      if (this.#identity.issuer !== expectedIdentity.issuer || this.#identity.subject !== expectedIdentity.subject ||
+          this.#identity.organization !== expectedIdentity.organization) {
         throw Object.assign(new Error('Kimlik doğrulama farklı bir hesapla tamamlandı'), {code: 'IDENTITY_MISMATCH'})
       }
-      if (!this.isVerifiedFor(level)) {
+      if (!this.isVerifiedFor(target)) {
         throw Object.assign(new Error('Doğrulama düzeyi yetersiz'), {code: 'INSUFFICIENT_VERIFICATION'})
       }
       this.#signedOut = false
@@ -3143,9 +3606,11 @@ export class Idpass {
   }
   // Call before every protected action. The forced refresh lets Keycloak check and reset its idle limit.
   authorize() {
-    if (!this.#reauth && (!this.#client.authenticated || this.state.status === 'unverified' || this.state.status === 'rejected')) return Promise.reject(new Error('Giriş gerekli'))
+    if (!this.#reauth && !this.#staleAuth && (!this.#client.authenticated || this.state.status === 'unverified' || this.state.status === 'rejected')) return Promise.reject(new Error('Giriş gerekli'))
     return this.#renew('authorize', -1).then(state => {
-      if (!state.authenticated || !this.state.authenticated) throw new Error('Giriş gerekli')
+      if (!state.authenticated || !this.state.authenticated) {
+        throw new Error(this.#staleAuth ? 'Yeniden giriş gerekli' : 'Giriş gerekli')
+      }
       return this.state
     })
   }
@@ -3217,7 +3682,10 @@ export class Idpass {
     }
     this.#unknownSession = null
     this.#signedOut = true
+    this.#staleAuth = false
     this.#lastIdentity = null
+    this.#lastOrganization = null
+    this.#lastProvider = null
     if (!this.#closed && this.#pending?.action !== 'logout') this.#publish('logout')
     return this.#run('logout', async () => {
       this.#session++
@@ -3513,6 +3981,7 @@ export class Idpass {
     this.#unknownSession = null
     this.#appState = undefined
     this.#expectedProvider = undefined
+    this.#expectedOrganization = undefined
     this.#brokeredProvider = undefined
     this.#desktop?.cancel()
     this.#extension?.[CLEAR]({closed: true, abortActive: true})
@@ -3520,6 +3989,9 @@ export class Idpass {
     this.#sessionId = null
     this.#logoutSession = null
     this.#lastIdentity = null
+    this.#lastOrganization = null
+    this.#lastProvider = null
+    this.#staleAuth = false
     this.#userProfile.close()
     this.#shared = null
     this.#roles = null
@@ -4508,9 +4980,12 @@ export class ProtectedPage {
     if (this.#closed) throw new Error('Ekran kapalı')
     await this.#auth.start()
     if (this.#closed) return null
+    const reopen = path => typeof this.#auth[REOPEN_PAGE] === 'function'
+      ? this.#auth[REOPEN_PAGE](path)
+      : this.#auth.login(path === undefined ? undefined : {returnPath: path})
     if (this.#auth.ticket() === undefined && this.#auth.state.status !== 'unavailable') {
       this.clear()
-      if (['guest', 'expired'].includes(this.#auth.state.status)) await this.#auth.login(this.#path === undefined ? undefined : {returnPath: this.#path})
+      if (['guest', 'expired'].includes(this.#auth.state.status)) await reopen(this.#path)
       return null
     }
     const wasVisible = this.#content !== null
@@ -4518,8 +4993,8 @@ export class ProtectedPage {
       await this.#auth.authorize()
     } catch (error) {
       this.clear()
-      if (wasVisible && !this.#closed && this.#auth.state.status === 'expired') {
-        await this.#auth.login()
+      if ((wasVisible || this.#auth[IS_STALE_AUTH] === true) && !this.#closed && this.#auth.state.status === 'expired') {
+        await reopen(this.#path)
         return null
       }
       throw error
@@ -4680,6 +5155,27 @@ export class AuthView {
     return this.#auth.loginHelp(context)
   }
 
+  get organizationPolicy() {
+    if (this.#closed) throw new Error('Görünüm kapalı')
+    return this.#auth.organizationPolicy
+  }
+
+  maxAge(organization) {
+    if (this.#closed) throw new Error('Görünüm kapalı')
+    if (arguments.length > 1 || hasCredentialField(organization)) {
+      throw new TypeError('Arayüz parola veya kimlik bilgisi almaz')
+    }
+    return this.#auth.maxAge(organization)
+  }
+
+  loginWith(target) {
+    if (this.#closed) return Promise.reject(new Error('Görünüm kapalı'))
+    if (arguments.length > 1 || hasCredentialField(target) || typeof target !== 'string') {
+      return Promise.reject(new TypeError('Arayüz parola veya kimlik bilgisi almaz'))
+    }
+    return this.#auth.loginWith(target)
+  }
+
   verificationLevel(operation) {
     if (this.#closed) throw new Error('Görünüm kapalı')
     if (arguments.length > 1 || hasCredentialField(operation)) {
@@ -4739,6 +5235,10 @@ export class SensitiveActionGuard {
     if (arguments.length > 1 || hasCredentialField(operation)) {
       throw new TypeError('Doğrudan parola girişi kapalı')
     }
+    if (operation === undefined) {
+      const maxAge = typeof this.#auth.maxAge === 'function' ? this.#auth.maxAge() : undefined
+      return maxAge === undefined ? undefined : new VerificationLevel({maxAge})
+    }
     return this.#policy ? this.#policy.levelFor(operation) : this.#auth.verificationLevel(operation)
   }
 
@@ -4750,12 +5250,16 @@ export class SensitiveActionGuard {
     if (arguments.length > 1 || hasCredentialField(operation)) {
       throw new TypeError('Doğrudan parola girişi kapalı')
     }
-    const level = operation instanceof VerificationLevel ? operation : this.levelFor(operation)
-    await this.#auth.verifyIdentity(level)
+    const isOrgPolicyTarget = operation === undefined ||
+      (isPlainObject(operation) && Object.keys(operation).length === 1 && Object.hasOwn(operation, 'organization'))
+    const target = isOrgPolicyTarget
+      ? operation
+      : (operation instanceof VerificationLevel ? operation : this.levelFor(operation))
+    await this.#auth.verifyIdentity(target)
     const identity = this.#auth.identity
     if (!identity) throw Object.assign(new Error('Giriş gerekli'), {code: 'AUTH_REQUIRED'})
     const ticket = this.#auth.ticket()
-    if (!this.#auth.isVerifiedFor(level)) {
+    if (!this.#auth.isVerifiedFor(target)) {
       throw Object.assign(new Error('Doğrulama düzeyi yetersiz'), {code: 'INSUFFICIENT_VERIFICATION'})
     }
     if (this.#authorizeApp) {
@@ -4765,13 +5269,16 @@ export class SensitiveActionGuard {
       }
     }
     if (!this.#auth.isCurrent(ticket)) throw new Error('Oturum değişti')
-    if (!this.#auth.isVerifiedFor(level)) {
+    if (!this.#auth.isVerifiedFor(target)) {
       throw Object.assign(new Error('Doğrulama süresi doldu'), {code: 'INSUFFICIENT_VERIFICATION'})
     }
     return {identity, ticket}
   }
 
   async run(operation, action) {
+    if (arguments.length === 1 && typeof operation === 'function') {
+      return this.run(undefined, operation)
+    }
     if (arguments.length > 2 || hasCredentialField(operation)) {
       throw new TypeError('Doğrudan parola girişi kapalı')
     }

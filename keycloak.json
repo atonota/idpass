@@ -568,6 +568,17 @@
       "directAccessGrantsEnabled": false
     },
     {
+      "clientId": "idpass-org-admin",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false
+    },
+    {
       "clientId": "idpass-closures",
       "enabled": true,
       "protocol": "openid-connect",
@@ -627,6 +638,19 @@
       }
     },
     {
+      "username": "service-account-idpass-org-admin",
+      "enabled": true,
+      "serviceAccountClientId": "idpass-org-admin",
+      "clientRoles": {
+        "realm-management": [
+          "query-users",
+          "view-users",
+          "view-identity-providers",
+          "manage-identity-providers"
+        ]
+      }
+    },
+    {
       "username": "service-account-idpass-closures",
       "enabled": true,
       "serviceAccountClientId": "idpass-closures",
@@ -644,6 +668,10 @@
       {
         "name": "idpass-admin",
         "description": "Yönetici. Girişte parola ve doğrulama uygulaması kodu gerekir."
+      },
+      {
+        "name": "idpass-org-admin",
+        "description": "Kurum yöneticisi. Yalnız kendi kurumunun giriş bağlantılarını yönetir."
       },
       {
         "name": "idpass-org-auditor",
@@ -960,6 +988,7 @@
         "useJwksUrl": "true",
         "pkceEnabled": "true",
         "pkceMethod": "S256",
+        "passMaxAge": "true",
         "defaultScope": "openid profile email",
         "syncMode": "IMPORT",
         "kc.org.domain": "atonota.example",
