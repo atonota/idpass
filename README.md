@@ -249,6 +249,22 @@ Sürüm 1 eski istemcilerin biçimidir. Örnek: `{version: 1, type: 'logout'}`.
 Sürüm 2 güncel biçimdir. Örnek: `{version: 2, type: 'session', state: 'ended'}`.
 Oturum bitti olayı durumu `guest` yapar. Süre doldu olayı durumu `expired` yapar.
 Sürüm bilinmiyorsa istemci durumu değiştirmez. Bu durumda `receive` işlevi `false` döner.
+## Dış hesabı bağlama
+
+Örnek `deneme` sağlayıcısı kapalıdır. Yalnız yerel testler için açın.
+İstemciye izin verilen sağlayıcıları `providers` ayarıyla verin. Örneğin `new Idpass(adapter, {returnTo, providers:['deneme']})` yazın.
+Dış girişi `auth.loginWith('deneme')` başlatır. Listede olmayan sağlayıcıya istemci yönlendirme yapmaz.
+
+Keycloak e-postaya güvenerek hesap açmaz. Hesapları da e-postaya bakarak kendiliğinden bağlamaz.
+Dış hesap ilk kez gelince Keycloak `idpass-hesap-bagla` akışını çalıştırır. Bu akışta üç adım vardır:
+
+1. Keycloak aynı e-postayla kayıtlı yerel hesabı bulur.
+2. Kullanıcı bağlamayı onaylar.
+3. Kullanıcı yerel parolasıyla yeniden giriş yapar.
+
+Yeniden giriş başarılı olursa Keycloak dış kimliği yerel hesaba bağlar. Sonra iki giriş yolu aynı kullanıcı numarasını verir.
+Yeniden giriş başarısız olursa hesaplar ayrı kalır. İstemcinin durumu `error` olur.
+Sağlayıcının istemci sırrını Keycloak kasasına `deneme_client_secret` adıyla koyun. Sırrı dosyaya yazmayın.
 
 ## Parola sıfırlama
 
