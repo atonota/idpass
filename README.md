@@ -365,3 +365,14 @@ Hatalı kod girilirse Keycloak oturum açmaz.
 İstemci de yönetici belirtecini ayrıca denetler. Belirteçteki `amr` değerinde `pwd` ve `otp` birlikte olmalıdır.
 Biri eksikse istemci belirteci siler. Durum `rejected` olur ve sonraki giriş parolayı yeniden ister.
 Rol adı farklıysa kurucuya `adminRole: 'rol-adi'` seçeneğini verin.
+
+## Tanınan cihazı unutma
+
+Keycloak, açık oturumu olan tarayıcıyı tanır. Bu tarayıcı yeniden girişte parola sormaz.
+Cihaz ekranı için `@atonota/idpass/devices` yolundaki iki sınıfı kullanın.
+`new RecognizedDevices(auth, new KeycloakDevices(adapter))` ile ekranı kurun.
+`await devices.load()` yalnız giriş yapan hesabın cihazlarını getirir.
+`await devices.forget(cihazNo)` o cihazın Keycloak oturumlarını kapatır.
+Sonra o cihazda girişte Keycloak yeniden parola ister. Diğer cihazların kaydı korunur.
+Kullandığınız cihaz için `forget` çağrısı `CURRENT_DEVICE` hatası verir. Bu cihazda çıkış yapın.
+Ekran durumunda oturum numarası ve erişim anahtarı bulunmaz.

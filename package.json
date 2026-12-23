@@ -20,6 +20,7 @@
     "./account": "./account.mjs",
     "./phone": "./phone.mjs",
     "./consent": "./consent.mjs",
-    "./browser": "./browser.mjs"
+    "./browser": "./browser.mjs",
+    "./devices": "./devices.mjs"
   }
 }
