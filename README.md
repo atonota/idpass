@@ -76,3 +76,18 @@ Giriş ve kayıtta dil seçmek için kurucu seçeneklerine `locale: 'tr-TR'` vey
 Görünüm yalnız `status` ve `authenticated` değerlerini alır. Kişiyi eşleştirmek için `auth.identity` değerini okuyun. Bu değer yalnız sağlayıcı adresini (`issuer`) ve kalıcı kullanıcı numarasını (`subject`) taşır. Uygulama yetkisini sunucuda ayrıca denetleyin.
 
 Çıkış yalnız bu cihazın oturumunu kapatır. `auth.logout()` önce yerel oturumu geçersiz kılar. Sonra Keycloak çıkışını kayıtlı dönüş adresiyle tamamlar. Korunan sayfayı `new ProtectedPage(auth, yukle)` ile açın. Oturum kapanınca sayfa içeriği silinir. Eski oturumla gelen geç yanıt gösterilmez.
+
+## Google ile giriş
+
+Keycloak ayarında `google` adlı bir dış kimlik sağlayıcısı vardır.
+İstemciyi kurarken izinli sağlayıcıları verin: `new Idpass(adapter, {returnTo, providers: ['google']})`.
+Google girişini `auth.loginWith('google')` ile başlatın. Listede olmayan sağlayıcı reddedilir.
+Dönüşte Keycloak, belirtece `identity_provider` değerini ekler.
+İstemci bu değeri izinli listeyle karşılaştırır. Değer eşleşmezse oturum açılmaz.
+Eşleşirse `auth.identity` değeri `issuer`, `subject` ve `provider` bilgilerini taşır.
+Kaydı `issuer` ve `subject` ile eşleştirin. Aynı Google hesabı her girişte aynı `subject` değerini alır.
+
+Keycloak, her yeni Google hesabı için tek bir hesap açar.
+Aynı e-posta adresiyle başka bir hesap varsa Keycloak hesapları birleştirmez. Giriş durur.
+Google istemci numarasını `IDPASS_GOOGLE_CLIENT_ID` ortam değişkeni verir.
+Gizli anahtarı Keycloak kasasında `idpass_google_client_secret` adıyla tutun. Anahtarı depoya yazmayın.
