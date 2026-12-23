@@ -399,6 +399,7 @@ export class Idpass {
   #identity = null
   #profile
   #session = 0
+  #adminRole
   #app
   #appState
   #disclosure
@@ -411,7 +412,7 @@ export class Idpass {
   #errorCode
   #identityProviders
 
-  constructor(client, {returnTo, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, identityProviders, profile, location, history, scopes, theme, tokens, app}) {
+  constructor(client, {returnTo, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, identityProviders, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin'}) {
     if (theme !== undefined || tokens !== undefined) {
       throw new TypeError('Tema yapılandırması durumdan ayrı verilmelidir')
     }
@@ -422,6 +423,8 @@ export class Idpass {
     if (navigate !== undefined && typeof navigate !== 'function') {
       throw new TypeError('Geçersiz yönlendirici')
     }
+    if (typeof adminRole !== 'string' || adminRole === '') throw new TypeError('Geçersiz yönetici rolü')
+    this.#adminRole = adminRole
     parseProfilePermissions(profile)
     if (identityProviders !== undefined && typeof identityProviders !== 'function') {
       throw new TypeError('Geçersiz sağlayıcı kaynağı')
@@ -631,9 +634,27 @@ export class Idpass {
     return Object.freeze(claims)
   }
 
+  // Login and app permission are separate checks. An admin token counts only after
+  // Keycloak reports both the password and the authenticator app code (RFC 8176 amr).
+  // Linking the app runs as a required action and does not add "otp", so that sign-in
+  // is refused and the next one must enter the password and a fresh code.
+  #secondFactorMet(access) {
+    const roles = access.realm_access?.roles
+    if (!Array.isArray(roles) || !roles.includes(this.#adminRole)) return true
+    const amr = Array.isArray(access.amr) ? access.amr : []
+    return amr.includes('pwd') && amr.includes('otp')
+  }
+
   #settle(fallback) {
     if (this.#closed) return
     const identity = this.#verified()
+    if (identity && !this.#secondFactorMet(this.#client.tokenParsed)) {
+      this.#reauth = true
+      this.#identity = null
+      try { this.#client.clearToken?.() } catch {}
+      this.#publish('rejected')
+      return
+    }
     if (identity && this.#client.tokenParsed.email_verified !== true && !this.#disclosure.emailOptional) {
       this.#publish('unverified')
       return

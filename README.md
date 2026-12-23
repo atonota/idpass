@@ -355,3 +355,13 @@ await auth.acceptReturn(gelenAdres)
 ```
 
 `acceptReturn` yalnız bu uygulamanın bağlantısını ve bekleyen girişi kabul eder. Başka uygulamanın yolu, farklı durum değeri veya ikinci kullanım "Yanlış uygulama dönüşü" hatası verir. Kabul edilen adres `resume` ile uygulamanın web katmanına yüklenir. Kodun takası keycloak-js içinde PKCE ile yapılır.
+## Yönetici için ikinci doğrulama
+
+Keycloak yöneticiden parola ve doğrulama uygulaması kodu ister. Yönetici, `idpass-admin` rolü olan kullanıcıdır.
+`keycloak.json` bu kuralı `idpass browser` giriş akışıyla kurar. Normal kullanıcının giriş yöntemi değişmez.
+Yöneticinin uygulaması bağlı değilse Keycloak önce uygulamayı bağlatır. Bu ilk giriş uygulamayı açmaz.
+Yönetici sonra yeniden giriş yapar. Keycloak bu girişte parolayı ve yeni bir kodu ister.
+Hatalı kod girilirse Keycloak oturum açmaz.
+İstemci de yönetici belirtecini ayrıca denetler. Belirteçteki `amr` değerinde `pwd` ve `otp` birlikte olmalıdır.
+Biri eksikse istemci belirteci siler. Durum `rejected` olur ve sonraki giriş parolayı yeniden ister.
+Rol adı farklıysa kurucuya `adminRole: 'rol-adi'` seçeneğini verin.
