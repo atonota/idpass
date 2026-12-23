@@ -1026,6 +1026,17 @@ Sunucu yalnız bu hesabın `LOGIN` olaylarını döndürür. Adresteki `user` de
 Her kayıtta yalnız zaman ve kısa cihaz adı bulunur. Örneğin "23 Aralık 2026 Çarşamba 14:05" ve "Chrome, Windows".
 IP adresi, oturum numarası ve anahtar yanıtta yer almaz.
 
+## Kurum yöneticisinin yetki süresi
+
+Kurum yöneticisinin yetkisi belli bir anda biter.
+Bitiş anı Keycloak kullanıcı kaydındaki `idpassOrgAdminUntil` alanında durur.
+Bu alanı yalnız Keycloak yöneticisi görür ve değiştirir.
+Değeri UTC saatiyle yazın. Örnek: `2026-12-31T17:00:00Z`.
+`OrganizationConnections` her yönetim çağrısında bu alanı yeniden okur.
+Süre dolunca sunucu 403 yanıtı verir. Yanıt "Yönetici yetkisinin süresi doldu" der.
+Bu kural, süre dolmadan açılan eski oturum için de geçerlidir.
+Alan yoksa ya da değeri bozuksa yöneticinin yetkisi yoktur.
+
 ## Kurum giriş geçmişi
 
 Kurum denetçisi kendi kurumunun girişlerini görebilir. Bu iş de sunucuda çalışır.
