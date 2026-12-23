@@ -36,6 +36,7 @@
     "./keys": "./keys.mjs",
     "./login-limit": "./login-limit.mjs",
     "./mailqueue": "./mailqueue.mjs",
-    "./refresh-rate": "./refresh-rate.mjs"
+    "./refresh-rate": "./refresh-rate.mjs",
+    "./group-roles": "./group-roles.mjs"
   }
 }

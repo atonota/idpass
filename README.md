@@ -626,6 +626,18 @@ Keycloak aynı bildirimi yeniden gönderebilir. Dinleyici yine tek olay alır.
 Olay yalnız `type`, `issuer`, `subject` ve `session` değerlerini taşır. Belirteç olaya girmez.
 Aktarıcı uygulamanın oturum deposuna yazmaz. Oturumu dinleyicide uygulama kendisi kapatır.
 
+Aktarıcı her bildirimin sonucunu uygulama ve oturumla birlikte saklar.
+Dinleyici işini bitirince uygulama yanıt vermiş sayılır.
+Aktarıcı her uygulamanın yanıtını en çok `answerTimeout` milisaniye bekler. Varsayılan süre 10000'dir.
+Bir uygulama bu sürede yanıt vermezse `receive` "Çıkış bildirimine yanıt bekleniyor" hatası verir.
+Bu durumda Keycloak'a başarılı yanıt dönmeyin. Çıkış henüz tamamlanmadı.
+Yanıt vermeyen uygulamaları `relay.pending()` listeler.
+Yanıt veren uygulamaları `relay.completed()` listeler.
+Bütün sonuçları `relay.deliveries()` listeler.
+Her kayıt `clientId`, `subject`, `session` ve `status` değerlerini taşır.
+`status` değeri `pending`, `completed` veya `failed` olur.
+Yanıtsız uygulama, yanıt verene kadar tamamlananlar listesine girmez.
+
 Uygulama olayı tarayıcıya iletebilir. Bu durumda olayı `auth.receive(olay)` ile verin.
 İstemci olayı yalnız kendi oturumuna aitse uygular.
 Oturumu olaydaki `session` değeri belirler. Bu değer belirteçteki `sid` değeridir.
@@ -643,7 +655,7 @@ Yanıt veren uygulama onaylı diye kaydedilir.
 1. Aktarıcıyı `new LogoutRelay({issuer, verify, store, authorize})` ile oluşturun.
 2. `store` için kendi deponuzu verin. Vermezseniz `MemoryLogoutStore` kullanılır.
 3. `authorize(istek)` işlevi yöneticinin yetkisini denetler. İzin için `true` dönmelidir.
-4. Bekleyenleri `await relay.pending()` ile listeleyin.
+4. Başarısız bildirimleri `await relay.pendingResends()` ile listeleyin.
 5. Yönetici `await relay.resend({id, clientId})` ile bildirimi yeniden gönderir.
 
 `id` değeri bildirimin işlem numarasıdır. Bu değer Keycloak belirtecindeki `jti` değeridir.
@@ -654,9 +666,10 @@ Dinleyici hatasız biterse kayıt onaylı olur ve bekleme biter.
 Yetki yoksa `resend` "Yeniden gönderme yetkisi yok" hatası verir. Hiçbir uygulama bildirim almaz.
 Bekleyen kayıt yoksa `resend` "Bekleyen çıkış bildirimi yok" hatası verir.
 Uygulama yine yanıt vermezse `resend` "Çıkış bildirimi iletilemedi" hatası verir. Kayıt beklemede kalır.
-Kayıt belirteci tutmaz. Yalnız işlem numarası, uygulama, kişi ve oturum numarasını tutar.
+Devam eden gönderimler `relay.pending()` listesinde kalır. Aktarıcı aynı bildirimi eş zamanlı göndermez.
+Kayıt belirteci tutmaz. Her Keycloak alanı kendi kayıtlarını kullanır.
 Aktarıcı kendiliğinden yeniden göndermez. Yeniden gönderimi yönetici başlatır.
-Kendi deponuz `get(id, clientId)`, `save(kayıt)` ve `list()` işlevlerini taşımalıdır.
+Kendi deponuz `get(issuer, id, clientId)`, `save(kayıt)` ve `list()` işlevlerini taşımalıdır.
 ## Telefon numarası doğrulaması
 
 Telefon doğrulamasını uygulama sunucusunda yapın. Tarayıcıda kod üretmeyin.

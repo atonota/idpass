@@ -66,7 +66,7 @@ async function oneConfirmedOnePending() {
 test('id-26.test.mjs#bir: bekleyen hedef aynı işlem numarasıyla yeniden alır ve bekleme biter', async () => {
   const {store, relay, shop} = await oneConfirmedOnePending()
   assert.equal(shop.access('sid-26'), true)
-  assert.deepEqual((await relay.pending()).map(item => item.clientId), ['shop'])
+  assert.deepEqual((await relay.pendingResends()).map(item => item.clientId), ['shop'])
 
   // A request without the admin credential changes nothing.
   for (const request of [{id: 'notice-26'}, {id: 'notice-26', credential: 'user'}, undefined]) {
@@ -87,7 +87,7 @@ test('id-26.test.mjs#bir: bekleyen hedef aynı işlem numarasıyla yeniden alır
 
   // The old session cannot reach the shop any more and nothing waits.
   assert.equal(shop.access('sid-26'), false)
-  assert.deepEqual(await relay.pending(), [])
+  assert.deepEqual(await relay.pendingResends(), [])
   assert.equal((await store.list()).every(record => record.status === 'confirmed'), true)
   assert.equal(JSON.stringify(await store.list()).includes('private'), false)
 
@@ -105,7 +105,7 @@ test('id-26.test.mjs#iki: başarılı hedef yeniden gönderimde tekrar bildirim 
   await assert.rejects(relay.resend({id: 'notice-26', credential: 'admin-resend'}),
     {message: 'Çıkış bildirimi iletilemedi'})
   assert.equal(portal.received.length, 1)
-  assert.deepEqual((await relay.pending()).map(item => item.clientId), ['shop'])
+  assert.deepEqual((await relay.pendingResends()).map(item => item.clientId), ['shop'])
 
   // Asking for the portal by name sends nothing.
   await assert.rejects(relay.resend({id: 'notice-26', clientId: 'portal', credential: 'admin-resend'}),
@@ -120,4 +120,56 @@ test('id-26.test.mjs#iki: başarılı hedef yeniden gönderimde tekrar bildirim 
   assert.equal(portal.received.length, 1)
   assert.equal(shop.received.length, 3)
   assert.equal(shop.access('sid-26'), false)
+})
+
+test('Yanıt gecikince yeniden gönderim ikinci bir çıkış başlatmaz', async () => {
+  const keys = provider()
+  const relay = new LogoutRelay({issuer, verify: keys.verify, authorize, answerTimeout: 10})
+  const answer = Promise.withResolvers()
+  let calls = 0
+  relay.register('shop', () => { calls++; return answer.promise })
+  const token = keys.sign({
+    iss: issuer, aud: 'shop', sub: 'user-26', sid: 'sid-26', jti: 'notice-26',
+    iat: Math.floor(Date.now() / 1000), events: {[event]: {}},
+  })
+  const timeout = setTimeout(answer.resolve, 2000)
+  try {
+    await assert.rejects(relay.receive(token), /yanıt bekleniyor/)
+    await assert.rejects(relay.resend({id: 'notice-26', credential: 'admin-resend'}), /bildirimi yok/)
+    assert.equal(relay.pending().length, 1)
+    assert.deepEqual(await relay.pendingResends(), [])
+    answer.resolve()
+    assert.equal(await relay.receive(token), true)
+    assert.deepEqual(await relay.pendingResends(), [])
+    assert.equal(calls, 1)
+  } finally {
+    clearTimeout(timeout)
+    answer.resolve()
+  }
+})
+
+test('Ortak depoda aynı bildirim numarası başka bir alana ait olabilir', async () => {
+  const {store} = await oneConfirmedOnePending()
+  const other = issuer + '-other'
+  const keys = provider()
+  const relay = new LogoutRelay({issuer: other, verify: keys.verify, store, authorize})
+  const shop = application('other')
+  relay.register('shop', shop.listener)
+  assert.deepEqual(await relay.pendingResends(), [])
+  await assert.rejects(relay.resend({id: 'notice-26', credential: 'admin-resend'}), /bildirimi yok/)
+  const token = keys.sign({
+    iss: other, aud: 'shop', sub: 'other', sid: 'other', jti: 'notice-26',
+    iat: Math.floor(Date.now() / 1000), events: {[event]: {}},
+  })
+  await relay.receive(token)
+  assert.equal(shop.received.length, 1)
+  assert.equal(store.get(issuer, 'notice-26', 'shop').status, 'pending')
+})
+
+test('Yetki kontrolü sırasında hedef değiştirilemez', async () => {
+  const {relay} = await oneConfirmedOnePending()
+  const request = {id: 'notice-26', clientId: 'portal', credential: 'admin-resend'}
+  const attempt = relay.resend(request)
+  request.clientId = 'shop'
+  await assert.rejects(attempt, /bildirimi yok/)
 })
