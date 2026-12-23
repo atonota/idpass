@@ -9,6 +9,7 @@ export class Idpass {
   #returnTo
   #registration
   #locale
+  #session = 0
 
   constructor(client, {returnTo, registration = true, locale}) {
     const url = new URL(returnTo)
@@ -39,6 +40,7 @@ export class Idpass {
 
   #publish(status) {
     if (this.#closed) return
+    if (status !== 'authenticated' && status !== 'refresh') this.#session++
     this.#state = Object.freeze({status, authenticated: status === 'authenticated'})
     for (const listener of [...this.#listeners]) listener(this.#state)
   }
@@ -92,12 +94,72 @@ export class Idpass {
     if (!this.#registration) return Promise.reject(new Error('Kayıt kapalı'))
     return this.#run('register', () => this.#client.register(this.#entryOptions()))
   }
-  logout() { return this.#run('logout', () => this.#client.logout({redirectUri: this.#returnTo})) }
+  // Ends only this device's Keycloak session via the registered post-logout address.
+  logout() {
+    return this.#run('logout', async () => {
+      this.#session++
+      try {
+        await this.#client.logout({redirectUri: this.#returnTo})
+      } finally {
+        this.#client.clearToken?.()
+      }
+    })
+  }
+
+  // Opaque marker for the current sign-in. It changes when the session ends.
+  ticket() { return this.state.authenticated ? this.#session : undefined }
+  isCurrent(ticket) { return ticket !== undefined && this.ticket() === ticket }
   refresh() { return this.#run('refresh', () => this.#client.updateToken(30)) }
   close() {
     this.#closed = true
     this.#state = Object.freeze({status: 'closed', authenticated: false})
     this.#listeners.clear()
     for (const key of ['onAuthLogout','onAuthRefreshError','onTokenExpired']) this.#client[key] = undefined
+  }
+}
+
+// Holds a protected page's content only while the session that loaded it is live.
+export class ProtectedPage {
+  #auth
+  #load
+  #content = null
+  #listeners = new Set()
+
+  constructor(auth, load) {
+    this.#auth = auth
+    this.#load = load
+    auth.subscribe(state => { if (!state.authenticated) this.clear() })
+  }
+
+  get content() { return this.#content }
+
+  subscribe(listener) {
+    this.#listeners.add(listener)
+    listener(this.#content)
+    return () => this.#listeners.delete(listener)
+  }
+
+  clear() {
+    if (this.#content === null) return
+    this.#content = null
+    for (const listener of [...this.#listeners]) listener(null)
+  }
+
+  async open() {
+    await this.#auth.start()
+    const ticket = this.#auth.ticket()
+    if (ticket === undefined) {
+      this.clear()
+      await this.#auth.login()
+      return null
+    }
+    const content = await this.#load()
+    if (!this.#auth.isCurrent(ticket)) {
+      this.clear()
+      return null
+    }
+    this.#content = content
+    for (const listener of [...this.#listeners]) listener(content)
+    return content
   }
 }
