@@ -4,6 +4,7 @@ import {fromFrappe} from '@atonota/idpass/frappe'
 
 for (const [label, lang, expected] of [
   ['Frappe language reaches both actions', 'en_GB', 'en'],
+  ['missing preference leaves language to Keycloak', undefined, undefined],
   ['unknown language uses Turkish', 'fr-FR', 'tr'],
   ['invalid language cannot set redirect or session', 'en#x', 'tr'],
 ]) {
