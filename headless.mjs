@@ -1,3 +1,6 @@
+// Keycloak's application-initiated action that registers a passkey. The private key stays on the device.
+const PASSKEY_ACTION = 'webauthn-register-passwordless'
+
 // The caller owns a dedicated Keycloak adapter. Secrets never enter the view model.
 export class Idpass {
   #client
@@ -15,8 +18,11 @@ export class Idpass {
   #signedOut = false
   #identity = null
   #session = 0
+  #fetch
+  #actionStatus = null
+  #passkey = Object.freeze({status: 'idle'})
 
-  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate}) {
+  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate, fetch}) {
     const url = new URL(returnTo)
     if (url.username || url.password || url.hash || url.search ||
         !(url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === 'localhost'))) {
@@ -25,6 +31,10 @@ export class Idpass {
     if (navigate !== undefined && typeof navigate !== 'function') {
       throw new TypeError('Geçersiz yönlendirici')
     }
+    if (fetch !== undefined && typeof fetch !== 'function') {
+      throw new TypeError('Geçersiz istek işlevi')
+    }
+    this.#fetch = fetch
     this.#client = client
     this.#returnTo = url.href
     this.#registration = registration
@@ -37,7 +47,14 @@ export class Idpass {
     client.onAuthLogout = () => this.#publish('guest')
     client.onAuthRefreshError = () => this.#expire()
     client.onTokenExpired = () => this.#publish('expired')
+    // keycloak-js reports kc_action_status when Keycloak returns from the action.
+    client.onActionUpdate = (status, action) => {
+      if (action === PASSKEY_ACTION && ['success', 'cancelled', 'error'].includes(status)) this.#actionStatus = status
+    }
   }
+
+  // Result of the last passkey registration. Only a registered key carries its device label.
+  get passkey() { return this.#passkey }
 
   get state() { return this.#state }
 
@@ -110,8 +127,9 @@ export class Idpass {
     this.#init ??= Promise.resolve().then(() => {
       if (this.#closed) return false
       return this.#client.init({flow: 'standard', pkceMethod: 'S256', redirectUri: this.#returnTo})
-    }).then(() => {
+    }).then(async () => {
       this.#settle('guest')
+      await this.#finishPasskey()
       return this.state
     }).catch(() => {
       this.#publish('error')
@@ -135,7 +153,7 @@ export class Idpass {
     const promise = this.start().then(async () => {
       if (this.#closed) return this.state
       if (this.#pending?.promise !== promise) throw new Error('Oturum değişti')
-      const renewal = action === 'refresh' || action === 'authorize'
+      const renewal = action === 'refresh' || action === 'authorize' || action === 'registerPasskey'
       const generation = this.#session
       if (!renewal) this.#publish(action)
       if (this.#closed) return this.state
@@ -157,6 +175,7 @@ export class Idpass {
           this.#expire()
           throw new Error('Yeniden giriş gerekli')
         }
+        if (action === 'registerPasskey') throw new Error('Geçiş anahtarı kaydedilemedi')
         this.#publish('error')
         throw new Error('Kimlik işlemi tamamlanamadı')
       }
@@ -226,6 +245,60 @@ export class Idpass {
       await navigate(target)
     })
   }
+  // Keycloak runs the registration for the signed-in account. The app never sees key material.
+  registerPasskey() {
+    if (!this.state.authenticated || this.#reauth || this.#signedOut) return Promise.reject(new Error('Giriş gerekli'))
+    return this.#run('registerPasskey', async () => {
+      this.#actionStatus = null
+      await this.#client.login({...this.#baseOptions(), action: PASSKEY_ACTION})
+    }).then(async () => {
+      await this.#finishPasskey()
+      return this.#passkey
+    })
+  }
+
+  // The account's passkeys as Keycloak lists them: device label and creation time only.
+  async listPasskeys() {
+    if (!this.state.authenticated) throw new Error('Giriş gerekli')
+    const client = this.#client
+    const base = typeof client.authServerUrl === 'string' ? client.authServerUrl.replace(/\/+$/, '') : ''
+    const fetcher = this.#fetch ?? globalThis.fetch
+    if (!base || typeof fetcher !== 'function' || typeof client.token !== 'string') throw new Error('Anahtar listesi alınamadı')
+    const url = base + '/realms/' + encodeURIComponent(client.realm) +
+      '/account/credentials?type=' + PASSKEY_ACTION + '&user-credentials=true'
+    const response = await fetcher(url, {headers: {Authorization: 'Bearer ' + client.token, Accept: 'application/json'}})
+    if (!response?.ok) throw new Error('Anahtar listesi alınamadı')
+    const body = await response.json()
+    const keys = []
+    for (const group of Array.isArray(body) ? body : []) {
+      if (group?.type !== PASSKEY_ACTION) continue
+      for (const meta of Array.isArray(group.userCredentialMetadatas) ? group.userCredentialMetadatas : []) {
+        const credential = meta?.credential
+        const label = typeof credential?.userLabel === 'string' ? credential.userLabel.trim().slice(0, 100) : ''
+        if (!label) continue
+        keys.push(Object.freeze({label, created: Number.isFinite(credential.createdDate) ? credential.createdDate : 0}))
+      }
+    }
+    return Object.freeze(keys.sort((a, b) => a.created - b.created))
+  }
+
+  // Reads the action result once. A success without a listed, labelled key counts as an error.
+  async #finishPasskey() {
+    const status = this.#actionStatus
+    this.#actionStatus = null
+    if (!status || this.#closed) return
+    if (status === 'cancelled') return this.#setPasskey({status: 'cancelled'})
+    if (status !== 'success' || !this.state.authenticated) return this.#setPasskey({status: 'error'})
+    try {
+      const newest = (await this.listPasskeys()).at(-1)
+      this.#setPasskey(newest ? {status: 'registered', label: newest.label} : {status: 'error'})
+    } catch {
+      this.#setPasskey({status: 'error'})
+    }
+  }
+
+  #setPasskey(result) { if (!this.#closed) this.#passkey = Object.freeze(result) }
+
   refresh() { return this.#renew('refresh', 30) }
   // Call before every protected action. The forced refresh lets Keycloak check and reset its idle limit.
   authorize() {
@@ -261,7 +334,7 @@ export class Idpass {
     this.#state = Object.freeze({status: 'closed', authenticated: false})
     const listeners = [...this.#listeners]
     this.#listeners.clear()
-    for (const key of ['onAuthLogout','onAuthRefreshError','onTokenExpired']) this.#client[key] = undefined
+    for (const key of ['onAuthLogout','onAuthRefreshError','onTokenExpired','onActionUpdate']) this.#client[key] = undefined
     for (const listener of listeners) listener(this.#state)
   }
 }
