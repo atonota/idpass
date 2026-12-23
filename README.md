@@ -40,6 +40,16 @@ Ana paket `document`, `window` ve `location` nesnelerini okumaz. Bu yüzden pake
 Tarayıcıyı yönlendirme işini sağlayıcılar yapar. Keycloak bağdaştırıcısı giriş ve kayıt sayfasına yönlendirir.
 Parola sıfırlama sayfası için `navigate` seçeneğini verin. Tarayıcıda `@atonota/idpass/browser` yolundaki `BrowserNavigator` sınıfını kullanın.
 Yönlendirme desteği yoksa işlem durumu değiştirmez. İşlem `IDPASS_NO_REDIRECT` kodlu, açıklamalı bir hata döner.
+## Dış kimlik sağlayıcıları
+
+Uygulama, sağlayıcı listesini Keycloak bağdaştırıcısından ayrı okur. Örneğin liste uygulamanın kendi sunucusundan gelir.
+Listeyi okuyan işlevi `identityProviders` seçeneğiyle verin.
+`await auth.identityProviders()` yalnız etkin ve giriş ekranında gizlenmemiş sağlayıcıları döndürür.
+Her seçenekte yalnız `label` ve `action` alanı bulunur. Örneğin `{label: 'Google', action: 'idp:google'}` döner.
+Kullanıcı bir seçeneği seçince `auth.loginWith(action)` çağırın.
+İstemci tarayıcıyı Keycloak sayfasına yönlendirir. Keycloak kullanıcıyı seçilen sağlayıcıya gönderir.
+Sağlayıcı kapalıysa ya da listede yoksa çağrı "Sağlayıcı kullanılamıyor" hatası verir.
+İstemci parola almaz.
 
 ## E-posta doğrulaması
 
