@@ -923,3 +923,29 @@ Bir uygulamanın sınırı dolunca öteki uygulamanın girişi sürer. Sınırı
 İstemci bekleme bilgisini iki yerde verir. Durumdaki `retryAfter` bekleme süresidir ve saniye cinsindendir. `retryAt` girişin yeniden açılacağı andır. Reddedilen sözün hatasında da `retryAfter` bulunur. Süre bitince durum `guest` olur.
 
 Sayaç yalnız zaman bilgisini tarayıcı deposunda tutar. Hesap, parola ve oturum anahtarı sayaca girmez. Bu sayaç tarayıcıdaki bir sınırdır. Sunucu tarafı sınır için ayrı Keycloak ayarı gerekir.
+## E-posta kuyruğu
+
+Keycloak postayı doğrudan posta sunucusuna gönderir. Posta sunucusu kapalıysa ileti bekler.
+Bekleyen iletideki bağlantının süresi dolabilir. `MailRelay` bu iletiyi kişiye göndermez.
+
+1. Aktarıcıyı Keycloak ile aynı özel ağda çalıştırın.
+2. Keycloak ayarında `smtpServer.host` değerine aktarıcının adını yazın.
+3. Aktarıcıya gerçek posta sunucusunu `SmtpMailer` ile verin.
+
+```js
+import {SmtpMailer} from '@atonota/idpass/alerts'
+import {MailQueue, MailRelay} from '@atonota/idpass/mailqueue'
+const transport = new SmtpMailer({host:'posta.ornek.test', port:465, secure:true, from:'no-reply@ornek.test'})
+const relay = new MailRelay({queue: new MailQueue({transport})})
+await relay.listen(1025, '0.0.0.0')
+```
+
+Aktarıcı her gönderimden hemen önce bağlantı süresini yeniden okur.
+Süre Keycloak bağlantısındaki `key` değerinin `exp` alanından gelir.
+Süre dolmadıysa ileti olduğu gibi gider. Örneğin 15 dakikalık bağlantı 10 dakika bekleyince yine gider.
+Süre dolduysa ileti kuyruktan silinir ve gönderilmez.
+Süresi okunamayan bağlantı da gönderilmez. Bağlantısız iletiler her zaman gider.
+Gönderim başarısız olursa ileti kuyrukta kalır. Aktarıcı 60 saniye sonra yeniden dener.
+Aktarıcı ileti gövdesini, bağlantıyı ve anahtarı kayda yazmaz.
+Keycloak bağlantı açılınca süreyi yine kendisi denetler.
+`MailQueue` iletileri bellekte tutar. Aktarıcı yeniden başlarsa bekleyen iletiler silinir.
