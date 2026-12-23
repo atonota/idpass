@@ -154,7 +154,24 @@ test('id-35.test.mjs#dönüş: yönlendirmeden dönüş süresi ölçülür', as
   clock.tick(9000)
   const late = new Idpass({...back, tokenParsed: {...back.tokenParsed, exp: Math.floor(Date.now() / 1000) + 300}},
     {returnTo, clock, timings, storage, loginTimeout: 2000})
-  await late.start()
+  assert.equal((await late.start()).authenticated, false)
   assert.deepEqual(timings.entries.at(-1), {outcome: 'timeout', ms: 9000})
   assert.equal(timings.report().success, 1)
+})
+
+test('Süresi dolan giriş bitmeden aynı istemciyi yeniden kullanma', async () => {
+  const clock = new Clock(), work = Promise.withResolvers()
+  const adapter = {init: async () => false, login: () => work.promise, clearToken() { this.authenticated = false }}
+  const app = new Idpass(adapter, {returnTo, clock, loginTimeout: 2000})
+  const first = app.login()
+  await new Promise(resolve => setImmediate(resolve))
+  clock.tick(3000)
+  await assert.rejects(first)
+  assert.throws(() => new Idpass(adapter, {returnTo}))
+  await assert.rejects(app.login())
+  adapter.authenticated = true
+  work.resolve()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(adapter.authenticated, false)
+  app.close()
 })

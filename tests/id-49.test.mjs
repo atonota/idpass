@@ -16,14 +16,16 @@ function memoryStorage() {
 
 // Keycloak redirects away on login. The next page load finishes the callback in init().
 function leavingProvider(seen) {
-  return {init: async () => false, login: async options => { seen.push(options) }}
+  return {...claims('test'), init: async () => false, login: async options => { seen.push(options) }}
 }
 function returningProvider(sub) {
   const provider = {...claims(sub), init: async () => { provider.authenticated = true; return true }}
   return provider
 }
 
-const options = {returnTo: 'http://localhost:5173/', screens: ['/profile']}
+const {authServerUrl, realm, clientId} = claims('test')
+const key = 'idpass:return:idpass:provider:' + JSON.stringify([authServerUrl, realm, clientId, 'http://localhost:5173/'])
+const options = {location: {href: 'http://localhost:5173/#state=ok&code=callback'}, returnTo: 'http://localhost:5173/', screens: ['/profile']}
 
 test('ID-49-A: kayıtlı profil sayfası girişten sonra yeniden açılır', async () => {
   const storage = memoryStorage(), seen = [], opened = []
@@ -50,7 +52,7 @@ test('ID-49-B: dış alan adı içeren dönüş yalnız başlangıç ekranını 
     const storage = memoryStorage(), opened = []
     const before = new Idpass(leavingProvider([]), {...options, storage})
     await before.login({returnPath})
-    assert.ok(!storage.getItem('idpass:return:http://localhost:5173/').includes('evil'))
+    assert.ok(!storage.getItem(key).includes('evil'))
 
     const after = new Idpass(returningProvider('user-49b'), {...options, storage, route: path => opened.push(path)})
     await after.start()
@@ -59,7 +61,7 @@ test('ID-49-B: dış alan adı içeren dönüş yalnız başlangıç ekranını 
   }
 
   const storage = memoryStorage(), opened = []
-  storage.setItem('idpass:return:http://localhost:5173/', JSON.stringify({transaction: 'x', target: '//evil.example/', expires: Date.now() + 60000}))
+  storage.setItem(key, JSON.stringify({transaction: 'x', target: '//evil.example/', expires: Date.now() + 60000}))
   const tampered = new Idpass(returningProvider('user-49b'), {...options, storage, route: path => opened.push(path)})
   await tampered.start()
   assert.deepEqual(opened, ['/'])
@@ -68,12 +70,22 @@ test('ID-49-B: dış alan adı içeren dönüş yalnız başlangıç ekranını 
 test('ID-49: dönüş kaydı başarısız girişte açılmaz ve süresi dolunca başlangıca döner', async () => {
   const storage = memoryStorage(), opened = []
   await new Idpass(leavingProvider([]), {...options, storage}).login({returnPath: '/profile'})
-  const guest = new Idpass({init: async () => false}, {...options, storage, route: path => opened.push(path)})
+  const guest = new Idpass({...claims('test'), init: async () => false}, {...options, storage, route: path => opened.push(path)})
   await guest.start()
   assert.deepEqual(opened, [])
   assert.equal(storage.size, 0)
 
-  storage.setItem('idpass:return:http://localhost:5173/', JSON.stringify({transaction: 'x', target: '/profile', expires: Date.now() - 1}))
+  storage.setItem(key, JSON.stringify({transaction: 'x', target: '/profile', expires: Date.now() - 1}))
   await new Idpass(returningProvider('user-49c'), {...options, storage, route: path => opened.push(path)}).start()
   assert.deepEqual(opened, ['/'])
+})
+
+test('Olağan sayfa açılışı önceki girişteki ekranı açmaz', async () => {
+  const storage = memoryStorage(), opened = []
+  await new Idpass(leavingProvider([]), {...options, storage}).login({returnPath: '/profile'})
+  const app = new Idpass(returningProvider('member'), {...options, storage,
+    location: {href: options.returnTo}, route: path => opened.push(path)})
+  await app.start()
+  assert.deepEqual(opened, [])
+  assert.equal(storage.size, 0)
 })
