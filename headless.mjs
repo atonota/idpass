@@ -1,4 +1,14 @@
+// The host gave no way to send the browser to Keycloak.
+export class RedirectUnavailable extends Error {
+  constructor() {
+    super('Yönlendirme desteği yok. Keycloak sayfasına gitmek için navigate seçeneğini verin.')
+    this.name = 'RedirectUnavailable'
+    this.code = 'IDPASS_NO_REDIRECT'
+  }
+}
+
 // The caller owns a dedicated Keycloak adapter. Secrets never enter the view model.
+// This module never reads browser globals. Redirects come from the adapter or `navigate`.
 export class Idpass {
   #client
   #listeners = new Set()
@@ -196,7 +206,17 @@ export class Idpass {
     return this.#run(action, () => this.#client.updateToken(minValidity))
   }
 
+  // Fails before any state change when neither the adapter nor the host can redirect.
+  #redirect(method) {
+    if (this.#closed) return Promise.reject(new Error('İstemci kapalı'))
+    if (typeof this.#client[method] === 'function') return null
+    if (method === 'resetPassword' && this.#navigate && typeof this.#client.createLoginUrl === 'function') return null
+    return Promise.reject(new RedirectUnavailable())
+  }
+
   login() {
+    const missing = this.#redirect('login')
+    if (missing) return missing
     return this.#run('login', async () => {
       await this.#client.login(this.#entryOptions())
       if (this.#client.authenticated) this.#reauth = false
@@ -204,26 +224,23 @@ export class Idpass {
   }
   register() {
     if (!this.#registration) return Promise.reject(new Error('Kayıt kapalı'))
+    const missing = this.#redirect('register')
+    if (missing) return missing
     return this.#run('register', () => this.#client.register(this.#entryOptions()))
   }
   resetPassword() {
     if (!this.#resetPassword) return Promise.reject(new Error('Parola sıfırlama kapalı'))
+    const missing = this.#redirect('resetPassword')
+    if (missing) return missing
     return this.#run('resetPassword', async () => {
       const options = this.#baseOptions()
       if (typeof this.#client.resetPassword === 'function') {
         await this.#client.resetPassword(options)
         return
       }
-      if (typeof this.#client.createLoginUrl !== 'function') {
-        throw new Error('Parola sıfırlama desteklenmiyor')
-      }
       const target = this.#forgotCredentialsUrl(await this.#client.createLoginUrl(options))
-      if (this.#closed) return
-      const navigate = this.#navigate ?? (typeof globalThis.location?.assign === 'function'
-        ? url => globalThis.location.assign(url)
-        : undefined)
-      if (!navigate) throw new Error('Yönlendirici bulunamadı')
-      await navigate(target)
+      if (this.#closed || !this.#navigate) return
+      await this.#navigate(target)
     })
   }
   refresh() { return this.#renew('refresh', 30) }
