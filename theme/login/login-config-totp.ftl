@@ -1,7 +1,8 @@
 <#--
   ATONOTA: Kaynak Keycloak 26.8.2, keycloak.v2/login/login-config-totp.ftl.
-  Tek fark: iki etiketin "for" değeri kendi giriş alanını gösterir ("totp" ve "userLabel").
+  Fark 1: iki etiketin "for" değeri kendi giriş alanını gösterir ("totp" ve "userLabel").
   Temel şablonda etiketler var olmayan bir kimliği gösterir. Ekran okuyucu alanın adını okuyamaz.
+  Fark 2: kod alanı dir="ltr" taşır. Sağdan sola dilde de haneler soldan sağa durur (ID-71).
 -->
 <#import "template.ftl" as layout>
 <#import "field.ftl" as field>
@@ -68,7 +69,7 @@
                     </label>
                 </div>
                 <div class="${properties.kcInputClass!} <#if messagesPerField.existsError('totp')>at-m-error</#if>">
-                    <input type="text" required id="totp" name="totp" autocomplete="one-time-code"
+                    <input type="text" required id="totp" name="totp" autocomplete="one-time-code" dir="ltr"
                            aria-invalid="<#if messagesPerField.existsError('totp')>true</#if>"
                            <#if messagesPerField.existsError('totp')>aria-describedby="input-error-otp-code"</#if>
                            inputmode="numeric"

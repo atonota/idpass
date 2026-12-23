@@ -22,8 +22,7 @@ const adapter = new Keycloak({url:'http://localhost:8080', realm:'idpass-local',
 const auth = new Idpass(adapter, {returnTo:'http://localhost:5173/', navigate: new BrowserNavigator().navigate})
 const unsubscribe = auth.subscribe(state => console.log(state.status))
 await auth.start()
-// auth.login(), auth.register(), auth.resetPassword(), auth.account(), auth.refresh(), auth.logout()
-// auth.login(), auth.register(), auth.switchAccount(), auth.resetPassword(), auth.refresh(), auth.logout()
+// auth.login(), auth.register(), auth.switchAccount(), auth.resetPassword(), auth.changeEmail(), auth.account(), auth.refresh(), auth.logout()
 // Korunan her işlemden önce: await auth.authorize()
 // unsubscribe(), auth.close()
 ```
@@ -68,6 +67,9 @@ Her seçenekte yalnız `label` ve `action` alanı bulunur. Örneğin `{label: 'G
 Kullanıcı bir seçeneği seçince `auth.loginWith(action)` çağırın.
 İstemci tarayıcıyı Keycloak sayfasına yönlendirir. Keycloak kullanıcıyı seçilen sağlayıcıya gönderir.
 Sağlayıcı kapalıysa ya da listede yoksa çağrı "Sağlayıcı kullanılamıyor" hatası verir.
+İstemci listeyi her çağrıda yeniden okur. Bu yüzden eski yer imi kapalı sağlayıcıyı açamaz.
+Aynı sağlayıcı listede bir kez kapalı görünürse istemci onu kapalı sayar.
+Liste okunamazsa çağrı hata verir. Bu durumda hiçbir sağlayıcı çağrılmaz.
 İstemci parola almaz.
 ## Dönüş adresi
 
@@ -80,6 +82,16 @@ Keycloak girişten sonra adrese tek kullanımlık değerler ekler. Örneğin yet
 Görsel değerleri kimlik durumundan ayrı olarak `ThemeConfig` veya `ThemeCatalog` ile tanımlayın.
 `auth.view(...)` (veya `new AuthView(auth, ...)`) aynı giriş durumunu açık ve koyu temalarda aynı eylemlerle (`view.actions`) sunar.
 `view.setTheme('dark')` yalnızca görsel temayı günceller; `auth.state` değişmez ve süren giriş süreci sıfırlanmaz.
+## Sekmeler arası çıkış
+
+Kullanıcı bir sekmede çıkış yapınca istemci öteki sekmelere haber verir.
+Aynı uygulamanın açık sekmeleri de misafir durumuna döner.
+Kanal adı sağlayıcı adresinden, Keycloak realm adından ve istemci kimliğinden oluşur.
+Bu yüzden başka bir istemcinin çıkışı sizin oturumunuzu kapatmaz.
+Mesaj yalnız durum bilgisini taşır. Örneğin `{type:'idpass:state', status:'guest'}` gönderilir.
+Mesajda jeton, kullanıcı numarası veya adres bulunmaz.
+Tarayıcıda kanal kendiliğinden açılır. Kanalı kapatmak için `tabs:false` verin.
+Tarayıcı dışında kanal için `tabs: name => new BroadcastChannel(name)` verin.
 
 ## E-posta doğrulaması
 
@@ -88,6 +100,22 @@ Bağlantı 15 dakika geçerlidir. Süresi biten bağlantı hesabı doğrulamaz.
 Jetonda `email_verified` değeri doğru değilse istemci erişimi açmaz. Bu durumda durum `unverified` olur.
 E-posta isteğe bağlıysa bu kural değişir. Ayrıntı "Uygulamaya verilen bilgiler" bölümündedir.
 `unverified` durumunda kullanıcıyı yeniden `auth.login()` ile Keycloak sayfasına gönderin.
+
+### Doğrulama e-postasını yeniden gönderme
+
+Doğrulama iletisi gelmezse kullanıcı yeni ileti isteyebilir.
+Bu seçenek yalnız `unverified` durumunda vardır.
+`auth.verificationWait()` kalan bekleme süresini saniye olarak verir.
+Değer `0` ise yeniden gönderme düğmesini açın.
+Düğmeye basılınca `auth.resendVerification()` çağırın.
+İstemci kullanıcıyı Keycloak doğrulama sayfasına gönderir. Keycloak iletiyi yalnız hesabın kayıtlı adresine yollar.
+İstemci adres almaz ve adresi değiştirmez.
+İki istek arasında 60 saniye bekleme vardır. Bu süre `keycloak.json` dosyasındaki `emailResendCooldownSeconds` ayarıdır.
+Bekleme bitmeden yapılan çağrı yeni ileti oluşturmaz. Çağrı "Yeniden göndermek için bekleyin" hatası verir.
+Hatanın `retryAfter` alanı kalan saniyeyi taşır. Bu süreyi kullanıcıya gösterin.
+Keycloak da aynı süreyi sunucuda uygular. Sayfa yenilense bile ikinci ileti oluşmaz.
+Keycloak sayfası bu durumda kalan süreyi Türkçe yazar.
+Ayarı değiştirirseniz istemcide `verificationCooldown` seçeneğini aynı değere getirin.
 Başlatma başarısız olursa yeni bir sağlayıcı ve istemci oluşturun.
 Aynı sağlayıcıyla açılan istemciler tek başlatma sonucunu paylaşır.
 Keycloak dönüşü yalnız bir kez işler. Sayfa yeniden açılınca yeni oturum oluşmaz.
@@ -101,6 +129,14 @@ Aynı adresle yeni kayıt gelirse Keycloak hesap açmaz.
 
 Oturum 5 dakika boş kalırsa Keycloak oturumu kapatır. Korunan işlemden önce `auth.authorize()` çağırın. Bu çağrı oturumu sunucuda yeniler ve boş kalma süresini sıfırlar. Süre dolduysa çağrı "Yeniden giriş gerekli" hatası verir. O zaman `auth.login()` çağırın. İstemci yeni girişte kullanıcıdan yeniden doğrulama ister. Toplam oturum süresi Keycloak varsayılanında kalır.
 
+## Bağlı cihazlar ve açık oturumlar
+
+Hesap ekranında `auth.sessions()` çağırın. Bu çağrı Keycloak hesap hizmetinden cihaz listesini alır.
+Keycloak kişiyi erişim jetonundan bulur. Bu yüzden liste yalnız giriş yapan hesabın cihazlarını içerir.
+Her cihazda `current` alanı vardır. Bu alan mevcut cihazı gösterir.
+`lastAccess` alanı son etkinlik zamanını milisaniye olarak verir.
+Liste oturum numarası ya da jeton içermez.
+Listeyi `new ProtectedPage(auth, () => auth.sessions())` ile gösterin. Hesap değişince liste ekrandan silinir.
 ## Hatalı giriş sınırı
 
 Keycloak hatalı girişleri her hesap için ayrı sayar. Eşikler `keycloak.json` dosyasındadır.
@@ -132,6 +168,8 @@ Sürüm bilinmiyorsa istemci durumu değiştirmez. Bu durumda `receive` işlevi 
 
 ## Parola sıfırlama
 
+E-posta adresini değiştirmek için `auth.changeEmail()` çağırın. Keycloak önce parolayı yeniden sorar. Sonra yeni adrese bir bağlantı gönderir. Bağlantı açılana kadar eski adres geçerli kalır. Hesap numarası değişmez. `auth.email` yalnız doğrulanmış adresi verir. Arayüz kitaplığı adresi ve parolayı kendisi almaz.
+
 “Parolamı unuttum” eylemi için `auth.resetPassword()` çağırın veya Keycloak giriş ekranındaki bağlantıyı kullanın.
 İstemci e-posta ya da parola almaz; kullanıcıyı Keycloak `forgot-credentials` akışına (`login-reset-password.ftl`) yönlendirir.
 Keycloak kayıtlı ve kayıtsız adres başvurularına aynı yansız yanıtı gösterir.
@@ -139,6 +177,7 @@ Süreli sıfırlama bağlantısı (15 dakika) yalnız kayıtlı adrese gönderil
 Bağlantı tek kullanımlıktır. Kullanıcı yeni parolayı kaydedince Keycloak bağlantıyı geçersiz kılar.
 Aynı bağlantı yeniden açılırsa Keycloak `expiredActionMessage` iletisini gösterir. Eski parola da artık çalışmaz.
 E-posta bağlantının yalnız bir kez kullanılabileceğini söyler (`atResetOnce`).
+Parola yenileme başarıyla tamamlanınca `idpass-session-reset` olay dinleyicisi yalnız ilgili hesabın önceki oturumlarını kapatır. İkinci bir cihazdan korunan sayfa tekrar istendiğinde içerik temizlenir ve istemci yeni giriş (`prompt: 'login'`) ister. Başarısız yenilemeler veya başka hesapların oturumları etkilenmez.
 
 ## Giriş yöntemleri ve dış bağlantılar
 
@@ -185,6 +224,26 @@ Oturum açıksa istemci kullanıcıyı Keycloak hesap ekranına gönderir.
 Hesap ekranındaki geri bağlantı, kayıtlı dönüş adresine götürür.
 Oturum yoksa istemci önce Keycloak giriş ekranını açar.
 Bağlantı başka bir sunucuya giderse istemci bağlantıyı açmaz.
+## Hesabı geçici dondurma
+
+Yönetici bir hesabı yeni girişlere geçici olarak kapatabilir.
+
+```js
+const sonuc = await auth.freezeAccount(kullaniciNumarasi, {
+  confirm: () => window.confirm('Hesap dondurulsun mu?'),
+})
+```
+
+- `kullaniciNumarasi`, Keycloak'taki kalıcı kullanıcı numarasıdır.
+- Uygulama önce `confirm` işleviyle soru sorar.
+- Yönetici işlemi iptal ederse sonuç `cancelled` olur. Bu durumda hesap değişmez.
+- Yönetici onay verirse idpass Keycloak oturumunu yeniler.
+- Sonra Keycloak, yöneticinin `manage-users` yetkisini denetler.
+- Yetki yoksa işlem durur ve hesap değişmez.
+- Yetki varsa Keycloak hesabı kapatır. Sonuç `frozen` olur.
+- Hesap kapanınca kullanıcı yeni giriş yapamaz.
+- Yönetici kendi hesabını donduramaz.
+- Parola Keycloak'ta kalır. idpass parolayı görmez ve saklamaz.
 
 ## Yerel deneme
 
@@ -202,9 +261,14 @@ Türkçe ve İngilizce giriş ve e-posta temaları aynı kuruluşun corecore dep
 
 [Beş aşamadaki bağımsız işler](https://karacaismail.github.io/frappesetup/idpass/)
 
-Giriş ve kayıtta dil seçmek için kurucu seçeneklerine `locale: 'tr-TR'` veya `locale: 'en-GB'` ekleyin. Desteklenmeyen bir değer Türkçeye döner. Dil belirtilmezse seçimi Keycloak yapar.
+Giriş ve kayıtta dil seçmek için kurucu seçeneklerine `locale: 'tr-TR'` `locale: 'en-GB'` veya `locale: 'ar'` ekleyin. Desteklenmeyen bir değer Türkçeye döner. Dil belirtilmezse seçimi Keycloak yapar.
+
+Arapça sağdan sola yazılır. `app.direction` değeri sayfanın yönünü verir: `'rtl'` ya da `'ltr'`. Bu değeri sayfanın `dir` özniteliğine yazın. `app.codeDirection` değeri her dilde `'ltr'` olur. Doğrulama kodu alanına bu değeri verin. Böylece kod haneleri ters çevrilmez.
 
 Hata iletisini `auth.notice` alanından okuyun. Durum `expired` ya da `error` olunca bu alan bir metin taşır. Öteki durumlarda değeri `null` olur. Bilinen Keycloak kodları dil sözlüğüyle eşleşir. Örneğin süresi dolan oturum için "Oturumunuzun süresi doldu. Devam etmek için yeniden giriş yapın." görünür. Bilinmeyen bir kod gelirse genel bir ileti görünür. Sağlayıcının kodu ve teknik ayrıntısı ekrana çıkmaz.
+Giriş ekranındaki tüm alan, düğme ve bağlantılara pozitif `tabindex` kullanılmadan doğal `Tab` sırasıyla ulaşılır. Alan içinden `Enter` veya gönder düğmesinde `Enter`/`Space` ile form gönderilir; boş alan ya da sunucu doğrulama hatasında odak ilgili alanda kalır ve belge başına kaçmaz.
+
+Parola kurtarma e-postası da bu dili kullanır. İstemci kurtarma adresine `kc_locale` değerini ekler. Keycloak bu değeri hesapta kayıtlı eski dilden önce kullanır. E-postadaki bağlantı dile göre değişmez. Bir satırın çevirisi eksikse Keycloak önce Türkçe, sonra İngilizce metni kullanır.
 
 ## Giriş yanıtının doğrulanması
 
@@ -212,6 +276,20 @@ Hata iletisini `auth.notice` alanından okuyun. Durum `expired` ya da `error` ol
 Görünüm yalnız `status` ve `authenticated` değerlerini alır. Kişiyi eşleştirmek için `auth.identity` değerini okuyun. Bu değer yalnız sağlayıcı adresini (`issuer`) ve kalıcı kullanıcı numarasını (`subject`) taşır. Uygulama yetkisini sunucuda ayrıca denetleyin.
 
 Çıkış yalnız bu cihazın oturumunu kapatır. `auth.logout()` önce yerel oturumu geçersiz kılar. Sonra Keycloak çıkışını kayıtlı dönüş adresiyle tamamlar. Korunan sayfayı `new ProtectedPage(auth, yukle)` ile açın. Oturum kapanınca sayfa içeriği silinir. Eski oturumla gelen geç yanıt gösterilmez.
+
+## Başka cihazdaki oturumu kapatma
+
+Kullanıcı kaybolan cihazın oturumunu başka bir cihazdan kapatabilir.
+Önce `await auth.openSessions()` ile açık oturumları listeleyin.
+Listede oturum numarası ve oturum anahtarı yoktur.
+Sonra seçilen öğeyi `await auth.endSession(oturum)` çağrısına verin.
+İstemci seçilen oturumun aynı hesaba ait olduğunu denetler.
+Keycloak listesinde bulunmayan oturum için silme isteği gitmez.
+Yalnız seçilen oturum kapanır. Diğer oturumlar sürer.
+Kapanan cihaz bir sonraki korunan işlemde yeniden giriş ister.
+Bu cihazdan çıkmak için `auth.logout()` kullanın.
+Parola değişikliği zorunlu değildir.
+Testte istek işlevini `fetch` seçeneğiyle verin.
 
 ## Adres değişikliği uyarısı
 
@@ -230,9 +308,14 @@ await notifier.drain(source)
 ## Yeni cihaz girişi uyarısı
 
 Keycloak her girişi `LOGIN` olayı olarak kaydeder. Olaylar 7 gün saklanır.
+Keycloak oturum yenilemesini `REFRESH_TOKEN` olayı olarak kaydeder.
 `@atonota/idpass/alerts` modülü bu olayları sunucuda okur. Modül tarayıcıda çalışmaz.
 Modül tarayıcı bilgisini ve IP adresini birleştirir. Sonra bu değerden bir özet üretir.
 Kişi, sağlayıcı adresi ve kalıcı kullanıcı numarasıyla eşleşir.
+
+Modül her olay için bir sonuç ve bir risk düzeyi verir.
+Yeni cihazdan giriş yüksek risklidir. Bu olayda `risk` değeri `high` olur.
+Bilinen cihaz ve oturum yenilemesi düşük risklidir. Bu olayda `risk` değeri `low` olur.
 
 Modül her olay için şu sonuçlardan birini verir:
 
@@ -242,8 +325,13 @@ Modül her olay için şu sonuçlardan birini verir:
 - Adres doğrulanmamışsa sonuç `unverified` olur. Modül uyarı göndermez.
 - Olayda tarayıcı ve IP bilgisi yoksa sonuç `undefined-device` olur. Modül uyarı göndermez.
 - Olay daha önce işlendiyse sonuç `duplicate` olur. Modül ikinci uyarı göndermez.
+- Olay oturum yenilemesiyse sonuç `routine` olur. Modül uyarı göndermez.
+  Yenileme cihazı öğretmez. Bu yüzden sonraki yeni cihaz girişi yine uyarı verir.
 
-Uyarıda giriş zamanı, tarayıcı ve IP adresi yazar. Uyarıda bağlantı yoktur.
+Her riskli olay en çok bir uyarı üretir.
+Uyarı, kişiden girişi incelemesini ister.
+Uyarıda giriş zamanı ve tarayıcı yazar. Uyarıda bağlantı yoktur.
+IP adresinin yalnız ilk bölümü yazar. Örneğin `198.51.100.23` adresi `198.51.100.x` olarak görünür.
 Parola, doğrulama kodu ve oturum numarası uyarıya ve kayda girmez.
 Gönderim başarısız olursa modül olayı işlenmiş saymaz. Sonraki okumada olay yeniden denenir.
 
@@ -383,3 +471,59 @@ Hatalı kod girilirse Keycloak oturum açmaz.
 İstemci de yönetici belirtecini ayrıca denetler. Belirteçteki `amr` değerinde `pwd` ve `otp` birlikte olmalıdır.
 Biri eksikse istemci belirteci siler. Durum `rejected` olur ve sonraki giriş parolayı yeniden ister.
 Rol adı farklıysa kurucuya `adminRole: 'rol-adi'` seçeneğini verin.
+
+Ekran kapanınca `page.close()` çağırın. Yükleme işlevi `{signal}` alır. `close()` bu sinyali iptal eder. Kapanan ekrana geç gelen sonuç gitmez.
+
+## Uygulamaya göre logo
+
+Giriş sayfası logoyu kayıtlı istemciden seçer. İstemcinin `idpass.brand` özniteliğine bir marka anahtarı yazın. Örneğin `"idpass.brand": "idpass"` yazın.
+Logo dosyası yalnız temadan gelir. Anahtar `theme/login/theme.properties` içindeki `atBrandLogo.<anahtar>` satırından dosyayı bulur.
+Yeni uygulama için SVG dosyasını `theme/login/resources/img/brands/` klasörüne koyun. Sonra `theme.properties` dosyasına bir satır ekleyin.
+Anahtar tanımsızsa sayfa temel işareti gösterir. İstekteki ya da istemcideki logo adresi kullanılmaz. Bu yüzden dışarıdan logo eklenmez.
+
+## Kurtarma kodları
+
+Kullanıcı giriş yaptıktan sonra `auth.recoveryCodes()` çağırın. Bu çağrı Keycloak'un kendi kurtarma kodu sayfasını açar.
+Keycloak 12 kodu bu sayfada yalnız bir kez gösterir. Kodlar uygulamaya ve ekran durumuna gelmez.
+Keycloak kodların yalnız özetini saklar.
+`keycloak.json` içindeki `idpass browser` akışı girişte kurtarma kodunu da kabul eder.
+Keycloak her girişte sıradaki kodu ister. Kod doğruysa Keycloak bu kodu girişte siler.
+Aynı kodla ikinci giriş reddedilir.
+Kullanıcı yeni kodlar üretip kaydederse Keycloak eski kodların hepsini iptal eder.
+Kodları destek görevlisine göstermeyin. İstemcide kodları okuyan bir yol yoktur.
+
+## Giriş geçmişi
+
+Hesap sahibi kendi girişlerini görebilir. Bu iş sunucuda çalışır.
+`@atonota/idpass/history` yolundan `LoginHistory` ve `loginHistoryHandler` alın.
+Sunucu Keycloak olaylarını `view-events` yetkili hizmet hesabıyla okur.
+Tarayıcı kişinin kendi erişim anahtarını `Authorization` başlığıyla gönderir.
+Keycloak bu anahtarı doğrular ve hesap numarasını verir.
+Sunucu yalnız bu hesabın `LOGIN` olaylarını döndürür. Adresteki `user` değeri dikkate alınmaz.
+Her kayıtta yalnız zaman ve kısa cihaz adı bulunur. Örneğin "23 Aralık 2026 Çarşamba 14:05" ve "Chrome, Windows".
+IP adresi, oturum numarası ve anahtar yanıtta yer almaz.
+
+## Tanınan cihazı unutma
+
+Keycloak, açık oturumu olan tarayıcıyı tanır. Bu tarayıcı yeniden girişte parola sormaz.
+Cihaz ekranı için `@atonota/idpass/devices` yolundaki iki sınıfı kullanın.
+`new RecognizedDevices(auth, new KeycloakDevices(adapter))` ile ekranı kurun.
+`await devices.load()` yalnız giriş yapan hesabın cihazlarını getirir.
+`await devices.forget(cihazNo)` o cihazın Keycloak oturumlarını kapatır.
+Sonra o cihazda girişte Keycloak yeniden parola ister. Diğer cihazların kaydı korunur.
+Kullandığınız cihaz için `forget` çağrısı `CURRENT_DEVICE` hatası verir. Bu cihazda çıkış yapın.
+Ekran durumunda oturum numarası ve erişim anahtarı bulunmaz.
+## Doğrulama cihazını değiştirme
+
+Kullanıcı doğrulama uygulamasını yeni bir telefona taşıyabilir.
+
+1. Kullanıcı giriş yapar.
+2. Uygulama eski bağın numarasını Keycloak hesap hizmetinden alır.
+3. Uygulama `auth.changeAuthenticator(eskiNumara)` çağrısını yapar.
+4. Keycloak kendi kurulum sayfasını açar. Kullanıcı yeni cihazdan gelen kodu girer.
+5. Dönüşte uygulama `auth.completeAuthenticatorChange()` çağrısını yapar.
+
+Keycloak yeni cihazı önce doğrular. Kod doğruysa istemci eski bağı Keycloak hesap hizmetinden siler. Bu durumda çağrı `replaced` döner.
+Kod yanlışsa ya da kullanıcı vazgeçerse eski bağ kalır. Bu durumda çağrı `kept` döner.
+Değişiklik başlamadıysa çağrı `none` döner.
+İstemci yalnız eski bağın numarasını oturum deposunda tutar. Gizli anahtar, kod ve oturum anahtarı bu depoya yazılmaz.
