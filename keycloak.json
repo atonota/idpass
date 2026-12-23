@@ -62,13 +62,212 @@
         "subComponents": {},
         "config": {
           "kc.user.profile.config": [
-            "{\"attributes\":[{\"name\":\"username\",\"displayName\":\"${username}\",\"validations\":{\"length\":{\"min\":3,\"max\":255},\"username-prohibited-characters\":{},\"up-username-not-idn-homograph\":{}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"email\",\"displayName\":\"${email}\",\"validations\":{\"email\":{},\"length\":{\"max\":255}},\"required\":{\"roles\":[\"user\"]},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"firstName\",\"displayName\":\"${firstName}\",\"annotations\":{\"autocomplete\":\"given-name\"},\"validations\":{\"length\":{\"max\":255},\"person-name-prohibited-characters\":{}},\"required\":{\"roles\":[\"user\"]},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"lastName\",\"displayName\":\"${lastName}\",\"annotations\":{\"autocomplete\":\"family-name\"},\"validations\":{\"length\":{\"max\":255},\"person-name-prohibited-characters\":{}},\"required\":{\"roles\":[\"user\"]},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"phone_number\",\"displayName\":\"${phoneNumber}\",\"validations\":{\"pattern\":{\"pattern\":\"^\\\\+[1-9][0-9]{7,14}$\",\"error-message\":\"invalidPhoneNumber\"}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\"]},\"multivalued\":false},{\"name\":\"phone_number_verified\",\"displayName\":\"${phoneNumberVerified}\",\"validations\":{\"options\":{\"options\":[\"true\",\"false\"]}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\"]},\"multivalued\":false},{\"name\":\"idp_tenant\",\"displayName\":\"Organization\",\"validations\":{\"length\":{\"max\":64}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\"]},\"multivalued\":false}],\"groups\":[{\"name\":\"user-metadata\",\"displayHeader\":\"User metadata\",\"displayDescription\":\"Attributes, which refer to user metadata\"}]}"
+            "{\"attributes\":[{\"name\":\"username\",\"displayName\":\"${username}\",\"validations\":{\"length\":{\"min\":3,\"max\":255},\"username-prohibited-characters\":{},\"up-username-not-idn-homograph\":{}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"email\",\"displayName\":\"${email}\",\"validations\":{\"email\":{},\"length\":{\"max\":255}},\"required\":{\"roles\":[\"user\"]},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"firstName\",\"displayName\":\"${firstName}\",\"annotations\":{\"autocomplete\":\"given-name\"},\"validations\":{\"length\":{\"max\":255},\"person-name-prohibited-characters\":{}},\"required\":{\"roles\":[\"user\"]},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"lastName\",\"displayName\":\"${lastName}\",\"annotations\":{\"autocomplete\":\"family-name\"},\"validations\":{\"length\":{\"max\":255},\"person-name-prohibited-characters\":{}},\"required\":{\"roles\":[\"user\"]},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\",\"user\"]},\"multivalued\":false},{\"name\":\"phone_number\",\"displayName\":\"${phoneNumber}\",\"validations\":{\"pattern\":{\"pattern\":\"^\\\\+[1-9][0-9]{7,14}$\",\"error-message\":\"invalidPhoneNumber\"}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\"]},\"multivalued\":false},{\"name\":\"phone_number_verified\",\"displayName\":\"${phoneNumberVerified}\",\"validations\":{\"options\":{\"options\":[\"true\",\"false\"]}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\"]},\"multivalued\":false},{\"name\":\"idp_tenant\",\"displayName\":\"Organization\",\"validations\":{\"length\":{\"max\":64}},\"permissions\":{\"view\":[\"admin\",\"user\"],\"edit\":[\"admin\"]},\"multivalued\":false},{\"name\":\"idpassDeletionRequestedAt\",\"displayName\":\"Deletion requested at\",\"validations\":{\"length\":{\"max\":40}},\"permissions\":{\"view\":[\"admin\"],\"edit\":[\"admin\"]},\"multivalued\":false,\"group\":\"user-metadata\"},{\"name\":\"idpassDeletionVerifiedAt\",\"displayName\":\"Deletion verified at\",\"validations\":{\"length\":{\"max\":40}},\"permissions\":{\"view\":[\"admin\"],\"edit\":[\"admin\"]},\"multivalued\":false,\"group\":\"user-metadata\"},{\"name\":\"idpassDeletionCancelBefore\",\"displayName\":\"Deletion cancel before\",\"validations\":{\"length\":{\"max\":40}},\"permissions\":{\"view\":[\"admin\"],\"edit\":[\"admin\"]},\"multivalued\":false,\"group\":\"user-metadata\"},{\"name\":\"idpassDeletionHold\",\"displayName\":\"Deletion hold\",\"validations\":{\"length\":{\"max\":255}},\"permissions\":{\"view\":[\"admin\"],\"edit\":[\"admin\"]},\"multivalued\":false,\"group\":\"user-metadata\"},{\"name\":\"idp_risk\",\"displayName\":\"Risk\",\"validations\":{\"options\":{\"options\":[\"low\",\"high\"]}},\"permissions\":{\"view\":[\"admin\"],\"edit\":[\"admin\"]},\"multivalued\":false}],\"groups\":[{\"name\":\"user-metadata\",\"displayHeader\":\"User metadata\",\"displayDescription\":\"Attributes, which refer to user metadata\"}]}"
+          ]
+        }
+      }
+    ],
+    "org.keycloak.storage.UserStorageProvider": [
+      {
+        "name": "kurum-dizini",
+        "providerId": "ldap",
+        "subComponents": {
+          "org.keycloak.storage.ldap.mappers.LDAPStorageMapper": [
+            {
+              "name": "username",
+              "providerId": "user-attribute-ldap-mapper",
+              "subComponents": {},
+              "config": {
+                "ldap.attribute": [
+                  "uid"
+                ],
+                "user.model.attribute": [
+                  "username"
+                ],
+                "read.only": [
+                  "true"
+                ],
+                "always.read.value.from.ldap": [
+                  "true"
+                ],
+                "is.mandatory.in.ldap": [
+                  "true"
+                ],
+                "is.binary.attribute": [
+                  "false"
+                ]
+              }
+            },
+            {
+              "name": "first name",
+              "providerId": "user-attribute-ldap-mapper",
+              "subComponents": {},
+              "config": {
+                "ldap.attribute": [
+                  "givenName"
+                ],
+                "user.model.attribute": [
+                  "firstName"
+                ],
+                "read.only": [
+                  "true"
+                ],
+                "always.read.value.from.ldap": [
+                  "true"
+                ],
+                "is.mandatory.in.ldap": [
+                  "true"
+                ],
+                "is.binary.attribute": [
+                  "false"
+                ]
+              }
+            },
+            {
+              "name": "last name",
+              "providerId": "user-attribute-ldap-mapper",
+              "subComponents": {},
+              "config": {
+                "ldap.attribute": [
+                  "sn"
+                ],
+                "user.model.attribute": [
+                  "lastName"
+                ],
+                "read.only": [
+                  "true"
+                ],
+                "always.read.value.from.ldap": [
+                  "true"
+                ],
+                "is.mandatory.in.ldap": [
+                  "true"
+                ],
+                "is.binary.attribute": [
+                  "false"
+                ]
+              }
+            },
+            {
+              "name": "email",
+              "providerId": "user-attribute-ldap-mapper",
+              "subComponents": {},
+              "config": {
+                "ldap.attribute": [
+                  "mail"
+                ],
+                "user.model.attribute": [
+                  "email"
+                ],
+                "read.only": [
+                  "true"
+                ],
+                "always.read.value.from.ldap": [
+                  "true"
+                ],
+                "is.mandatory.in.ldap": [
+                  "false"
+                ],
+                "is.binary.attribute": [
+                  "false"
+                ]
+              }
+            }
+          ]
+        },
+        "config": {
+          "enabled": [
+            "${IDPASS_DIRECTORY_ENABLED:false}"
+          ],
+          "priority": [
+            "0"
+          ],
+          "vendor": [
+            "other"
+          ],
+          "connectionUrl": [
+            "${IDPASS_DIRECTORY_URL:ldaps://directory.invalid:636}"
+          ],
+          "startTls": [
+            "false"
+          ],
+          "useTruststoreSpi": [
+            "always"
+          ],
+          "connectionPooling": [
+            "true"
+          ],
+          "authType": [
+            "simple"
+          ],
+          "bindDn": [
+            "${IDPASS_DIRECTORY_BIND_DN:cn=idpass,ou=services,dc=deneme,dc=example}"
+          ],
+          "bindCredential": [
+            "${vault.idpass_directory_bind_credential}"
+          ],
+          "usersDn": [
+            "${IDPASS_DIRECTORY_USERS_DN:ou=people,dc=deneme,dc=example}"
+          ],
+          "searchScope": [
+            "2"
+          ],
+          "usernameLDAPAttribute": [
+            "uid"
+          ],
+          "rdnLDAPAttribute": [
+            "uid"
+          ],
+          "uuidLDAPAttribute": [
+            "entryUUID"
+          ],
+          "userObjectClasses": [
+            "inetOrgPerson, organizationalPerson"
+          ],
+          "editMode": [
+            "READ_ONLY"
+          ],
+          "importEnabled": [
+            "true"
+          ],
+          "syncRegistrations": [
+            "false"
+          ],
+          "trustEmail": [
+            "false"
+          ],
+          "validatePasswordPolicy": [
+            "false"
+          ],
+          "pagination": [
+            "true"
+          ],
+          "batchSizeForSync": [
+            "1000"
+          ],
+          "fullSyncPeriod": [
+            "-1"
+          ],
+          "changedSyncPeriod": [
+            "-1"
+          ],
+          "allowKerberosAuthentication": [
+            "false"
+          ],
+          "useKerberosForPasswordAuthentication": [
+            "false"
+          ],
+          "cachePolicy": [
+            "DEFAULT"
           ]
         }
       }
     ]
   },
   "ssoSessionIdleTimeout": 300,
+  "attributes": {
+    "acr.loa.map": "{\"1\":1,\"2\":2}"
+  },
   "requiredActions": [
     {
       "alias": "TERMS_AND_CONDITIONS",
@@ -195,6 +394,7 @@
       "standardFlowEnabled": true,
       "implicitFlowEnabled": false,
       "directAccessGrantsEnabled": false,
+      "frontchannelLogout": false,
       "redirectUris": [
         "http://localhost:5173/"
       ],
@@ -204,6 +404,9 @@
       "attributes": {
         "pkce.code.challenge.method": "S256",
         "post.logout.redirect.uris": "http://localhost:5173/",
+        "backchannel.logout.url": "http://localhost:5173/backchannel-logout",
+        "backchannel.logout.session.required": "true",
+        "backchannel.logout.revoke.offline.tokens": "false",
         "idpass.brand": "idpass"
       },
       "protocolMappers": [
@@ -244,8 +447,114 @@
             "access.token.claim": "true",
             "introspection.token.claim": "true"
           }
+        },
+        {
+          "name": "risk",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "idp_risk",
+            "claim.name": "idp_risk",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "acr",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-acr-mapper",
+          "config": {
+            "access.token.claim": "true",
+            "id.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "auth_time",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usersessionmodel-note-mapper",
+          "config": {
+            "user.session.note": "AUTH_TIME",
+            "claim.name": "auth_time",
+            "jsonType.label": "long",
+            "access.token.claim": "true",
+            "id.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "organization groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "consentRequired": false,
+          "config": {
+            "claim.name": "idpass_groups",
+            "full.path": "true",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "introspection.token.claim": "true",
+            "userinfo.token.claim": "false"
+          }
+        },
+        {
+          "name": "organization roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-client-role-mapper",
+          "consentRequired": false,
+          "config": {
+            "usermodel.clientRoleMapping.clientId": "idpass-local",
+            "claim.name": "idpass_roles",
+            "multivalued": "true",
+            "jsonType.label": "String",
+            "id.token.claim": "false",
+            "access.token.claim": "true",
+            "introspection.token.claim": "true",
+            "userinfo.token.claim": "false"
+          }
         }
       ]
+    },
+    {
+      "protocolMappers": [
+        {
+          "name": "risk",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "idp_risk",
+            "claim.name": "idp_risk",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        }
+      ],
+      "clientId": "idpass-portal",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "frontchannelLogout": false,
+      "redirectUris": [
+        "http://localhost:5174/"
+      ],
+      "webOrigins": [
+        "http://localhost:5174"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:5174/",
+        "backchannel.logout.url": "http://localhost:5174/backchannel-logout",
+        "backchannel.logout.session.required": "true",
+        "backchannel.logout.revoke.offline.tokens": "false"
+      }
     },
     {
       "clientId": "idpass-alerts",
@@ -259,6 +568,33 @@
       "directAccessGrantsEnabled": false
     },
     {
+      "clientId": "idpass-closures",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false
+    },
+    {
+      "protocolMappers": [
+        {
+          "name": "risk",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "idp_risk",
+            "claim.name": "idp_risk",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        }
+      ],
       "clientId": "idpass-local-second",
       "enabled": true,
       "protocol": "openid-connect",
@@ -289,6 +625,18 @@
           "view-users"
         ]
       }
+    },
+    {
+      "username": "service-account-idpass-closures",
+      "enabled": true,
+      "serviceAccountClientId": "idpass-closures",
+      "clientRoles": {
+        "realm-management": [
+          "query-users",
+          "view-users",
+          "manage-users"
+        ]
+      }
     }
   ],
   "roles": {
@@ -296,8 +644,20 @@
       {
         "name": "idpass-admin",
         "description": "Yönetici. Girişte parola ve doğrulama uygulaması kodu gerekir."
+      },
+      {
+        "name": "idpass-org-auditor",
+        "description": "Kurum denetçisi. Yalnız kendi kurumunun giriş geçmişini görür."
       }
-    ]
+    ],
+    "client": {
+      "idpass-local": [
+        {
+          "name": "okuma",
+          "description": "Deneme kurumunda yalnız okuma. Uygulama veri yetkisini kendisi verir."
+        }
+      ]
+    }
   },
   "otpPolicyType": "totp",
   "otpPolicyAlgorithm": "HmacSHA1",
@@ -368,6 +728,13 @@
         },
         {
           "authenticatorFlow": true,
+          "flowAlias": "idpass organization second factor",
+          "requirement": "CONDITIONAL",
+          "priority": 25,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticatorFlow": true,
           "flowAlias": "idpass browser second step",
           "requirement": "CONDITIONAL",
           "priority": 30,
@@ -401,6 +768,39 @@
       ]
     },
     {
+      "alias": "idpass organization second factor",
+      "description": "Kurum kuralı ek doğrulama istiyorsa normal üyeden de kod istenir. Kurum, yalnız yöneticinin değiştirebildiği idp_tenant alanından okunur. Uygulama bağlı değilse önce bağlanır.",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "conditional-user-role",
+          "authenticatorConfig": "idpass not admin",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "conditional-user-attribute",
+          "authenticatorConfig": "idpass organization requires otp",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "auth-otp-form",
+          "authenticatorConfig": "idpass organization otp amr",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 30,
+          "userSetupAllowed": false
+        }
+      ]
+    },
+    {
       "alias": "idpass browser second step",
       "description": "Doğrulama kodu veya tek kullanımlık kurtarma kodu. Keycloak kullanılan kurtarma kodunu siler.",
       "providerId": "basic-flow",
@@ -420,6 +820,14 @@
           "authenticatorFlow": false,
           "requirement": "REQUIRED",
           "priority": 20,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "conditional-user-attribute",
+          "authenticatorConfig": "idpass organization without otp rule",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 25,
           "userSetupAllowed": false
         },
         {
@@ -493,6 +901,30 @@
     },
     {
       "alias": "idpass admin otp amr",
+      "config": {
+        "default.reference.value": "otp"
+      }
+    },
+    {
+      "alias": "idpass organization requires otp",
+      "config": {
+        "attribute_name": "idp_tenant",
+        "attribute_expected_value": "${IDPASS_SECOND_FACTOR_ORGANIZATIONS:(?!)}",
+        "regex": "true",
+        "not": "false"
+      }
+    },
+    {
+      "alias": "idpass organization without otp rule",
+      "config": {
+        "attribute_name": "idp_tenant",
+        "attribute_expected_value": "${IDPASS_SECOND_FACTOR_ORGANIZATIONS:(?!)}",
+        "regex": "true",
+        "not": "true"
+      }
+    },
+    {
+      "alias": "idpass organization otp amr",
       "config": {
         "default.reference.value": "otp"
       }
@@ -593,6 +1025,34 @@
         "defaultScope": "openid email profile",
         "syncMode": "IMPORT"
       }
+    },
+    {
+      "alias": "kurum-saml",
+      "displayName": "Kurumsal giriş",
+      "providerId": "saml",
+      "enabled": true,
+      "trustEmail": true,
+      "storeToken": false,
+      "linkOnly": false,
+      "hideOnLogin": true,
+      "firstBrokerLoginFlowAlias": "idpass first broker login",
+      "config": {
+        "entityId": "${IDPASS_SAML_SP_ENTITY_ID:http://localhost:8080/realms/idpass-local}",
+        "idpEntityId": "${IDPASS_SAML_IDP_ENTITY_ID:https://kurum-a.invalid/saml}",
+        "singleSignOnServiceUrl": "${IDPASS_SAML_SSO_URL:https://kurum-a.invalid/saml/sso}",
+        "signingCertificate": "${vault.idpass_saml_signing_certificate}",
+        "nameIDPolicyFormat": "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent",
+        "principalType": "SUBJECT",
+        "allowCreate": "true",
+        "postBindingResponse": "true",
+        "postBindingAuthnRequest": "true",
+        "validateSignature": "true",
+        "wantAssertionsSigned": "true",
+        "wantAuthnRequestsSigned": "true",
+        "signatureAlgorithm": "RSA_SHA256",
+        "allowedClockSkew": "30",
+        "syncMode": "FORCE"
+      }
     }
   ],
   "identityProviderMappers": [
@@ -605,6 +1065,37 @@
         "claim": "tid",
         "user.attribute": "idp_tenant"
       }
+    },
+    {
+      "name": "organization",
+      "identityProviderAlias": "kurum-saml",
+      "identityProviderMapper": "hardcoded-attribute-idp-mapper",
+      "config": {
+        "syncMode": "FORCE",
+        "attribute": "idp_tenant",
+        "attribute.value": "${IDPASS_SAML_ORGANIZATION:kurum-a}"
+      }
+    }
+  ],
+  "groups": [
+    {
+      "name": "deneme-kurumu",
+      "path": "/deneme-kurumu",
+      "subGroups": [
+        {
+          "name": "okuyucular",
+          "path": "/deneme-kurumu/okuyucular",
+          "clientRoles": {
+            "idpass-local": [
+              "okuma"
+            ]
+          }
+        },
+        {
+          "name": "genel",
+          "path": "/deneme-kurumu/genel"
+        }
+      ]
     }
   ]
 }

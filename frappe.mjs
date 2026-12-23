@@ -1,9 +1,9 @@
 import {Idpass, ThemeCatalog, ThemeConfig} from './headless.mjs'
 
 // Treat boot as a display preference, never as proof of identity.
-export function fromFrappe(client, boot, {returnTo, registration = true, resetPassword = true, navigate, tabs, fetch, storage, profile}) {
+export function fromFrappe(client, boot, {returnTo, registration = true, resetPassword = true, navigate, logoutReceiver, tabs, fetch, storage, profile, loginHelp, organization}) {
   const locale = typeof boot?.lang === 'string' ? boot.lang.replace('_', '-') : undefined
-  return new Idpass(client, {returnTo, registration, resetPassword, locale, navigate, tabs, fetch, storage, profile})
+  return new Idpass(client, {returnTo, registration, resetPassword, locale, navigate, logoutReceiver, tabs, fetch, storage, profile, loginHelp, organization})
 }
 
 // Extracts Frappe's visual theme preference into a separate ThemeConfig without entering auth state.
