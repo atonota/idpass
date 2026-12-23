@@ -251,7 +251,10 @@ test('ID-58-A açık ve koyu tema: aynı durumdaki iki görünüm ayrı görsel 
     assert.equal(lightView.theme.mode, 'light')
     assert.equal(darkView.theme.mode, 'dark')
     assert.notDeepEqual(lightView.theme.tokens, darkView.theme.tokens)
-    assert.deepEqual(Object.keys(auth.state), ['status', 'authenticated'])
+    assert.deepEqual(
+      Object.keys(auth.state),
+      auth.state.reason ? ['status', 'authenticated', 'reason', 'relogin'] : ['status', 'authenticated'],
+    )
     assert.equal(lightView.state, auth.state)
     assert.equal(darkView.state, auth.state)
     assert.deepEqual(lightView.actions, expectedActions)

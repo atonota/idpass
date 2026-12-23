@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test tests/*.test.mjs",
+    "trial:cluster": "node cluster.mjs",
+    "trial:failover": "node failover.mjs"
   },
   "peerDependencies": {
     "keycloak-js": ">=26 <27"
@@ -22,6 +24,10 @@
     "./consent": "./consent.mjs",
     "./browser": "./browser.mjs",
     "./history": "./history.mjs",
-    "./devices": "./devices.mjs"
+    "./devices": "./devices.mjs",
+    "./servers": "./servers.mjs",
+    "./cluster": "./cluster.mjs",
+    "./failover": "./failover.mjs",
+    "./timings": "./timings.mjs"
   }
 }

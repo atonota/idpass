@@ -24,11 +24,41 @@ const unsubscribe = auth.subscribe(state => console.log(state.status))
 await auth.start()
 // auth.login(), auth.register(), auth.switchAccount(), auth.resetPassword(), auth.changeEmail(), auth.account(), auth.refresh(), auth.logout()
 // auth.login(), auth.register(), auth.resetPassword(), auth.changePassword(), auth.refresh(), auth.logout()
+// auth.actions gösterilecek giriş eylemlerini verir. Kayıt kapalıysa "register" yer almaz.
+// auth.login(), auth.register(), auth.switchAccount(), auth.resetPassword(), auth.account(), auth.refresh(), auth.logout()
 // Korunan her işlemden önce: await auth.authorize()
 // unsubscribe(), auth.close()
 ```
 
-Giriş ve kayıt için sağlayıcıya yönlendirin. Arayüz durumu tek başına sunucu yetkisi vermez.
+Giriş ve kayıt için sağlayıcıya yönlendirin. Durumlar `AuthState` sınıfında tanımlanır ve abonelere yalnız durum değişimi iletilir. Arayüz durumu tek başına sunucu yetkisi vermez.
+
+## Dış sağlayıcıda vazgeçme
+
+Kullanıcı dış sağlayıcının ekranında vazgeçebilir. O zaman Keycloak `access_denied` yanıtı döner.
+İstemci bu yanıtı hata saymaz. Durum `cancelled` olur.
+Durumdaki `options` listesi seçenekleri yeniden verir. Örneğin `['login', 'register', 'resetPassword']` gelir.
+Kapalı kayıt ve kapalı parola sıfırlama listede görünmez.
+Kullanıcı bir seçenek seçince ilgili işlevi çağırın. Örneğin `auth.login()` çağırın.
+Vazgeçmeden sonra istemci kendiliğinden giriş yapmaz. Eski bir dönüş gelse de oturum açılmaz.
+Bu durumda `auth.authorize()` ve `auth.refresh()` "Giriş gerekli" hatası verir.
+Yanıttaki açıklama metni durum bilgisine ve günlüklere yazılmaz.
+## Apple ile giriş
+
+Uygulama Apple girişini açıkça izinli listeye ekler.
+
+```js
+const auth = new Idpass(adapter, {returnTo:'http://localhost:5173/', providers:['apple']})
+await auth.loginWith('apple')
+```
+
+Keycloak, Apple girişini ek bir eklentiyle yapar. Dockerfile bu eklentiyi sabit sürüm ve özetle kurar.
+Apple e-postayı yalnız ilk girişte gönderir. Gizli adres de olabilir.
+Keycloak hesabı e-postayla değil, Apple kullanıcı numarasıyla bulur.
+Sonraki girişte e-posta gelmese de aynı hesap açılır. Kayıtlı e-posta değişmez.
+Apple kullanıcı numarası değişirse Keycloak eski hesabı bağlamaz. Eski hesaba erişilemez.
+Aynı e-postalı başka bir hesap varsa Keycloak yeni hesap açmaz.
+Apple anahtarı Keycloak kasasında `idpass_apple_private_key` adıyla durur.
+Hizmet numarası, takım numarası ve anahtar numarası şu ortam değişkenlerinden gelir: `IDPASS_APPLE_SERVICE_ID`, `IDPASS_APPLE_TEAM_ID`, `IDPASS_APPLE_KEY_ID`.
 
 ## Aynı sayfadaki istemciler
 
@@ -100,6 +130,18 @@ Mesaj yalnız durum bilgisini taşır. Örneğin `{type:'idpass:state', status:'
 Mesajda jeton, kullanıcı numarası veya adres bulunmaz.
 Tarayıcıda kanal kendiliğinden açılır. Kanalı kapatmak için `tabs:false` verin.
 Tarayıcı dışında kanal için `tabs: name => new BroadcastChannel(name)` verin.
+## İki uygulamada tek giriş
+
+Her uygulama aynı Keycloak alanında kendi istemcisini kullanır. Her istemcinin dönüş adresi ayrıdır.
+`keycloak.json` iki örnek istemci içerir: `idpass-local` (5173) ve `idpass-local-second` (5174).
+İstemciyi `new Idpass(adapter, {returnTo, sharedSession: true})` ile oluşturun.
+Bu ayarla `auth.start()` Keycloak'a parola sayfası göstermeden sorar.
+Keycloak'ta geçerli bir oturum varsa ikinci uygulama parola istemeden açılır.
+Sayfa yenilemeden denetlemek için `silentCheckUri` adresini verin. Bu adres dönüş adresiyle aynı kökte olmalıdır.
+Bir uygulamada `auth.logout()` çağrılınca Keycloak ortak oturumu kapatır.
+Sonra öteki uygulamada `auth.authorize()` "Yeniden giriş gerekli" hatası verir.
+Bu durumda `auth.login()` Keycloak'ta yeniden parola ister.
+Giriş, uygulama yetkisi vermez. Her uygulama kendi yetkisini ayrıca denetler.
 
 ## E-posta doğrulaması
 
@@ -124,9 +166,23 @@ Hatanın `retryAfter` alanı kalan saniyeyi taşır. Bu süreyi kullanıcıya g�
 Keycloak da aynı süreyi sunucuda uygular. Sayfa yenilense bile ikinci ileti oluşmaz.
 Keycloak sayfası bu durumda kalan süreyi Türkçe yazar.
 Ayarı değiştirirseniz istemcide `verificationCooldown` seçeneğini aynı değere getirin.
+`unverified` durumunda bekleme ekranını gösterin. Ekrana “Doğruladım” düğmesi koyun.
+Kullanıcı düğmeye basınca `auth.checkEmail()` çağırın.
+Bu çağrı Keycloak'tan yeni jeton ister. Onayı yalnız sunucunun yanıtından okur.
+Kullanıcı sekmeye geri dönünce istemci aynı denetimi kendisi yapar.
+Adres onaylıysa durum `authenticated` olur ve bekleme ekranı kapanır.
+Adres onaylı değilse durum `unverified` kalır. Giriş tamamlanmaz.
+Sunucuya ulaşılamazsa çağrı "E-posta durumu okunamadı" hatası verir. Durum değişmez.
 Başlatma başarısız olursa yeni bir sağlayıcı ve istemci oluşturun.
 Aynı sağlayıcıyla açılan istemciler tek başlatma sonucunu paylaşır.
 Keycloak dönüşü yalnız bir kez işler. Sayfa yeniden açılınca yeni oturum oluşmaz.
+
+## Başarısız giriş
+
+Kullanıcı Keycloak sayfasında girişi iptal ederse durum `cancelled` olur.
+Keycloak başka bir hata dönerse durum `error` olur.
+Bu iki durumda giriş düğmesini hemen etkinleştirin. Yeni deneme için `auth.login()` çağırın.
+Keycloak'ın ham hata metni duruma ve hata mesajına girmez.
 
 ## Kayıt
 
@@ -145,6 +201,26 @@ Her cihazda `current` alanı vardır. Bu alan mevcut cihazı gösterir.
 `lastAccess` alanı son etkinlik zamanını milisaniye olarak verir.
 Liste oturum numarası ya da jeton içermez.
 Listeyi `new ProtectedPage(auth, () => auth.sessions())` ile gösterin. Hesap değişince liste ekrandan silinir.
+## Süresi geçen giriş sayfası
+
+Giriş formu uzun süre açık kalırsa Keycloak formu kabul etmez.
+Keycloak sayfası süre dolduğunu ve bilgilerin kullanılmadığını söyler.
+Sayfadaki ilk seçenek girişi baştan başlatır.
+Uygulamaya hatalı dönüş gelirse `auth.start()` durumu `expired` yapar.
+Bu durumda `auth.login()` çağırın. İstemci yeni bir giriş akışı açar.
+Eski dönüş adresi veya eski kod yeniden kullanılmaz.
+## Oturum bitişi
+
+İstemci Keycloak oturum olaylarını yerel duruma çevirir. Aboneler bitiş nedenini durumdan okur.
+Durumda `reason` ve `relogin` alanları bulunur. Bu iki alan yalnız oturum bitince eklenir.
+
+- Oturum bitince neden `session-expired` olur. Durum `expired` olur. `relogin` değeri `true` olur. Bu durumda `auth.login()` çağırın.
+- Yalnız erişim anahtarının süresi dolarsa neden `token-expired` olur. `relogin` değeri `false` olur. Bu durumda `auth.authorize()` oturumu yenileyebilir.
+- Keycloak açık oturumun kapandığını bildirirse neden `signed-out` olur. Durum `guest` olur. `relogin` değeri `true` olur.
+
+Keycloak aynı bitişi birden çok kez bildirebilir. İstemci her bitişi abonelere bir kez iletir.
+Durum parola, anahtar veya kullanıcı numarası taşımaz.
+
 ## Hatalı giriş sınırı
 
 Keycloak hatalı girişleri her hesap için ayrı sayar. Eşikler `keycloak.json` dosyasındadır.
@@ -173,6 +249,22 @@ Sürüm 1 eski istemcilerin biçimidir. Örnek: `{version: 1, type: 'logout'}`.
 Sürüm 2 güncel biçimdir. Örnek: `{version: 2, type: 'session', state: 'ended'}`.
 Oturum bitti olayı durumu `guest` yapar. Süre doldu olayı durumu `expired` yapar.
 Sürüm bilinmiyorsa istemci durumu değiştirmez. Bu durumda `receive` işlevi `false` döner.
+## Dış hesabı bağlama
+
+Örnek `deneme` sağlayıcısı kapalıdır. Yalnız yerel testler için açın.
+İstemciye izin verilen sağlayıcıları `providers` ayarıyla verin. Örneğin `new Idpass(adapter, {returnTo, providers:['deneme']})` yazın.
+Dış girişi `auth.loginWith('deneme')` başlatır. Listede olmayan sağlayıcıya istemci yönlendirme yapmaz.
+
+Keycloak e-postaya güvenerek hesap açmaz. Hesapları da e-postaya bakarak kendiliğinden bağlamaz.
+Dış hesap ilk kez gelince Keycloak `idpass-hesap-bagla` akışını çalıştırır. Bu akışta üç adım vardır:
+
+1. Keycloak aynı e-postayla kayıtlı yerel hesabı bulur.
+2. Kullanıcı bağlamayı onaylar.
+3. Kullanıcı yerel parolasıyla yeniden giriş yapar.
+
+Yeniden giriş başarılı olursa Keycloak dış kimliği yerel hesaba bağlar. Sonra iki giriş yolu aynı kullanıcı numarasını verir.
+Yeniden giriş başarısız olursa hesaplar ayrı kalır. İstemcinin durumu `error` olur.
+Sağlayıcının istemci sırrını Keycloak kasasına `deneme_client_secret` adıyla koyun. Sırrı dosyaya yazmayın.
 
 ## Parola sıfırlama
 
@@ -317,6 +409,19 @@ Görünüm yalnız `status` ve `authenticated` değerlerini alır. Kişiyi eşle
 
 Çıkış yalnız bu cihazın oturumunu kapatır. `auth.logout()` önce yerel oturumu geçersiz kılar. Sonra Keycloak çıkışını kayıtlı dönüş adresiyle tamamlar. Korunan sayfayı `new ProtectedPage(auth, yukle)` ile açın. Oturum kapanınca sayfa içeriği silinir. Eski oturumla gelen geç yanıt gösterilmez.
 
+## Girişten sonra hedef ekrana dönüş
+
+Kullanıcı girişten sonra istediği ekrana dönebilir. Bunun için iki ayar gerekir.
+
+1. Kurucuya izinli ekranları verin. Örnek: `screens: ['/profile']`.
+2. Girişi ekranın yoluyla başlatın. Örnek: `auth.login({returnPath: '/profile'})`.
+
+`new ProtectedPage(auth, yukle, {path: '/profile'})` bu yolu girişe kendisi ekler.
+İstemci yolu bu girişe ait tek kullanımlık bir kayıtta tutar. Kayıt oturum deposundadır ve 30 dakika geçerlidir.
+Keycloak'a giden dönüş adresi değişmez. Dönüşte istemci kaydı siler ve ekranı açar.
+Yol listede yoksa istemci başlangıç ekranını açar. Başka alan adı içeren yol da başlangıç ekranına döner.
+Tek sayfalı uygulamada ekranı kendi yönlendiricinizle açmak için `route: path => router.replace(path)` verin.
+
 ## Başka cihazdaki oturumu kapatma
 
 Kullanıcı kaybolan cihazın oturumunu başka bir cihazdan kapatabilir.
@@ -344,6 +449,12 @@ Dönüşte `auth.lastAction` değeri sonucu gösterir.
 Gizli anahtar ve kodlar uygulamaya gelmez.
 Keycloak hesap ekranı da aynı kurulum seçeneğini gösterir.
 
+## Ortak çıkış bildirimleri
+
+Keycloak üzerinde ortak çıkışa katılan uygulamaların arka kanal çıkış adresini (`backchannel.logout.url`) kaydedin ve `backchannel.logout.session.required` ayarını açık tutun.
+Her uygulamada `LogoutReceiver.forClient(realm, clientId, {authServerUrl})` veya `new LogoutReceiver({issuer, clientId, logoutUrl})` ile ayrı bir alıcı oluşturun ve `new Idpass(adapter, {returnTo, logoutReceiver})` ile istemciye bağlayın.
+Alıcı Keycloak `certs` uç noktasındaki anahtarlarla `logout_token` imzasını, hedef uygulamayı ve oturum kimliğini doğrular; yalnız aynı oturuma katılan uygulamaların ilgili kullanıcı oturumunu kapatır, başka kullanıcının oturumuna dokunmaz ve oturum anahtarlarını günlüğe yazmaz.
+
 ## Tüm cihazlardan çıkış
 
 Kullanıcı bütün cihazlarındaki oturumları tek işlemle kapatabilir.
@@ -355,6 +466,21 @@ Son olarak istemci bu cihazın oturumunu normal çıkışla kapatır.
 Diğer cihazlar sonraki `auth.authorize()` çağrısında "Yeniden giriş gerekli" hatası alır.
 Hesap hizmeti hata verirse çağrı "Kimlik işlemi tamamlanamadı" hatası verir. Bu durumda oturumlar açık kalır.
 Erişim anahtarında `account` hizmetinin `manage-account` yetkisi olmalıdır. Keycloak bu yetkiyi varsayılan olarak verir.
+## Google ile giriş
+
+Keycloak ayarında `google` adlı bir dış kimlik sağlayıcısı vardır.
+İstemciyi kurarken izinli sağlayıcıları verin: `new Idpass(adapter, {returnTo, providers: ['google']})`.
+Google girişini `auth.loginWith('google')` ile başlatın. Listede olmayan sağlayıcı reddedilir.
+Dönüşte Keycloak, belirtece `identity_provider` değerini ekler.
+İstemci bu değeri izinli listeyle karşılaştırır. Değer eşleşmezse oturum açılmaz.
+Eşleşirse `auth.identity` değeri `issuer`, `subject` ve `provider` bilgilerini taşır.
+Kaydı `issuer` ve `subject` ile eşleştirin. Aynı Google hesabı her girişte aynı `subject` değerini alır.
+
+Keycloak, her yeni Google hesabı için tek bir hesap açar.
+Aynı e-posta adresiyle başka bir hesap varsa Keycloak hesapları birleştirmez. Giriş durur.
+Google istemci numarasını `IDPASS_GOOGLE_CLIENT_ID` ortam değişkeni verir.
+Gizli anahtarı Keycloak kasasında `idpass_google_client_secret` adıyla tutun. Anahtarı depoya yazmayın.
+
 ## Adres değişikliği uyarısı
 
 Keycloak yeni adresi onaylayınca `UPDATE_EMAIL` olayını kaydeder. Bu olay yalnız yeni kutudaki bağlantı açılınca oluşur.
@@ -452,6 +578,15 @@ Bu durumda `receive` "Geçersiz çıkış bildirimi" hatası verir. Yanıt olara
 Keycloak aynı bildirimi yeniden gönderebilir. Dinleyici yine tek olay alır.
 Olay yalnız `type`, `issuer`, `subject` ve `session` değerlerini taşır. Belirteç olaya girmez.
 Aktarıcı uygulamanın oturum deposuna yazmaz. Oturumu dinleyicide uygulama kendisi kapatır.
+
+Uygulama olayı tarayıcıya iletebilir. Bu durumda olayı `auth.receive(olay)` ile verin.
+İstemci olayı yalnız kendi oturumuna aitse uygular.
+Oturumu olaydaki `session` değeri belirler. Bu değer belirteçteki `sid` değeridir.
+Olay başka bir oturuma aitse istemci durumu değiştirmez. Bu durumda `receive` işlevi `false` döner.
+Olay bu oturuma aitse durum `guest` olur. Durumdaki `relogin` değeri `true` olur.
+Bundan sonra istemci yenileme isteği göndermez. Kullanıcı yeniden giriş yapmalıdır.
+Keycloak birden çok sunucuyla çalışabilir. Bir sunucu kapanan oturumu henüz silmemiş olabilir.
+Bu sunucunun geç gelen yenileme yanıtı da kapanan oturumu açmaz.
 ## Telefon numarası doğrulaması
 
 Telefon doğrulamasını uygulama sunucusunda yapın. Tarayıcıda kod üretmeyin.
@@ -623,3 +758,78 @@ Dönüş değeri şunlardan biridir:
 - Bekleyen silme isteği yoksa değer `none` olur.
 
 İstemci yalnız seçilen anahtarı siler. Parola ya da başka bir geçiş anahtarı kalmalıdır. Tek giriş yolu varsa `removePasskey` "Son giriş yolu silinemez" hatası verir. Oturum açık kalır. Bekleyen istek yalnız anahtar numarasını ve kullanıcı numarasını saklar. Oturum anahtarı saklanmaz.
+
+## Hazır sunucuya giriş
+
+Birden çok Keycloak sunucusu varsa `ReadyServers` kullanın.
+Sınıf her giriş isteğinden önce `/health/ready` adresini sorar.
+Yalnız `UP` yanıtı veren sunucu isteği alır.
+Hazır sunucular sırayla istek alır.
+Hazır sunucu yoksa giriş başlamaz.
+
+```js
+import {Idpass} from '@atonota/idpass'
+import {ReadyServers} from '@atonota/idpass/servers'
+
+const servers = new ReadyServers([
+  {url: 'https://kc-1.example.com', health: 'https://kc-1.example.com:9000/health/ready'},
+  {url: 'https://kc-2.example.com', health: 'https://kc-2.example.com:9000/health/ready'},
+])
+const auth = new Idpass(keycloak, {returnTo: 'https://app.example.com/', servers})
+```
+
+## İki Keycloak sunucusunu birlikte çalıştırma
+
+`cluster.mjs` bu bilgisayarda iki Keycloak sunucusu açar. İki sunucu aynı sürümü kullanır.
+Bu sürüm `Dockerfile` dosyasındaki sürümdür. Sunucular yalnız deneme için açılan ayrı bir ağa bağlanır.
+Deneme için şu komutu çalıştırın:
+
+```sh
+npm run trial:cluster
+```
+
+1. Komut deneme ağını ve ortak veritabanını açar.
+2. Komut iki sunucuyu aynı küme adıyla başlatır.
+3. Komut her sunucunun kayıtlarından küme üyelerini okur.
+4. İki sunucu aynı iki üyeyi görürse sonuç başarılı olur.
+5. Komut en sonda açtığı kapları ve ağı siler.
+
+Küme adları farklıysa iki ayrı küme oluşur. Bu durum başarılı sayılmaz.
+Veritabanı parolası her denemede yeniden üretilir. Parola komut satırına ve kayıtlara yazılmaz.
+Komut yalnız yerel Docker ile çalışır. Canlı sunucu ayarlarını değiştirmez.
+## Sunucu kaybında oturumu sınama
+
+`failover.mjs` iki Keycloak sunucusunu aynı yerel kümeye bağlar. İki sunucu tek veritabanını kullanır.
+İki sunucu aynı genel adresi kullanır. Bu düzen bir yük dengeleyicinin arkasındaki kümeye benzer.
+
+Önce imajı bu depodaki `Dockerfile` ile kurun. Sonra denemeyi çalıştırın:
+
+```sh
+docker build -t idpass-keycloak:trial .
+npm run trial:failover
+```
+
+1. Deneme yalnız bu iş için ayrı bir ağ ve veritabanı açar.
+2. Deneme bir deneme kullanıcısı açar. Parola yalnız bellekte durur.
+3. Deneme ilk sunucuda tek oturum açar. Bu sunucu sonuçta `home` olarak yazılır.
+4. Deneme yalnız bu sunucuyu durdurur.
+5. Aynı tarayıcı korunan sayfayı öteki sunucuda yeniden açar. Sayfa parola sormadan açılmalıdır.
+6. Oturum bilgisi taşımayan yeni bir tarayıcı aynı sayfayı açar. Bu tarayıcıdan giriş istenmelidir.
+7. Deneme en sonda açtığı kapları ve ağı siler.
+
+Sonuçta yalnız sunucu adları ve durumlar yazılır. Parola, çerez ve anahtar yazılmaz.
+Komut yalnız yerel Docker ile çalışır. Canlı sunucuya bağlanmaz.
+## Giriş süresinin ölçülmesi
+
+İstemci her girişin süresini ölçebilir. Süre girişin başlamasıyla uygulamaya dönüş arasındadır.
+
+1. `const timings = new LoginTimings({target: 500})` ile bir kayıt açın. Hedef süre milisaniyedir.
+2. Kaydı istemciye `timings` seçeneğiyle verin.
+3. Bekleme sınırını `loginTimeout` seçeneğiyle milisaniye olarak verin.
+4. Raporu `timings.report()` ile alın.
+
+Her giriş üç sonuçtan birini alır: `success`, `failure` ya da `timeout`. Keycloak sınırdan sonra yanıt verirse sonuç `timeout` olur. Bu durumda istemci oturum açmaz. Geç gelen oturum anahtarını da siler. Kullanıcı "Giriş hizmeti şu anda yanıt vermiyor" uyarısını görür.
+
+Kullanıcı Keycloak sayfasına gidip dönerse süre yine ölçülür. Başlangıç zamanı giderken saklama alanına yazılır. Dönüşte bu zaman okunur ve silinir. Kayıt yalnız sonucu ve süreyi tutar. Hesap, adres ve oturum anahtarı kayda girmez.
+
+Rapordaki `withinTarget` değeri hedef sürede biten başarılı girişlerin sayısıdır. `targetRate` değeri bu sayının bütün girişlere oranıdır. Örneğin yüz girişin doksan beşi hedefte biterse oran 0.95 olur. Yük denemesini yalnız yerel ortamda yapın. Canlı hizmete yük göndermeyin.

@@ -49,15 +49,19 @@ function browserTab(sub, client = {}, tabs) {
 const delivered = () => new Promise(resolve => setTimeout(resolve, 20))
 
 test('ID-54-A İki açık sekmede çıkış ikinci sekmeyi de misafire döndürür', async t => {
-  const {tabs, sent} = sandbox()
+  const {tabs, sent, opened} = sandbox()
   const first = browserTab('user-1', {}, tabs)
   const second = browserTab('user-1', {}, tabs)
   t.after(() => { first.auth.close(); second.auth.close() })
   assert.equal(await first.page.open(), 'Hesap özeti')
   assert.equal(await second.page.open(), 'Hesap özeti')
 
+  const notice = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Çıkış bildirimi gelmedi')), 2000)
+    opened.at(-1).addEventListener('message', () => { clearTimeout(timer); resolve() }, {once: true})
+  })
   await first.auth.logout()
-  await delivered()
+  await notice
 
   assert.equal(second.auth.state.status, 'guest')
   assert.equal(second.auth.state.authenticated, false)

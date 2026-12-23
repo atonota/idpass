@@ -197,6 +197,7 @@
       "standardFlowEnabled": true,
       "implicitFlowEnabled": false,
       "directAccessGrantsEnabled": false,
+      "frontchannelLogout": false,
       "redirectUris": [
         "http://localhost:5173/"
       ],
@@ -206,6 +207,9 @@
       "attributes": {
         "pkce.code.challenge.method": "S256",
         "post.logout.redirect.uris": "http://localhost:5173/",
+        "backchannel.logout.url": "http://localhost:5173/backchannel-logout",
+        "backchannel.logout.session.required": "true",
+        "backchannel.logout.revoke.offline.tokens": "false",
         "idpass.brand": "idpass"
       },
       "protocolMappers": [
@@ -273,6 +277,29 @@
       ]
     },
     {
+      "clientId": "idpass-portal",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "frontchannelLogout": false,
+      "redirectUris": [
+        "http://localhost:5174/"
+      ],
+      "webOrigins": [
+        "http://localhost:5174"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:5174/",
+        "backchannel.logout.url": "http://localhost:5174/backchannel-logout",
+        "backchannel.logout.session.required": "true",
+        "backchannel.logout.revoke.offline.tokens": "false"
+      }
+    },
+    {
       "clientId": "idpass-alerts",
       "enabled": true,
       "protocol": "openid-connect",
@@ -282,21 +309,40 @@
       "standardFlowEnabled": false,
       "implicitFlowEnabled": false,
       "directAccessGrantsEnabled": false
-    }
-  ],
-  "users": [
+    },
     {
-      "username": "service-account-idpass-alerts",
+      "clientId": "idpass-local-second",
       "enabled": true,
-      "serviceAccountClientId": "idpass-alerts",
-      "clientRoles": {
-        "realm-management": [
-          "view-events",
-          "view-users"
-        ]
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [
+        "http://localhost:5174/"
+      ],
+      "webOrigins": [
+        "http://localhost:5174"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:5174/"
       }
     }
   ],
+  "users": [
+  {
+    "username": "service-account-idpass-alerts",
+    "enabled": true,
+    "serviceAccountClientId": "idpass-alerts",
+    "clientRoles": {
+      "realm-management": [
+        "view-events",
+        "view-users"
+      ]
+    }
+  }
+],
   "roles": {
     "realm": [
       {
@@ -444,6 +490,36 @@
           "userSetupAllowed": false
         }
       ]
+    },
+    {
+      "alias": "idpass-hesap-bagla",
+      "description": "Links an external identity only after the local account owner confirms and signs in again.",
+      "providerId": "basic-flow",
+      "topLevel": true,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "idp-detect-existing-broker-user",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "idp-confirm-link",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "idp-username-password-form",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 30,
+          "userSetupAllowed": false
+        }
+      ]
     }
   ],
   "authenticatorConfig": [
@@ -505,6 +581,68 @@
         "pkceEnabled": "true",
         "pkceMethod": "S256",
         "defaultScope": "openid profile email",
+        "syncMode": "IMPORT"
+      }
+    },
+    {
+      "alias": "google",
+      "displayName": "Google",
+      "providerId": "google",
+      "enabled": true,
+      "trustEmail": true,
+      "storeToken": false,
+      "linkOnly": false,
+      "hideOnLogin": false,
+      "firstBrokerLoginFlowAlias": "idpass first broker login",
+      "config": {
+        "clientId": "${IDPASS_GOOGLE_CLIENT_ID:idpass-local-google}",
+        "clientSecret": "${vault.idpass_google_client_secret}",
+        "syncMode": "IMPORT",
+        "defaultScope": "openid email profile"
+      }
+    },
+    {
+      "alias": "apple",
+      "displayName": "Apple",
+      "providerId": "apple",
+      "enabled": true,
+      "trustEmail": true,
+      "storeToken": false,
+      "linkOnly": false,
+      "hideOnLogin": false,
+      "firstBrokerLoginFlowAlias": "idpass first broker login",
+      "config": {
+        "clientId": "${IDPASS_APPLE_SERVICE_ID:idpass-local-apple}",
+        "clientSecret": "${vault.idpass_apple_private_key}",
+        "teamId": "${IDPASS_APPLE_TEAM_ID:LOCALTEAM1}",
+        "keyId": "${IDPASS_APPLE_KEY_ID:LOCALKEY01}",
+        "syncMode": "IMPORT",
+        "defaultScope": "name%20email",
+        "tokenExchangeAccountLinkingEnabled": "false"
+      }
+    },
+    {
+      "alias": "deneme",
+      "displayName": "Deneme",
+      "providerId": "oidc",
+      "enabled": false,
+      "trustEmail": false,
+      "storeToken": false,
+      "linkOnly": false,
+      "firstBrokerLoginFlowAlias": "idpass-hesap-bagla",
+      "config": {
+        "issuer": "https://provider.invalid",
+        "authorizationUrl": "https://provider.invalid/authorize",
+        "tokenUrl": "https://provider.invalid/token",
+        "jwksUrl": "https://provider.invalid/jwks",
+        "validateSignature": "true",
+        "useJwksUrl": "true",
+        "pkceEnabled": "true",
+        "pkceMethod": "S256",
+        "clientId": "idpass-local",
+        "clientAuthMethod": "client_secret_post",
+        "clientSecret": "${vault.deneme_client_secret}",
+        "defaultScope": "openid email profile",
         "syncMode": "IMPORT"
       }
     }

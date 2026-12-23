@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 FROM quay.io/keycloak/keycloak:26.8.2 AS base
 FROM maven:3.9.16-eclipse-temurin-21 AS styles
 COPY --from=base /opt/keycloak/lib/lib/main/org.keycloak.keycloak-themes-*.jar /theme-jars/
@@ -7,6 +8,8 @@ COPY spi /spi
 RUN /login-style/build.sh /theme-jars /out && /spi/build.sh /kc-jars /providers
 
 FROM base
+# Sign in with Apple extension. 1.18 is the first release for Keycloak 26.7 and later.
+ADD --checksum=sha256:f9ebd7f211dbadf6816b3291aced0f5e9cee2fd136145ce052c57ca84696380c --chown=1000:0 https://github.com/klausbetz/apple-identity-provider-keycloak/releases/download/1.18.0/apple-identity-provider-1.18.0.jar /opt/keycloak/providers/apple-identity-provider-1.18.0.jar
 COPY --chown=1000:0 theme/ /opt/keycloak/themes/identity/
 COPY --from=styles --chown=1000:0 /out/ /opt/keycloak/themes/identity/login/resources/
 COPY --from=styles --chown=1000:0 /providers/idpass-session-reset.jar /opt/keycloak/providers/idpass-session-reset.jar
