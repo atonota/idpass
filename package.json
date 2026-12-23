@@ -33,6 +33,7 @@
     "./restore": "./restore.mjs",
     "./upgrade": "./upgrade.mjs",
     "./timings": "./timings.mjs",
+    "./metrics": "./metrics.mjs",
     "./desktop": "./desktop.mjs",
     "./outages": "./outages.mjs",
     "./keys": "./keys.mjs",
