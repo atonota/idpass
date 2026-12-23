@@ -2,7 +2,8 @@ import {accountOrigin} from './account-origin.mjs'
 import {LoginTimings} from './timings.mjs'
 import {ProviderOutages} from './outages.mjs'
 import {LoginLimit} from './login-limit.mjs'
-export {LoginTimings, LoginLimit}
+import {RefreshRate} from './refresh-rate.mjs'
+export {LoginTimings, LoginLimit, RefreshRate}
 // Keycloak's required action that registers a passkey. The private key stays on the user's device.
 const PASSKEY_TYPE = 'webauthn-passwordless'
 const PASSKEY_ACTION = 'webauthn-register-passwordless'
@@ -877,6 +878,7 @@ export class Idpass {
   #identityProviders
   #outages
   #timings
+  #refreshRate
   #loginTimeout
   #measuredLogin
   // Per-application sign-in counter. A shared LoginLimit keeps one count for each client.
@@ -889,7 +891,7 @@ export class Idpass {
   #onNetwork
   #offline
 
-  constructor(client, {returnTo, desktop, extension, logoutReceiver, network, timings, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, loginLimit, clock, verificationCooldown = 60, identityProviders, outages, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin', verificationPolicy = VerificationPolicy.DEFAULT, now}) {
+  constructor(client, {returnTo, desktop, extension, logoutReceiver, network, timings, refreshRate, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, loginLimit, clock, verificationCooldown = 60, identityProviders, outages, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin', verificationPolicy = VerificationPolicy.DEFAULT, now}) {
     if (theme !== undefined || tokens !== undefined) {
       throw new TypeError('Tema yapılandırması durumdan ayrı verilmelidir')
     }
@@ -967,6 +969,9 @@ export class Idpass {
       throw new TypeError('Geçersiz giriş süresi')
     }
     this.#timings = timings
+    // Optional RefreshRate. Each Keycloak refresh request is counted as a success or a failure.
+    if (refreshRate !== undefined && !(refreshRate instanceof RefreshRate)) throw new TypeError('Geçersiz yenileme kaydı')
+    this.#refreshRate = refreshRate
     this.#loginTimeout = loginTimeout
     this.#disclosure = new Disclosure(scopes)
     if (app !== undefined) this.#app = Idpass.#mobileApp(app, home)
@@ -1816,7 +1821,20 @@ export class Idpass {
     // A failed refresh during an outage would end a session Keycloak still holds. Wait for the connection.
     if (['offline', 'reconnecting'].includes(this.#state.status)) return Promise.reject(new Error('Bağlantı bekleniyor'))
     if (this.#reauth) return Promise.reject(new Error('Yeniden giriş gerekli'))
-    return this.#run(action, () => this.#client.updateToken(minValidity))
+    return this.#run(action, () => this.#measureRefresh(action, () => this.#client.updateToken(minValidity)))
+  }
+
+  // Only a request that reached Keycloak is counted. A refused or waiting call is not a refresh.
+  async #measureRefresh(action, call) {
+    if (!this.#refreshRate || !['refresh', 'authorize'].includes(action)) return call()
+    try {
+      const result = await call()
+      this.#refreshRate.record('success', this.#clock.now())
+      return result
+    } catch (reason) {
+      this.#refreshRate.record('failure', this.#clock.now())
+      throw reason
+    }
   }
 
   // Fails before any state change when neither the adapter nor the host can redirect.
