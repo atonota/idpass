@@ -28,6 +28,7 @@
     "./servers": "./servers.mjs",
     "./cluster": "./cluster.mjs",
     "./failover": "./failover.mjs",
-    "./timings": "./timings.mjs"
+    "./timings": "./timings.mjs",
+    "./keys": "./keys.mjs"
   }
 }
