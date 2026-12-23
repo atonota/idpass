@@ -229,3 +229,21 @@ test('dizin ayarı yoksa ad alanları uygulamadan düzenlenebilir kalır', () =>
   assert.deepEqual(auth.editableProfileFields, ['firstName', 'lastName', 'displayName'])
   auth.close()
 })
+
+test('dizin yalnız onaylı profil kaynaklarını ve kalıcı anahtarı kabul eder', () => {
+  const fields = {username: 'uid'}
+  for (const source of ['userPassword', 'memberOf', 'mail']) {
+    assert.throws(() => new DirectoryAccounts({key: 'entryUUID', fields: {...fields, firstName: source}}), /İzinsiz/)
+    const bad = copy(realm)
+    const mappings = bad.components[STORAGE][0].subComponents[MAPPER]
+    const name = mappings.find(item => item.config['user.model.attribute'][0] === 'firstName')
+    name.config['ldap.attribute'] = [source]
+    assert.throws(() => DirectoryAccounts.fromRealm(bad), /İzinsiz/)
+  }
+  assert.throws(() => new DirectoryAccounts({key: 'userPassword', fields}), /Geçersiz dizin anahtarı/)
+  const badKey = copy(realm)
+  badKey.components[STORAGE][0].config.uuidLDAPAttribute = ['memberOf']
+  assert.throws(() => DirectoryAccounts.fromRealm(badKey), /Geçersiz dizin anahtarı/)
+  const allowed = new DirectoryAccounts({key: 'entryUUID', fields: {username: 'UID'}})
+  assert.equal(allowed.map({entryUUID: '42', uid: 'test'}).account.username, 'test')
+})

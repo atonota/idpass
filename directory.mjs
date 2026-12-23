@@ -7,10 +7,10 @@
 // Passwords stay with the directory and are checked only by Keycloak, never by this module.
 export const DIRECTORY_COMPONENT = 'org.keycloak.storage.UserStorageProvider'
 export const DIRECTORY_MAPPER = 'org.keycloak.storage.ldap.mappers.LDAPStorageMapper'
-export const DIRECTORY_FIELDS = Object.freeze(['username', 'firstName', 'lastName', 'email'])
+const SOURCES = Object.freeze({username: 'uid', firstName: 'givenname', lastName: 'sn', email: 'mail'})
+export const DIRECTORY_FIELDS = Object.freeze(Object.keys(SOURCES))
 
 const FIELD_SET = new Set(DIRECTORY_FIELDS)
-const ATTRIBUTE = /^[A-Za-z][A-Za-z0-9-]{0,63}$/
 const NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/
 
 const first = value => Array.isArray(value) ? value[0] : value
@@ -42,12 +42,11 @@ export class DirectoryAccounts {
   // fields: {accountField: directoryAttribute}, for example {firstName: 'givenName'}.
   constructor({name = 'kurum-dizini', key, fields} = {}) {
     if (typeof name !== 'string' || !NAME.test(name)) throw new TypeError('Geçersiz dizin adı')
-    if (typeof key !== 'string' || !ATTRIBUTE.test(key)) throw new TypeError('Geçersiz dizin anahtarı')
+    if (typeof key !== 'string' || key.toLowerCase() !== 'entryuuid') throw new TypeError('Geçersiz dizin anahtarı')
     if (!isPlainObject(fields) || Object.keys(fields).length === 0) throw denied()
     const map = {}
     for (const [field, attribute] of Object.entries(fields)) {
-      if (!FIELD_SET.has(field) || typeof attribute !== 'string' || !ATTRIBUTE.test(attribute)) throw denied()
-      if (attribute.toLowerCase() === key.toLowerCase()) throw denied()
+      if (!FIELD_SET.has(field) || typeof attribute !== 'string' || attribute.toLowerCase() !== SOURCES[field]) throw denied()
       map[field] = attribute
     }
     if (!map.username) throw new TypeError('Dizin kullanıcı adı eşlenmeli')
