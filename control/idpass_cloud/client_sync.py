@@ -391,13 +391,19 @@ class FrappeApplicationAccess:
         if not name:
             return False
         f = self._frappe
-        if not f.has_permission(APPLICATION_DOCTYPE, ptype="write", doc=name, user=user):
-            return False
         organization = f.db.get_value(APPLICATION_DOCTYPE, name, "organization")
-        return bool(organization and f.db.exists(
+        if not organization:
+            return False
+        if f.has_permission(APPLICATION_DOCTYPE, ptype="write", doc=name, user=user) and f.db.exists(
             "Idpass Organization Member",
             {"organization": organization, "user": user, "role": "Admin"},
-        ))
+        ):
+            return True
+        try:
+            from .team import is_accepted_developer
+        except ImportError:
+            return False
+        return is_accepted_developer(f, user, client_id, organization)
 
 
 class FrappeSyncStore:
