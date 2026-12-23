@@ -17,17 +17,29 @@
     <#if section = "header">
         ${msg("loginAccountTitle")}
     <#elseif section = "form">
+        <#if !realm.loginWithEmailAllowed>
+            <#assign atEmptyUsername = msg("atEmptyUsername")>
+        <#elseif !realm.registrationEmailAsUsername>
+            <#assign atEmptyUsername = msg("atEmptyUsernameOrEmail")>
+        <#else>
+            <#assign atEmptyUsername = msg("atEmptyEmail")>
+        </#if>
+        <#assign atUsernameError = messagesPerField.getFirstError('username')>
+        <#if atUsernameError?has_content && !(login.username!'')?has_content && !usernameHidden??>
+            <#assign atUsernameError = atEmptyUsername>
+        </#if>
         <div id="at-form">
             <div id="at-form-wrapper">
                 <#if realm.password>
-                    <form id="at-form-login" class="${properties.kcFormClass!}" onsubmit="login.disabled = true; return true;" action="${url.loginAction}"
-                          method="post">
+                    <form id="at-form-login" class="${properties.kcFormClass!}" action="${url.loginAction}"
+                          method="post" novalidate="novalidate"
+                          data-at-required="username" data-at-empty-username="${atEmptyUsername}">
                         <#if !usernameHidden??>
                             <div class="${properties.kcFormGroupClass!}">
                                 <#assign label>
                                     <#if !realm.loginWithEmailAllowed>${msg("username")}<#elseif !realm.registrationEmailAsUsername>${msg("usernameOrEmail")}<#else>${msg("email")}</#if>
                                 </#assign>
-                                <@field.input name="username" label=label value=login.username!'' autofocus=true autocomplete="${(enableWebAuthnConditionalUI?has_content)?then('username webauthn', 'username')}" />
+                                <@field.input name="username" label=label error=atUsernameError value=login.username!'' autofocus=true autocomplete="${(enableWebAuthnConditionalUI?has_content)?then('username webauthn', 'username')}" />
                             </div>
                         </#if>
 
