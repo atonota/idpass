@@ -68,6 +68,18 @@ export class EnterpriseRegistry {
 
   issuerOf(alias) { return this.#issuers.get(alias) }
 
+  matchesProvider(provider, alias, organization, mappers) {
+    const issuer = this.issuerOf(alias)
+    if (this.organizationOf(alias) !== organization || !issuer || provider?.alias !== alias || provider.providerId !== 'saml' ||
+        provider.config?.idpEntityId !== issuer || provider.config.validateSignature !== 'true' ||
+        provider.config.wantAssertionsSigned !== 'true') return false
+    if (!Array.isArray(mappers)) return false
+    const tenant = mappers.filter(item => item?.config?.attribute === 'idp_tenant')
+    return tenant.length === 1 && tenant[0].identityProviderAlias === alias &&
+      tenant[0].identityProviderMapper === 'hardcoded-attribute-idp-mapper' &&
+      tenant[0].config.syncMode === 'FORCE' && tenant[0].config['attribute.value'] === organization
+  }
+
   get aliases() { return [...this.#organizations.keys()] }
 
   providerFor(organization) {

@@ -63,12 +63,13 @@ export class KeycloakClosureDirectory {
   #token
   #fetch
   #enterprises
+  #providerReader
 
   // token() returns the service account access token. It is read for each request and never kept.
   // enterprises: optional EnterpriseRegistry. A provider listed there has one fixed organization number,
   // written by its hardcoded Keycloak mapper. That number decides the match, not the user's idp_tenant,
   // because idp_tenant is rewritten at each sign-in and names only the last organization.
-  constructor({url, realm, token, fetch = globalThis.fetch, enterprises} = {}) {
+  constructor({url, realm, token, fetch = globalThis.fetch, enterprises, providerReader} = {}) {
     const base = trustedUrl(url, 'Geçersiz Keycloak adresi')
     if (!nonEmpty(realm) || realm === '.' || realm === '..') throw new TypeError('Geçersiz kimlik alanı')
     if (typeof token !== 'function' || typeof fetch !== 'function') throw new TypeError('Eksik Keycloak bağlantısı')
@@ -78,6 +79,8 @@ export class KeycloakClosureDirectory {
     this.#token = token
     this.#fetch = fetch
     this.#enterprises = enterprises
+    // A separate reader keeps provider access off the user-management service account.
+    this.#providerReader = providerReader
   }
 
   async #call(method, path, {query, body} = {}) {
@@ -104,6 +107,20 @@ export class KeycloakClosureDirectory {
     return '/users/' + encodeURIComponent(id)
   }
 
+  async #clearTenant(path, user, organization) {
+    const latest = await this.#json(path)
+    if (latest?.id !== user.id) throw new Error('Geçersiz kullanıcı yanıtı')
+    const current = latest.attributes?.idp_tenant
+    if (Array.isArray(current) && current.length === 1 && current[0] === organization) {
+      const {idp_tenant: _, ...attributes} = latest.attributes
+      await this.#call('PUT', path, {body: {attributes}})
+      const saved = await this.#json(path)
+      if (saved?.id !== user.id || saved.attributes?.idp_tenant?.includes(organization)) {
+        throw new Error('Kurum alanı silinemedi')
+      }
+    }
+  }
+
   // Returns 'closed', 'unlinked' or 'not-found'. An account of another organization counts as not found.
   // An account that also has its own sign-in (password, passkey) is the person's independent account:
   // only the organization link is removed, so its own sign-in and sessions stay.
@@ -113,6 +130,14 @@ export class KeycloakClosureDirectory {
     if (![provider, subject, organization].every(nonEmpty)) throw new TypeError('Geçersiz kapatma isteği')
     const fixed = this.#enterprises?.organizationOf(provider)
     if (fixed !== undefined && fixed !== organization) return 'not-found'
+    if (fixed !== undefined) {
+      if (!this.#providerReader) throw new Error('Kurum bağlantısı doğrulanamadı')
+      const current = await this.#providerReader.identityProvider(provider)
+      const mappers = await this.#providerReader.identityProviderMappers(provider)
+      if (!this.#enterprises.matchesProvider(current, provider, organization, mappers)) {
+        throw new Error('Kurum bağlantısı değişti')
+      }
+    }
     const found = await this.#json('/users', {idpAlias: provider, idpUserId: subject, briefRepresentation: false})
     if (!Array.isArray(found)) throw new Error('Geçersiz kullanıcı yanıtı')
     let result = 'not-found'
@@ -131,17 +156,14 @@ export class KeycloakClosureDirectory {
       const credentials = await this.#json(path + '/credentials')
       if (!Array.isArray(credentials)) throw new Error('Geçersiz kullanıcı yanıtı')
       if (credentials.length > 0 || others.length > 0) {
+        // Keep the fixed link discoverable for retries until its stale tenant is gone.
+        if (fixed !== undefined) await this.#clearTenant(path, user, organization)
         await this.#call('DELETE', path + '/federated-identity/' + encodeURIComponent(provider))
         const after = await this.#json(path + '/federated-identity')
         if (!Array.isArray(after) || after.some(link => link?.identityProvider === provider)) {
           throw new Error('Kurum bağlantısı kaldırılamadı')
         }
-        // Tokens must not keep naming the organization that closed the link.
-        // The next sign-in through another provider writes its own organization again.
-        if (named && others.length > 0) {
-          const {idp_tenant: _, ...attributes} = user.attributes
-          await this.#call('PUT', path, {body: {...user, attributes}})
-        }
+        if (fixed !== undefined) await this.#clearTenant(path, user, organization)
         result = 'unlinked'
         continue
       }
