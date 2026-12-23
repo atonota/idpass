@@ -76,3 +76,9 @@ Giriş ve kayıtta dil seçmek için kurucu seçeneklerine `locale: 'tr-TR'` vey
 Görünüm yalnız `status` ve `authenticated` değerlerini alır. Kişiyi eşleştirmek için `auth.identity` değerini okuyun. Bu değer yalnız sağlayıcı adresini (`issuer`) ve kalıcı kullanıcı numarasını (`subject`) taşır. Uygulama yetkisini sunucuda ayrıca denetleyin.
 
 Çıkış yalnız bu cihazın oturumunu kapatır. `auth.logout()` önce yerel oturumu geçersiz kılar. Sonra Keycloak çıkışını kayıtlı dönüş adresiyle tamamlar. Korunan sayfayı `new ProtectedPage(auth, yukle)` ile açın. Oturum kapanınca sayfa içeriği silinir. Eski oturumla gelen geç yanıt gösterilmez.
+
+## Kullanıcı profili adı güncelleme
+
+`UserProfile` arayüz modelini `KeycloakAccountGateway` üzerinden Keycloak Hesap API'sinden (`/realms/<alan>/account`) ayırır.
+`auth.allowedProfileFields` yalnız izinli hesap alanlarını (`firstName`, `lastName`, `displayName`, `email`), `auth.editableProfileFields` ise düzenlenebilir ad alanlarını (`firstName`, `lastName`, `displayName`) sunar.
+`await auth.loadProfile()` ve `await auth.updateProfile({displayName: 'Yeni Ad'})` (veya `{firstName, lastName}`) çağrıları oturumu `authorize()` ile doğrular, izin dışı alanları (`role`, `roles`, `password` vb.) reddeder ve ad değişikliğini sağlayıcıdan yeniden okuyarak doğrular. Oturum kapanınca `auth.profile` temizlenir.
