@@ -59,6 +59,80 @@ function registeredAddress(value) {
 // One-time values that Keycloak adds to the return address.
 const CALLBACK_PARAMS = ['code', 'state', 'session_state', 'iss', 'error', 'error_description', 'error_uri', 'kc_action_status', 'kc_action']
 
+
+// Readable labels for the data an app asks Keycloak for. Only these scopes can be explained.
+const SCOPE_TEXT = Object.freeze({
+  profile: {
+    tr: {label: 'Adınız ve soyadınız', purpose: 'Uygulama sizi adınızla gösterir.'},
+    en: {label: 'Your full name', purpose: 'The app shows you by your name.'},
+  },
+  email: {
+    tr: {label: 'E-posta adresiniz', purpose: 'Uygulama size e-posta ile ulaşır.'},
+    en: {label: 'Your email address', purpose: 'The app contacts you by email.'},
+  },
+})
+const REQUIREMENT_TEXT = Object.freeze({
+  tr: {true: 'Zorunlu', false: 'İsteğe bağlı'},
+  en: {true: 'Required', false: 'Optional'},
+})
+
+// Explains which data the app receives and hands over only what the user may share.
+export class Disclosure {
+  #scopes
+
+  constructor(scopes = {}) {
+    if (!scopes || typeof scopes !== 'object' || Array.isArray(scopes)) throw new TypeError('Geçersiz kapsam listesi')
+    const list = []
+    for (const [scope, rule] of Object.entries(scopes)) {
+      if (!Object.hasOwn(SCOPE_TEXT, scope)) throw new TypeError('Bilinmeyen kapsam')
+      if (!rule || typeof rule !== 'object' || typeof rule.required !== 'boolean') throw new TypeError('Geçersiz kapsam kuralı')
+      if (rule.purpose !== undefined && (typeof rule.purpose !== 'string' || !rule.purpose.trim())) {
+        throw new TypeError('Geçersiz kapsam amacı')
+      }
+      list.push(Object.freeze({scope, required: rule.required, purpose: rule.purpose?.trim()}))
+    }
+    this.#scopes = Object.freeze(list)
+  }
+
+  get empty() { return this.#scopes.length === 0 }
+
+  // Keycloak scope parameter. keycloak-js adds openid itself.
+  get scope() { return this.#scopes.map(item => item.scope).join(' ') }
+
+  // An optional email must not block sign-in. It is simply not shared until Keycloak verifies it.
+  get emailOptional() { return this.#scopes.some(item => item.scope === 'email' && !item.required) }
+
+  describe(locale = 'tr') {
+    const lang = Object.hasOwn(REQUIREMENT_TEXT, locale) ? locale : 'tr'
+    const view = {required: [], optional: []}
+    for (const {scope, required, purpose} of this.#scopes) {
+      const text = SCOPE_TEXT[scope][lang]
+      view[required ? 'required' : 'optional'].push(Object.freeze({
+        scope, label: text.label, requirement: REQUIREMENT_TEXT[lang][required], purpose: purpose ?? text.purpose,
+      }))
+    }
+    return Object.freeze({required: Object.freeze(view.required), optional: Object.freeze(view.optional)})
+  }
+
+  // Copies only requested, verified fields out of the parsed token. Tokens themselves stay inside.
+  share(token) {
+    if (!token || typeof token !== 'object') return Object.freeze({})
+    const data = {}
+    for (const {scope} of this.#scopes) {
+      if (scope === 'profile') {
+        const name = typeof token.name === 'string' && token.name.trim()
+          ? token.name.trim()
+          : [token.given_name, token.family_name].filter(part => typeof part === 'string' && part.trim()).join(' ')
+        if (name) data.name = name
+      }
+      if (scope === 'email' && token.email_verified === true && typeof token.email === 'string' && token.email) {
+        data.email = token.email
+      }
+    }
+    return Object.freeze(data)
+  }
+}
+
 // The caller owns a dedicated Keycloak adapter. Secrets never enter the view model.
 
 // Live owner of each adapter. Two live applications must never share one adapter's session.
@@ -158,6 +232,7 @@ export class Idpass {
   #identity = null
   #profile
   #session = 0
+  #disclosure
   #location
   #history
 
@@ -166,7 +241,7 @@ export class Idpass {
   #errorCode
   #identityProviders
 
-  constructor(client, {returnTo, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, identityProviders, profile, location, history}) {
+  constructor(client, {returnTo, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, identityProviders, profile, location, history, scopes}) {
     const home = registeredAddress(returnTo)
     if (!Array.isArray(logoutTargets)) throw new TypeError('Geçersiz çıkış adresleri')
     // Every address here must also be in the Keycloak client's post.logout.redirect.uris.
@@ -179,6 +254,7 @@ export class Idpass {
       throw new TypeError('Geçersiz sağlayıcı kaynağı')
     }
     // A new application on the same adapter, for example after a reopen, replaces the old one.
+    this.#disclosure = new Disclosure(scopes)
     owners.get(client)?.close()
     this.#client = client
     this.#identityProviders = identityProviders
@@ -218,6 +294,16 @@ export class Idpass {
 
   // Permitted display summary for the screen, kept separate from session state and tokens.
   get profile() { return this.#profile.view }
+
+  // What the app asks for, split into required and optional fields with their purpose.
+  disclosure() { return this.#disclosure.describe(this.#locale) }
+
+  // The data the app may use now. An unverified email is never included.
+  sharedData() {
+    if (!this.state.authenticated) return null
+    const id = this.#client.idTokenParsed
+    return this.#disclosure.share(id && typeof id === 'object' ? {...this.#client.tokenParsed, ...id} : this.#client.tokenParsed)
+  }
 
   // keycloak-js parses the tokens. Accept them only for this realm and this client.
   #verified() {
@@ -260,7 +346,7 @@ export class Idpass {
   #settle(fallback) {
     if (this.#closed) return
     const identity = this.#verified()
-    if (identity && this.#client.tokenParsed.email_verified !== true) {
+    if (identity && this.#client.tokenParsed.email_verified !== true && !this.#disclosure.emailOptional) {
       this.#publish('unverified')
       return
     }
@@ -395,7 +481,8 @@ export class Idpass {
   }
 
   #baseOptions() {
-    return this.#locale ? {redirectUri: this.#returnTo, locale:this.#locale} : {redirectUri: this.#returnTo}
+    const options = this.#locale ? {redirectUri: this.#returnTo, locale:this.#locale} : {redirectUri: this.#returnTo}
+    return this.#disclosure.empty ? options : {...options, scope: this.#disclosure.scope}
   }
 
   #entryOptions() {
