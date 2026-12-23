@@ -1,0 +1,43 @@
+{
+ "doctype": "DocType",
+ "module": "Idpass Cloud",
+ "name": "Idpass Monthly Usage",
+ "engine": "InnoDB",
+ "autoname": "format:{organization}-{month}",
+ "field_order": [
+  "organization",
+  "month",
+  "active_users"
+ ],
+ "fields": [
+  {
+   "fieldname": "organization",
+   "label": "Organization",
+   "fieldtype": "Link",
+   "reqd": 1,
+   "options": "Idpass Organization"
+  },
+  {
+   "fieldname": "month",
+   "label": "Month",
+   "fieldtype": "Data",
+   "reqd": 1,
+   "length": 7
+  },
+  {
+   "fieldname": "active_users",
+   "label": "Active users",
+   "fieldtype": "Long Int",
+   "default": "0",
+   "non_negative": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1
+  }
+ ]
+}

@@ -1,0 +1,13 @@
+[build-system]
+requires = ["flit_core>=3.12,<5"]
+build-backend = "flit_core.buildapi"
+
+[project]
+name = "idpass_cloud"
+version = "0.1.0"
+description = "idpass management application for Frappe"
+requires-python = ">=3.14,<3.15"
+license = "MIT"
+
+[tool.bench.frappe-dependencies]
+frappe = ">=16.0.0,<17.0.0"

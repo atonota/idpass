@@ -1,0 +1,44 @@
+{
+ "doctype": "DocType",
+ "module": "Idpass Cloud",
+ "name": "Idpass Organization Member",
+ "engine": "InnoDB",
+ "autoname": "hash",
+ "field_order": [
+  "organization",
+  "user",
+  "role"
+ ],
+ "fields": [
+  {
+   "fieldname": "organization",
+   "label": "Organization",
+   "fieldtype": "Link",
+   "reqd": 1,
+   "options": "Idpass Organization"
+  },
+  {
+   "fieldname": "user",
+   "label": "User",
+   "fieldtype": "Link",
+   "reqd": 1,
+   "options": "User"
+  },
+  {
+   "fieldname": "role",
+   "label": "Role",
+   "fieldtype": "Select",
+   "reqd": 1,
+   "options": "Admin"
+  }
+ ],
+ "permissions": [
+  {
+   "role": "All",
+   "create": 1,
+   "read": 1,
+   "write": 0,
+   "if_owner": 1
+  }
+ ]
+}

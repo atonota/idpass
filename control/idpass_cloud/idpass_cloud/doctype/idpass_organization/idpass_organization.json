@@ -1,0 +1,67 @@
+{
+ "doctype": "DocType",
+ "module": "Idpass Cloud",
+ "name": "Idpass Organization",
+ "engine": "InnoDB",
+ "autoname": "hash",
+ "field_order": [
+  "organization_name",
+  "owner_subject",
+  "owner_user",
+  "login_google",
+  "login_passkey",
+  "free_monthly_users"
+ ],
+ "fields": [
+  {
+   "fieldname": "organization_name",
+   "label": "Organization name",
+   "fieldtype": "Data",
+   "reqd": 1
+  },
+  {
+   "fieldname": "owner_subject",
+   "label": "Owner subject",
+   "fieldtype": "Data",
+   "reqd": 1,
+   "length": 255
+  },
+  {
+   "fieldname": "owner_user",
+   "label": "Owner user",
+   "fieldtype": "Link",
+   "reqd": 1,
+   "options": "User"
+  },
+  {
+   "fieldname": "login_google",
+   "label": "Login google",
+   "fieldtype": "Check",
+   "default": "1"
+  },
+  {
+   "fieldname": "login_passkey",
+   "label": "Login passkey",
+   "fieldtype": "Check",
+   "default": "1"
+  },
+  {
+   "fieldname": "free_monthly_users",
+   "label": "Free monthly users",
+   "fieldtype": "Long Int",
+   "reqd": 1,
+   "default": "10000",
+   "non_negative": 1,
+   "read_only": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "All",
+   "create": 1,
+   "read": 1,
+   "write": 1,
+   "if_owner": 1
+  }
+ ]
+}
