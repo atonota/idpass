@@ -76,3 +76,18 @@ Giriş ve kayıtta dil seçmek için kurucu seçeneklerine `locale: 'tr-TR'` vey
 Görünüm yalnız `status` ve `authenticated` değerlerini alır. Kişiyi eşleştirmek için `auth.identity` değerini okuyun. Bu değer yalnız sağlayıcı adresini (`issuer`) ve kalıcı kullanıcı numarasını (`subject`) taşır. Uygulama yetkisini sunucuda ayrıca denetleyin.
 
 Çıkış yalnız bu cihazın oturumunu kapatır. `auth.logout()` önce yerel oturumu geçersiz kılar. Sonra Keycloak çıkışını kayıtlı dönüş adresiyle tamamlar. Korunan sayfayı `new ProtectedPage(auth, yukle)` ile açın. Oturum kapanınca sayfa içeriği silinir. Eski oturumla gelen geç yanıt gösterilmez.
+
+## Doğrulama cihazını değiştirme
+
+Kullanıcı doğrulama uygulamasını yeni bir telefona taşıyabilir.
+
+1. Kullanıcı giriş yapar.
+2. Uygulama eski bağın numarasını Keycloak hesap hizmetinden alır.
+3. Uygulama `auth.changeAuthenticator(eskiNumara)` çağrısını yapar.
+4. Keycloak kendi kurulum sayfasını açar. Kullanıcı yeni cihazdan gelen kodu girer.
+5. Dönüşte uygulama `auth.completeAuthenticatorChange()` çağrısını yapar.
+
+Keycloak yeni cihazı önce doğrular. Kod doğruysa istemci eski bağı Keycloak hesap hizmetinden siler. Bu durumda çağrı `replaced` döner.
+Kod yanlışsa ya da kullanıcı vazgeçerse eski bağ kalır. Bu durumda çağrı `kept` döner.
+Değişiklik başlamadıysa çağrı `none` döner.
+İstemci yalnız eski bağın numarasını oturum deposunda tutar. Gizli anahtar, kod ve oturum anahtarı bu depoya yazılmaz.

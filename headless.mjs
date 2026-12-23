@@ -15,8 +15,11 @@ export class Idpass {
   #signedOut = false
   #identity = null
   #session = 0
+  #action = null
+  #fetch
+  #storage
 
-  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate}) {
+  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate, fetch, storage}) {
     const url = new URL(returnTo)
     if (url.username || url.password || url.hash || url.search ||
         !(url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === 'localhost'))) {
@@ -30,6 +33,12 @@ export class Idpass {
     this.#registration = registration
     this.#resetPassword = resetPassword
     this.#navigate = navigate
+    if (fetch !== undefined && typeof fetch !== 'function') throw new TypeError('Geçersiz istek işlevi')
+    this.#fetch = fetch ?? (typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : undefined)
+    if (storage !== undefined && !(storage && ['getItem', 'setItem', 'removeItem'].every(key => typeof storage[key] === 'function'))) {
+      throw new TypeError('Geçersiz saklama alanı')
+    }
+    this.#storage = storage ?? (() => { try { return globalThis.sessionStorage } catch { return undefined } })()
     if (locale !== undefined) {
       const lang = typeof locale === 'string' && /^(tr|en)(-[a-z]{2})?$/i.test(locale) ? locale.slice(0,2).toLowerCase() : 'tr'
       this.#locale = lang
@@ -37,7 +46,15 @@ export class Idpass {
     client.onAuthLogout = () => this.#publish('guest')
     client.onAuthRefreshError = () => this.#expire()
     client.onTokenExpired = () => this.#publish('expired')
+    // keycloak-js reports the application initiated action result after the redirect back.
+    client.onActionUpdate = (status, action) => {
+      if (typeof action !== 'string' || !['success', 'cancelled', 'error'].includes(status)) return
+      this.#action = Object.freeze({action, status})
+    }
   }
+
+  // Result of the last Keycloak account action, for example {action: 'CONFIGURE_TOTP', status: 'cancelled'}.
+  get lastAction() { return this.#action }
 
   get state() { return this.#state }
 
@@ -226,6 +243,90 @@ export class Idpass {
       await navigate(target)
     })
   }
+  // Keycloak Account REST API with the current access token. The token never leaves this call.
+  async #account(method, path = '') {
+    const client = this.#client
+    if (!this.#fetch) throw new Error('İstek işlevi bulunamadı')
+    const base = typeof client.authServerUrl === 'string' ? client.authServerUrl.replace(/\/+$/, '') : ''
+    if (!base || typeof client.token !== 'string' || !client.token) throw new Error('Giriş gerekli')
+    const url = base + '/realms/' + encodeURIComponent(client.realm) + '/account/credentials' + path
+    const response = await this.#fetch(url, {method, headers: {Authorization: 'Bearer ' + client.token, Accept: 'application/json'}})
+    if (!response?.ok) throw new Error('Hesap hizmeti yanıt vermedi')
+    return method === 'GET' ? response.json() : undefined
+  }
+
+  // Ids of the authenticator app (OTP) links Keycloak holds for this user.
+  async #authenticators() {
+    const list = await this.#account('GET', '?type=otp')
+    if (!Array.isArray(list)) throw new Error('Hesap hizmeti yanıt vermedi')
+    return list.filter(item => item?.type === 'otp')
+      .flatMap(item => Array.isArray(item.userCredentialMetadatas) ? item.userCredentialMetadatas : [])
+      .map(meta => meta?.credential?.id).filter(id => typeof id === 'string' && id !== '')
+  }
+
+  static #changeKey = 'idpass:authenticator-change'
+
+  #readChange() {
+    try {
+      const value = JSON.parse(this.#storage?.getItem(Idpass.#changeKey) ?? 'null')
+      return value && typeof value.credentialId === 'string' ? value : null
+    } catch { return null }
+  }
+
+  #dropChange() { try { this.#storage?.removeItem(Idpass.#changeKey) } catch {} }
+
+  // Step 1 of a device change. Keycloak shows its own authenticator setup page (CONFIGURE_TOTP).
+  // The old link stays until Keycloak accepts a code from the new device.
+  changeAuthenticator(credentialId) {
+    if (!this.state.authenticated) return Promise.reject(new Error('Giriş gerekli'))
+    if (typeof credentialId !== 'string' || !/^[A-Za-z0-9-]{1,64}$/.test(credentialId)) {
+      return Promise.reject(new TypeError('Geçersiz doğrulayıcı'))
+    }
+    if (!this.#storage) return Promise.reject(new Error('Saklama alanı bulunamadı'))
+    return this.#run('changeAuthenticator', async () => {
+      await this.#client.updateToken(-1)
+      const identity = this.#verified()
+      if (!identity) throw new Error('Giriş gerekli')
+      if (!(await this.#authenticators()).includes(credentialId)) throw new Error('Doğrulayıcı bulunamadı')
+      if (this.#closed) return
+      this.#storage.setItem(Idpass.#changeKey, JSON.stringify({...identity, credentialId}))
+      this.#action = null
+      try {
+        await this.#client.login({...this.#baseOptions(), action: 'CONFIGURE_TOTP'})
+      } catch (error) {
+        this.#dropChange()
+        throw error
+      }
+    })
+  }
+
+  // Step 2, after the redirect back. Removes the old link only after Keycloak saved the new device.
+  // Resolves to 'replaced', 'kept' (old link stays usable) or 'none' (no change was started).
+  async completeAuthenticatorChange() {
+    await this.start()
+    const change = this.#readChange()
+    if (!change) return 'none'
+    const identity = this.state.authenticated ? this.#identity : null
+    const done = this.#action?.action === 'CONFIGURE_TOTP' && this.#action.status === 'success'
+    if (!done || !identity || identity.issuer !== change.issuer || identity.subject !== change.subject) {
+      this.#dropChange()
+      return 'kept'
+    }
+    let result = 'kept'
+    await this.#run('completeAuthenticatorChange', async () => {
+      await this.#client.updateToken(-1)
+      const ids = await this.#authenticators()
+      const others = ids.some(id => id !== change.credentialId)
+      if (others && ids.includes(change.credentialId)) {
+        await this.#account('DELETE', '/' + encodeURIComponent(change.credentialId))
+      }
+      if (others) result = 'replaced'
+      this.#dropChange()
+      this.#action = null
+    })
+    return result
+  }
+
   refresh() { return this.#renew('refresh', 30) }
   // Call before every protected action. The forced refresh lets Keycloak check and reset its idle limit.
   authorize() {
@@ -261,7 +362,8 @@ export class Idpass {
     this.#state = Object.freeze({status: 'closed', authenticated: false})
     const listeners = [...this.#listeners]
     this.#listeners.clear()
-    for (const key of ['onAuthLogout','onAuthRefreshError','onTokenExpired']) this.#client[key] = undefined
+    this.#action = null
+    for (const key of ['onAuthLogout','onAuthRefreshError','onTokenExpired','onActionUpdate']) this.#client[key] = undefined
     for (const listener of listeners) listener(this.#state)
   }
 }
