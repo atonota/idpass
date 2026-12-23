@@ -960,7 +960,8 @@ export class Idpass {
       if (this.#closed) return this.state
       if (this.#pending?.promise !== promise) throw new Error('Oturum değişti')
       // These actions keep the current sign-in. Only a changed session moves the state.
-      const renewal = action === 'refresh' || action === 'authorize' || action === 'addPasskey' || action === 'registerPasskey'
+      const renewal = action === 'refresh' || action === 'authorize' || action === 'addPasskey' || action === 'registerPasskey' ||
+        action === 'completePasskeyRemoval' || action === 'completeAuthenticatorChange'
       const generation = this.#session
       if (!renewal) this.#publish(action)
       if (this.#closed) return this.state
@@ -1339,6 +1340,7 @@ export class Idpass {
       this.#dropChange()
       return 'kept'
     }
+    const ticket = this.ticket()
     let result = 'kept'
     await this.#run('completeAuthenticatorChange', async () => {
       await this.#client.updateToken(-1)
@@ -1346,6 +1348,8 @@ export class Idpass {
       const others = ids.some(id => id !== change.credentialId)
       if (others && ids.includes(change.credentialId)) {
         if (typeof change.credentialId !== 'string' || !change.credentialId || ['.', '..'].includes(change.credentialId)) throw new Error('Geçersiz cihaz')
+        const verified = this.#verified()
+        if (!this.isCurrent(ticket) || verified?.issuer !== identity.issuer || verified.subject !== identity.subject) throw new Error('Oturum değişti')
         await this.#otpAccount('DELETE', '/' + encodeURIComponent(change.credentialId))
       }
       if (others) result = 'replaced'
@@ -1440,9 +1444,10 @@ export class Idpass {
     const fresh = () => {
       const authTime = this.#client.tokenParsed?.auth_time
       const now = Date.now() / 1000
-      return Number.isFinite(authTime) && authTime >= removal.since && now - authTime <= Idpass.#reauthWindow
+      return Number.isFinite(authTime) && authTime <= now && authTime >= removal.since && now - authTime <= Idpass.#reauthWindow
     }
     if (!identity || identity.issuer !== removal.issuer || identity.subject !== removal.subject || !fresh()) return 'kept'
+    const ticket = this.ticket()
     let result = 'kept'
     await this.#run('completePasskeyRemoval', async () => {
       const before = await this.#credentials()
@@ -1458,6 +1463,8 @@ export class Idpass {
       }
       if (!fresh()) return
       if (typeof removal.credentialId !== 'string' || !removal.credentialId || ['.', '..'].includes(removal.credentialId)) throw new Error('Geçersiz cihaz')
+      const verified = this.#verified()
+      if (!this.isCurrent(ticket) || verified?.issuer !== identity.issuer || verified.subject !== identity.subject) throw new Error('Oturum değişti')
       await this.#otpAccount('DELETE', '/' + encodeURIComponent(removal.credentialId))
       const after = await this.#credentials()
       if (after.some(credential => credential.id === removal.credentialId)) throw new Error('Geçiş anahtarı silinemedi')
@@ -1521,15 +1528,9 @@ export class Idpass {
   // The account's passkeys as Keycloak lists them: device label and creation time only.
   async listPasskeys() {
     if (!this.state.authenticated) throw new Error('Giriş gerekli')
-    const client = this.#client
-    const base = typeof client.authServerUrl === 'string' ? client.authServerUrl.replace(/\/+$/, '') : ''
-    const fetcher = this.#fetch ?? globalThis.fetch
-    if (!base || typeof fetcher !== 'function' || typeof client.token !== 'string') throw new Error('Anahtar listesi alınamadı')
-    const url = base + '/realms/' + encodeURIComponent(client.realm) +
-      '/account/credentials?type=' + PASSKEY_ACTION + '&user-credentials=true'
-    const response = await fetcher(url, {headers: {Authorization: 'Bearer ' + client.token, Accept: 'application/json'}})
-    if (!response?.ok) throw new Error('Anahtar listesi alınamadı')
-    const body = await response.json()
+    const ticket = this.ticket()
+    const body = await this.#otpAccount('GET', '?type=' + PASSKEY_ACTION + '&user-credentials=true')
+    if (!this.isCurrent(ticket)) throw new Error('Oturum değişti')
     const keys = []
     for (const group of Array.isArray(body) ? body : []) {
       if (group?.type !== PASSKEY_ACTION) continue
