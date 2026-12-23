@@ -7,7 +7,8 @@
   "internationalizationEnabled": true,
   "supportedLocales": [
     "tr",
-    "en"
+    "en",
+    "ar"
   ],
   "defaultLocale": "tr",
   "registrationAllowed": true,

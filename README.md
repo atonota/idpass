@@ -184,7 +184,9 @@ Türkçe ve İngilizce giriş ve e-posta temaları aynı kuruluşun corecore dep
 
 [Beş aşamadaki bağımsız işler](https://karacaismail.github.io/frappesetup/idpass/)
 
-Giriş ve kayıtta dil seçmek için kurucu seçeneklerine `locale: 'tr-TR'` veya `locale: 'en-GB'` ekleyin. Desteklenmeyen bir değer Türkçeye döner. Dil belirtilmezse seçimi Keycloak yapar.
+Giriş ve kayıtta dil seçmek için kurucu seçeneklerine `locale: 'tr-TR'` `locale: 'en-GB'` veya `locale: 'ar'` ekleyin. Desteklenmeyen bir değer Türkçeye döner. Dil belirtilmezse seçimi Keycloak yapar.
+
+Arapça sağdan sola yazılır. `app.direction` değeri sayfanın yönünü verir: `'rtl'` ya da `'ltr'`. Bu değeri sayfanın `dir` özniteliğine yazın. `app.codeDirection` değeri her dilde `'ltr'` olur. Doğrulama kodu alanına bu değeri verin. Böylece kod haneleri ters çevrilmez.
 
 Hata iletisini `auth.notice` alanından okuyun. Durum `expired` ya da `error` olunca bu alan bir metin taşır. Öteki durumlarda değeri `null` olur. Bilinen Keycloak kodları dil sözlüğüyle eşleşir. Örneğin süresi dolan oturum için "Oturumunuzun süresi doldu. Devam etmek için yeniden giriş yapın." görünür. Bilinmeyen bir kod gelirse genel bir ileti görünür. Sağlayıcının kodu ve teknik ayrıntısı ekrana çıkmaz.
 Giriş ekranındaki tüm alan, düğme ve bağlantılara pozitif `tabindex` kullanılmadan doğal `Tab` sırasıyla ulaşılır. Alan içinden `Enter` veya gönder düğmesinde `Enter`/`Space` ile form gönderilir; boş alan ya da sunucu doğrulama hatasında odak ilgili alanda kalır ve belge başına kaçmaz.
