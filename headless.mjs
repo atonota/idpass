@@ -15,8 +15,10 @@ export class Idpass {
   #signedOut = false
   #identity = null
   #session = 0
+  #tabs
+  #channel = null
 
-  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate}) {
+  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate, tabs}) {
     const url = new URL(returnTo)
     if (url.username || url.password || url.hash || url.search ||
         !(url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === 'localhost'))) {
@@ -25,6 +27,12 @@ export class Idpass {
     if (navigate !== undefined && typeof navigate !== 'function') {
       throw new TypeError('Geçersiz yönlendirici')
     }
+    if (tabs !== undefined && tabs !== false && typeof tabs !== 'function') {
+      throw new TypeError('Geçersiz sekme kanalı')
+    }
+    // Browsers share sign-out across tabs by default. Other runtimes opt in.
+    this.#tabs = tabs ?? (typeof globalThis.window === 'object' && globalThis.window === globalThis &&
+      typeof globalThis.BroadcastChannel === 'function' ? name => new globalThis.BroadcastChannel(name) : false)
     this.#client = client
     this.#returnTo = url.href
     this.#registration = registration
@@ -111,6 +119,7 @@ export class Idpass {
       if (this.#closed) return false
       return this.#client.init({flow: 'standard', pkceMethod: 'S256', redirectUri: this.#returnTo})
     }).then(() => {
+      this.#listen()
       this.#settle('guest')
       return this.state
     }).catch(() => {
@@ -236,12 +245,44 @@ export class Idpass {
     })
   }
 
+  // One channel per application: the realm's issuer and this client's id name it.
+  #listen() {
+    if (this.#closed || this.#channel || !this.#tabs) return
+    const client = this.#client
+    const base = typeof client.authServerUrl === 'string' ? client.authServerUrl.replace(/\/+$/, '') : ''
+    if (!base || typeof client.realm !== 'string' || !client.realm ||
+        typeof client.clientId !== 'string' || !client.clientId) return
+    try {
+      const channel = this.#tabs('idpass:' + base + '/realms/' + encodeURIComponent(client.realm) + '#' + client.clientId)
+      channel.onmessage = event => this.#heard(event?.data)
+      channel.unref?.()
+      this.#channel = channel
+    } catch {}
+  }
+
+  // Another tab of this application signed out. Its Keycloak session is already gone.
+  #heard(data) {
+    if (this.#closed || !data || typeof data !== 'object' || Object.keys(data).length !== 2 ||
+        data.type !== 'idpass:state' || data.status !== 'guest') return
+    if (this.#pending?.action === 'logout') return
+    this.#signedOut = true
+    this.#identity = null
+    try { this.#client.clearToken?.() } catch {}
+    if (this.state.status !== 'guest') this.#publish('guest')
+  }
+
+  // Sends only the state. Tokens and identity never leave this tab.
+  #announce() {
+    try { this.#channel?.postMessage({type: 'idpass:state', status: 'guest'}) } catch {}
+  }
+
   // Ends only this device's Keycloak session via the registered post-logout address.
   logout() {
     this.#signedOut = true
     if (!this.#closed && this.#pending?.action !== 'logout') this.#publish('logout')
     return this.#run('logout', async () => {
       this.#session++
+      this.#announce()
       try {
         await this.#client.logout({redirectUri: this.#returnTo})
       } finally {
@@ -262,6 +303,12 @@ export class Idpass {
     const listeners = [...this.#listeners]
     this.#listeners.clear()
     for (const key of ['onAuthLogout','onAuthRefreshError','onTokenExpired']) this.#client[key] = undefined
+    const channel = this.#channel
+    this.#channel = null
+    if (channel) {
+      channel.onmessage = null
+      try { channel.close() } catch {}
+    }
     for (const listener of listeners) listener(this.#state)
   }
 }

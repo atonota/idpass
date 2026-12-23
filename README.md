@@ -28,6 +28,17 @@ await auth.start()
 
 Giriş ve kayıt için sağlayıcıya yönlendirin. Arayüz durumu tek başına sunucu yetkisi vermez.
 
+## Sekmeler arası çıkış
+
+Kullanıcı bir sekmede çıkış yapınca istemci öteki sekmelere haber verir.
+Aynı uygulamanın açık sekmeleri de misafir durumuna döner.
+Kanal adı sağlayıcı adresinden, Keycloak realm adından ve istemci kimliğinden oluşur.
+Bu yüzden başka bir istemcinin çıkışı sizin oturumunuzu kapatmaz.
+Mesaj yalnız durum bilgisini taşır. Örneğin `{type:'idpass:state', status:'guest'}` gönderilir.
+Mesajda jeton, kullanıcı numarası veya adres bulunmaz.
+Tarayıcıda kanal kendiliğinden açılır. Kanalı kapatmak için `tabs:false` verin.
+Tarayıcı dışında kanal için `tabs: name => new BroadcastChannel(name)` verin.
+
 ## E-posta doğrulaması
 
 Keycloak kayıtta e-posta doğrulamasını zorunlu tutar. Bağlantı yalnız kayıt adresine gider.
