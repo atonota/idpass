@@ -829,6 +829,34 @@
         "defaultScope": "openid email profile",
         "syncMode": "IMPORT"
       }
+    },
+    {
+      "alias": "kurum-saml",
+      "displayName": "Kurumsal giriş",
+      "providerId": "saml",
+      "enabled": true,
+      "trustEmail": true,
+      "storeToken": false,
+      "linkOnly": false,
+      "hideOnLogin": true,
+      "firstBrokerLoginFlowAlias": "idpass first broker login",
+      "config": {
+        "entityId": "${IDPASS_SAML_SP_ENTITY_ID:http://localhost:8080/realms/idpass-local}",
+        "idpEntityId": "${IDPASS_SAML_IDP_ENTITY_ID:https://kurum-a.invalid/saml}",
+        "singleSignOnServiceUrl": "${IDPASS_SAML_SSO_URL:https://kurum-a.invalid/saml/sso}",
+        "signingCertificate": "${vault.idpass_saml_signing_certificate}",
+        "nameIDPolicyFormat": "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent",
+        "principalType": "SUBJECT",
+        "allowCreate": "true",
+        "postBindingResponse": "true",
+        "postBindingAuthnRequest": "true",
+        "validateSignature": "true",
+        "wantAssertionsSigned": "true",
+        "wantAuthnRequestsSigned": "true",
+        "signatureAlgorithm": "RSA_SHA256",
+        "allowedClockSkew": "30",
+        "syncMode": "FORCE"
+      }
     }
   ],
   "identityProviderMappers": [
@@ -840,6 +868,16 @@
         "syncMode": "FORCE",
         "claim": "tid",
         "user.attribute": "idp_tenant"
+      }
+    },
+    {
+      "name": "organization",
+      "identityProviderAlias": "kurum-saml",
+      "identityProviderMapper": "hardcoded-attribute-idp-mapper",
+      "config": {
+        "syncMode": "FORCE",
+        "attribute": "idp_tenant",
+        "attribute.value": "${IDPASS_SAML_ORGANIZATION:kurum-a}"
       }
     }
   ],

@@ -19,6 +19,7 @@ const PROVIDER_SETTINGS = Object.freeze({
   oidc: ['clientId', 'clientSecret', 'authorizationUrl', 'tokenUrl', 'issuer'],
   'keycloak-oidc': ['clientId', 'clientSecret', 'authorizationUrl', 'tokenUrl', 'issuer'],
   apple: ['clientId', 'clientSecret', 'teamId', 'keyId'],
+  saml: ['entityId', 'idpEntityId', 'singleSignOnServiceUrl', 'signingCertificate'],
 })
 const SOCIAL_SETTINGS = Object.freeze(['clientId', 'clientSecret'])
 const BUILT_IN_FLOWS = new Set(['first broker login', 'browser'])

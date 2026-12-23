@@ -6,7 +6,8 @@ import {RefreshRate} from './refresh-rate.mjs'
 import {SecondFactorPolicy} from './second-factor.mjs'
 import {GroupRoles} from './group-roles.mjs'
 import {LoginHelp} from './login-help.mjs'
-export {LoginTimings, LoginLimit, RefreshRate, SecondFactorPolicy, GroupRoles, LoginHelp}
+import {EnterpriseRegistry} from './enterprise.mjs'
+export {LoginTimings, LoginLimit, RefreshRate, SecondFactorPolicy, GroupRoles, LoginHelp, EnterpriseRegistry}
 // Keycloak's required action that registers a passkey. The private key stays on the user's device.
 const PASSKEY_TYPE = 'webauthn-passwordless'
 const PASSKEY_ACTION = 'webauthn-register-passwordless'
@@ -982,6 +983,7 @@ export class Idpass {
   #silentCheck
   #providers
   #organizations
+  #enterprises
   #expectedProvider
   #messageLimit
   #actionStatus = null
@@ -1057,7 +1059,7 @@ export class Idpass {
   #loginHelp
   #organization
 
-  constructor(client, {returnTo, desktop, extension, logoutReceiver, network, sessionStore, timings, refreshRate, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, loginLimit, loginHelp, organization, clock, verificationCooldown = 60, identityProviders, outages, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin', organizationPolicies = {}, groupRoles, verificationPolicy = VerificationPolicy.DEFAULT, riskPolicy = RiskPolicy.DEFAULT, now}) {
+  constructor(client, {returnTo, desktop, extension, logoutReceiver, network, sessionStore, timings, refreshRate, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, loginLimit, loginHelp, organization, clock, verificationCooldown = 60, identityProviders, outages, providers = [], organizations = {}, enterprises = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin', organizationPolicies = {}, groupRoles, verificationPolicy = VerificationPolicy.DEFAULT, riskPolicy = RiskPolicy.DEFAULT, now}) {
     if (theme !== undefined || tokens !== undefined) {
       throw new TypeError('Tema yapılandırması durumdan ayrı verilmelidir')
     }
@@ -1094,6 +1096,12 @@ export class Idpass {
       throw new TypeError('Geçersiz sağlayıcı')
     }
     this.#providers = new Set(providers)
+    // Enterprise (SAML) sign-in: each organization has its own provider, for example {'kurum-a': 'kurum-a-saml'}.
+    this.#enterprises = enterprises instanceof EnterpriseRegistry ? enterprises : new EnterpriseRegistry(enterprises)
+    for (const alias of this.#enterprises.aliases) {
+      if (Object.hasOwn(organizations ?? {}, alias)) throw new TypeError('Geçersiz kuruluş')
+      this.#providers.add(alias)
+    }
     // Allowed organizations per provider, for example {microsoft: ['<Entra tenant id>']}.
     if (!organizations || typeof organizations !== 'object' || Array.isArray(organizations) ||
         Object.entries(organizations).some(([alias, list]) => !this.#providers.has(alias) ||
@@ -1579,6 +1587,12 @@ export class Idpass {
     if (provider === undefined) return Object.freeze({issuer, subject: access.sub})
     if (typeof provider !== 'string' || (!this.#providers.has(provider) && provider !== this.#brokeredProvider)) return null
     // idp_tenant comes from the Keycloak user record. Keycloak copies it from the provider at each login.
+    // A registered enterprise provider may only sign in its own organization.
+    const fixed = this.#enterprises.organizationOf(provider)
+    if (fixed !== undefined) {
+      if (access.idp_tenant !== fixed) return null
+      return Object.freeze({issuer, subject: access.sub, provider, organization: fixed})
+    }
     const allowed = this.#organizations.get(provider)
     if (!allowed) return Object.freeze({issuer, subject: access.sub, provider})
     const organization = access.idp_tenant
@@ -2469,6 +2483,24 @@ export class Idpass {
     }
     if (this.#identityProviders) throw new Error('Sağlayıcı kullanılamıyor')
     throw new Error('Sağlayıcı izinli değil')
+  }
+
+  // The organization picks its provider from the fixed record. The answer must come back from that provider.
+  loginToOrganization(organization) {
+    if (this.#closed) return Promise.reject(new Error('İstemci kapalı'))
+    const alias = this.#enterprises.providerFor(organization)
+    if (alias === undefined) return Promise.reject(new Error('Kuruluş kayıtlı değil'))
+    return this.loginWith(alias).then(state => {
+      // A live session of another organization may answer. #settle drops its token and reports "rejected".
+      if (state.status === 'rejected') throw new Error('Kurumsal giriş doğrulanamadı')
+      if (state.authenticated && this.#identity?.organization !== organization) {
+        this.#identity = null
+        this.#dropToken()
+        this.#publish('rejected')
+        throw new Error('Kurumsal giriş doğrulanamadı')
+      }
+      return state
+    })
   }
 
   register(...args) {
