@@ -904,6 +904,20 @@ Kullanıcı Keycloak sayfasına gidip dönerse süre yine ölçülür. Başlang�
 
 Rapordaki `withinTarget` değeri hedef sürede biten başarılı girişlerin sayısıdır. `targetRate` değeri bu sayının bütün girişlere oranıdır. Örneğin yüz girişin doksan beşi hedefte biterse oran 0.95 olur. Yük denemesini yalnız yerel ortamda yapın. Canlı hizmete yük göndermeyin.
 
+## Başarısız oturum yenileme oranı
+
+İstemci oturum yenileme isteklerini sayabilir. Başarılı ve başarısız istekler ayrı sayılır.
+
+1. `const rate = new RefreshRate()` ile bir kayıt açın.
+2. Kaydı istemciye `refreshRate` seçeneğiyle verin.
+3. Raporu `rate.report({from, to})` ile alın. İki değer de milisaniye cinsinden zamandır.
+
+Rapor yalnız `from` ile `to` arasındaki istekleri sayar. `to` anı aralığa girmez. `refresh()` ve `authorize()` çağrılarının Keycloak'a giden istekleri sayılır. Keycloak'a gitmeyen reddedilmiş çağrı sayılmaz.
+
+Rapordaki `failureRate` değeri başarısız isteklerin bütün isteklere oranıdır. Örneğin on istekte bir hata varsa oran 0.1 olur. Aralıkta hiç istek yoksa `measured` değeri `false` olur. Bu durumda `failureRate` ve `successRate` değerleri `null` olur. Rapor sahte yüzde yüz başarı göstermez.
+
+Kayıt yalnız sonucu ve zamanı tutar. Hesap, adres ve oturum anahtarı kayda girmez. Eski kayıtlar varsayılan olarak bir gün sonra silinir. Bu süreyi `retention` seçeneğiyle milisaniye olarak değiştirebilirsiniz.
+
 ## Kullanıcı profili adı güncelleme
 
 `UserProfile` arayüz modelini `KeycloakAccountGateway` üzerinden Keycloak Hesap API'sinden (`/realms/<alan>/account`) ayırır.
