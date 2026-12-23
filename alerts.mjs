@@ -96,6 +96,22 @@ export class KeycloakAdmin {
     return Array.isArray(events) ? events : []
   }
 
+  // Events of the given types in a time range, newest first. dateFrom and dateTo are epoch milliseconds.
+  async events({types, first = 0, max = 100, dateFrom, dateTo} = {}) {
+    if (!Array.isArray(types) || !types.length || !types.every(type => typeof type === 'string' && /^[A-Z_]{1,64}$/.test(type))) {
+      throw new TypeError('Geçersiz olay türü')
+    }
+    if (!Number.isInteger(first) || first < 0 || !Number.isInteger(max) || max < 1) throw new TypeError('Geçersiz sayfa')
+    const query = {type: types, first, max}
+    for (const [key, value] of [['dateFrom', dateFrom], ['dateTo', dateTo]]) {
+      if (value === undefined) continue
+      if (!Number.isFinite(value)) throw new TypeError('Geçersiz tarih')
+      query[key] = new Date(value).toISOString().slice(0, 10)
+    }
+    const events = await this.#get('/events', query)
+    return Array.isArray(events) ? events : []
+  }
+
   // Realm role names of one account, including roles from groups and composite roles.
   async realmRoles(id) {
     if (typeof id !== 'string' || !id) throw new TypeError('Geçersiz kullanıcı numarası')
