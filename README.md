@@ -33,6 +33,7 @@ Giriş ve kayıt için sağlayıcıya yönlendirin. Arayüz durumu tek başına 
 Keycloak kayıtta e-posta doğrulamasını zorunlu tutar. Bağlantı yalnız kayıt adresine gider.
 Bağlantı 15 dakika geçerlidir. Süresi biten bağlantı hesabı doğrulamaz.
 Jetonda `email_verified` değeri doğru değilse istemci erişimi açmaz. Bu durumda durum `unverified` olur.
+E-posta isteğe bağlıysa bu kural değişir. Ayrıntı "Uygulamaya verilen bilgiler" bölümündedir.
 `unverified` durumunda kullanıcıyı yeniden `auth.login()` ile Keycloak sayfasına gönderin.
 Başlatma başarısız olursa yeni bir sağlayıcı ve istemci oluşturun.
 
@@ -76,3 +77,21 @@ Giriş ve kayıtta dil seçmek için kurucu seçeneklerine `locale: 'tr-TR'` vey
 Görünüm yalnız `status` ve `authenticated` değerlerini alır. Kişiyi eşleştirmek için `auth.identity` değerini okuyun. Bu değer yalnız sağlayıcı adresini (`issuer`) ve kalıcı kullanıcı numarasını (`subject`) taşır. Uygulama yetkisini sunucuda ayrıca denetleyin.
 
 Çıkış yalnız bu cihazın oturumunu kapatır. `auth.logout()` önce yerel oturumu geçersiz kılar. Sonra Keycloak çıkışını kayıtlı dönüş adresiyle tamamlar. Korunan sayfayı `new ProtectedPage(auth, yukle)` ile açın. Oturum kapanınca sayfa içeriği silinir. Eski oturumla gelen geç yanıt gösterilmez.
+
+## Uygulamaya verilen bilgiler
+
+Uygulamanın istediği bilgileri kurucuda `scopes` seçeneğiyle yazın. Örnek:
+
+```js
+new Idpass(keycloak, {returnTo, scopes: {
+  profile: {required: true, purpose: 'Siparişte adınızı gösteririz.'},
+  email: {required: false},
+}})
+```
+
+- `disclosure()` her bilgiyi okunur bir adla verir. Zorunlu ve isteğe bağlı bilgiler ayrı listede durur.
+- Her bilginin yanında amacı yazar. Amaç yazılmazsa idpass hazır bir açıklama kullanır.
+- `sharedData()` yalnız oturum açıkken bilgi verir. Uygulama yalnız istediği bilgileri alır.
+- Keycloak e-postayı onaylamadıysa e-posta uygulamaya verilmez.
+- E-posta isteğe bağlıysa onaysız e-posta girişi engellemez.
+- E-posta zorunluysa ya da `scopes` yazılmadıysa onaysız e-posta girişi engeller.
