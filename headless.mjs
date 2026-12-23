@@ -133,6 +133,145 @@ export class Disclosure {
   }
 }
 
+const LIGHT_TOKENS = Object.freeze({
+  background: '#f4f5f7',
+  surface: '#ffffff',
+  text: '#1b1f24',
+  mutedText: '#4b5563',
+  primary: '#00aacc',
+  border: '#cfd4dc',
+  radius: '10px',
+})
+
+const DARK_TOKENS = Object.freeze({
+  background: '#17171a',
+  surface: '#1f1f23',
+  text: '#ececf0',
+  mutedText: '#a8a8b3',
+  primary: '#16b1d0',
+  border: '#3a3a42',
+  radius: '10px',
+})
+
+const FORBIDDEN_THEME_KEYS = new Set([
+  'status', 'authenticated', 'identity', 'issuer', 'iss', 'subject', 'sub',
+  'token', 'accesstoken', 'idtoken', 'refreshtoken', 'actiontoken', 'sessiontoken', 'csrftoken',
+  'password', 'passcode', 'secret', 'clientsecret', 'code', 'codeverifier', 'authorizationcode',
+  'session', 'sessionstate', 'ticket', 'returnto', 'redirecturi', 'username', 'email',
+])
+
+function isPlainObject(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const proto = Object.getPrototypeOf(value)
+  return (proto === Object.prototype || proto === null) && Object.getOwnPropertySymbols(value).length === 0
+}
+
+// Immutable visual configuration kept strictly outside authentication state.
+export class ThemeConfig {
+  constructor(config) {
+    const raw = typeof config === 'string' ? {mode: config} : config
+    if (!isPlainObject(raw)) throw new TypeError('Geçersiz tema yapılandırması')
+    const {mode, name, tokens} = raw
+    if (typeof mode !== 'string' || !/^(light|dark)$/i.test(mode.trim())) {
+      throw new TypeError('Geçersiz tema kipi')
+    }
+    const normalizedMode = mode.trim().toLowerCase()
+    const normalizedName = name === undefined ? normalizedMode : (typeof name === 'string' ? name.trim() : '')
+    if (!normalizedName) throw new TypeError('Geçersiz tema adı')
+
+    let resolvedTokens
+    if (tokens === undefined) {
+      resolvedTokens = normalizedMode === 'dark' ? DARK_TOKENS : LIGHT_TOKENS
+    } else {
+      if (!isPlainObject(tokens)) throw new TypeError('Geçersiz görsel yapılandırma')
+      const clean = {}
+      for (const [key, value] of Object.entries(tokens)) {
+        const trimmedKey = key.trim()
+        if (!trimmedKey) throw new TypeError('Geçersiz görsel anahtar')
+        const normalizedKey = trimmedKey.replace(/[_-\s]/g, '').toLowerCase()
+        if (FORBIDDEN_THEME_KEYS.has(normalizedKey) || /password|secret|passcode/i.test(trimmedKey)) {
+          throw new TypeError('Tema yapılandırması oturum veya gizli veri taşıyamaz')
+        }
+        if (!(typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value)))) {
+          throw new TypeError('Geçersiz görsel değer')
+        }
+        clean[trimmedKey] = value
+      }
+      resolvedTokens = Object.freeze(clean)
+    }
+
+    this.mode = normalizedMode
+    this.name = normalizedName
+    this.tokens = resolvedTokens
+    Object.freeze(this)
+  }
+
+  static LIGHT = new ThemeConfig({mode: 'light', name: 'light', tokens: LIGHT_TOKENS})
+  static DARK = new ThemeConfig({mode: 'dark', name: 'dark', tokens: DARK_TOKENS})
+
+  static from(input) {
+    if (input instanceof ThemeConfig) return input
+    if (input === 'light') return ThemeConfig.LIGHT
+    if (input === 'dark') return ThemeConfig.DARK
+    if (typeof input === 'string') return new ThemeConfig(input)
+    if (isPlainObject(input)) return new ThemeConfig(input)
+    throw new TypeError('Geçersiz tema yapılandırması')
+  }
+
+  static equals(left, right) {
+    if (left === right) return true
+    if (!(left instanceof ThemeConfig) || !(right instanceof ThemeConfig)) return false
+    if (left.mode !== right.mode || left.name !== right.name) return false
+    const leftKeys = Object.keys(left.tokens), rightKeys = Object.keys(right.tokens)
+    if (leftKeys.length !== rightKeys.length) return false
+    return leftKeys.every(key => Object.hasOwn(right.tokens, key) && Object.is(left.tokens[key], right.tokens[key]))
+  }
+}
+
+// Separate named visual theme catalog (e.g. light and dark palettes).
+export class ThemeCatalog {
+  #themes = new Map()
+  #names
+
+  constructor(themes) {
+    if (!isPlainObject(themes)) throw new TypeError('Geçersiz tema kataloğu')
+    const entries = Object.entries(themes)
+    if (entries.length === 0) throw new TypeError('Tema kataloğu boş olamaz')
+    for (const [rawKey, definition] of entries) {
+      const key = rawKey.trim()
+      if (!key) throw new TypeError('Geçersiz tema adı')
+      if (definition instanceof ThemeConfig) {
+        this.#themes.set(key, definition)
+      } else if (isPlainObject(definition)) {
+        const inferredMode = definition.mode ?? (/^(light|dark)$/i.test(key) ? key : undefined)
+        const resolvedName = definition.name ?? key
+        this.#themes.set(key, new ThemeConfig({...definition, mode: inferredMode, name: resolvedName}))
+      } else {
+        throw new TypeError('Geçersiz tema yapılandırması')
+      }
+    }
+    this.#names = Object.freeze([...this.#themes.keys()])
+    Object.freeze(this)
+  }
+
+  static DEFAULT = new ThemeCatalog({light: ThemeConfig.LIGHT, dark: ThemeConfig.DARK})
+
+  has(name) {
+    return typeof name === 'string' && this.#themes.has(name.trim())
+  }
+
+  get(name) {
+    if (typeof name !== 'string') throw new RangeError('Tema bulunamadı')
+    const theme = this.#themes.get(name.trim())
+    if (!theme) throw new RangeError('Tema bulunamadı')
+    return theme
+  }
+
+  names() {
+    return this.#names
+  }
+}
+
 // The caller owns a dedicated Keycloak adapter. Secrets never enter the view model.
 
 // Live owner of each adapter. Two live applications must never share one adapter's session.
@@ -215,6 +354,11 @@ function sameProfileView(a, b) {
 }
 
 export class Idpass {
+  static #AUTHENTICATED_ACTIONS = Object.freeze(['authorize', 'refresh', 'logout'])
+  static #UNVERIFIED_ACTIONS = Object.freeze(['login', 'logout'])
+  static #PENDING_ACTIONS = Object.freeze(['logout'])
+  static #NO_ACTIONS = Object.freeze([])
+
   #client
   #listeners = new Set()
   #state = Object.freeze({status: 'idle', authenticated: false})
@@ -225,6 +369,9 @@ export class Idpass {
   #logoutTargets
   #registration
   #resetPassword
+  #idleActions
+  #guestActions
+  #expiredActions
   #locale
   #navigate
   #reauth = false
@@ -241,7 +388,10 @@ export class Idpass {
   #errorCode
   #identityProviders
 
-  constructor(client, {returnTo, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, identityProviders, profile, location, history, scopes}) {
+  constructor(client, {returnTo, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, identityProviders, profile, location, history, scopes, theme, tokens}) {
+    if (theme !== undefined || tokens !== undefined) {
+      throw new TypeError('Tema yapılandırması durumdan ayrı verilmelidir')
+    }
     const home = registeredAddress(returnTo)
     if (!Array.isArray(logoutTargets)) throw new TypeError('Geçersiz çıkış adresleri')
     // Every address here must also be in the Keycloak client's post.logout.redirect.uris.
@@ -259,8 +409,24 @@ export class Idpass {
     this.#client = client
     this.#identityProviders = identityProviders
     this.#returnTo = home
-    this.#registration = registration
-    this.#resetPassword = resetPassword
+    this.#registration = Boolean(registration)
+    this.#resetPassword = Boolean(resetPassword)
+    this.#idleActions = Object.freeze([
+      'start',
+      'login',
+      ...(this.#registration ? ['register'] : []),
+      ...(this.#resetPassword ? ['resetPassword'] : []),
+    ])
+    this.#guestActions = Object.freeze([
+      'login',
+      ...(this.#registration ? ['register'] : []),
+      ...(this.#resetPassword ? ['resetPassword'] : []),
+    ])
+    this.#expiredActions = Object.freeze([
+      'login',
+      ...(this.#resetPassword ? ['resetPassword'] : []),
+      'logout',
+    ])
     this.#navigate = navigate
     this.#location = location
     this.#history = history
@@ -287,6 +453,34 @@ export class Idpass {
     if (this.#state.status === 'expired') return this.#messages.describe('session_expired')
     if (this.#state.status === 'error') return this.#messages.describe(this.#errorCode)
     return null
+  }
+
+  // Available headless actions depend strictly on authentication state and enabled capabilities, never on visual theme.
+  get actions() {
+    switch (this.#state.status) {
+      case 'idle':
+        return this.#idleActions
+      case 'guest':
+      case 'rejected':
+      case 'error':
+        return this.#guestActions
+      case 'unverified':
+        return Idpass.#UNVERIFIED_ACTIONS
+      case 'expired':
+        return this.#expiredActions
+      case 'authenticated':
+        return Idpass.#AUTHENTICATED_ACTIONS
+      case 'login':
+      case 'register':
+      case 'resetPassword':
+        return Idpass.#PENDING_ACTIONS
+      default:
+        return Idpass.#NO_ACTIONS
+    }
+  }
+
+  view(themeOptions) {
+    return new AuthView(this, themeOptions)
   }
 
   // Issuer and subject together identify the person. Never part of the view state.
@@ -819,5 +1013,138 @@ export class ProtectedPage {
     this.#content = content
     for (const listener of [...this.#listeners]) listener(content)
     return content
+  }
+}
+
+// Binds a separate visual theme configuration to Idpass without coupling theme switches to the sign-in lifecycle.
+export class AuthView {
+  static #ACTIONS = new Set(['start', 'login', 'register', 'resetPassword', 'refresh', 'authorize', 'logout'])
+
+  #auth
+  #catalog = null
+  #theme
+  #model
+  #unsubscribe
+  #listeners = new Set()
+  #closed = false
+
+  constructor(auth, themeOptions) {
+    if (!(auth instanceof Idpass)) throw new TypeError('Geçersiz kimlik istemcisi')
+    this.#auth = auth
+
+    if (themeOptions === undefined) {
+      this.#catalog = ThemeCatalog.DEFAULT
+      this.#theme = ThemeConfig.LIGHT
+    } else if (themeOptions instanceof ThemeCatalog) {
+      this.#catalog = themeOptions
+      this.#theme = themeOptions.get(themeOptions.has('light') ? 'light' : themeOptions.names()[0])
+    } else if (themeOptions instanceof ThemeConfig) {
+      this.#theme = themeOptions
+    } else if (typeof themeOptions === 'string') {
+      this.#catalog = ThemeCatalog.DEFAULT
+      const normalized = themeOptions.trim().toLowerCase()
+      this.#theme = this.#catalog.has(normalized) ? this.#catalog.get(normalized) : ThemeConfig.from(themeOptions)
+    } else if (isPlainObject(themeOptions) && Object.hasOwn(themeOptions, 'themes')) {
+      if (Object.hasOwn(themeOptions, 'status') || Object.hasOwn(themeOptions, 'authenticated')) {
+        throw new TypeError('Tema yapılandırması oturum veya gizli veri taşıyamaz')
+      }
+      this.#catalog = themeOptions.themes instanceof ThemeCatalog
+        ? themeOptions.themes
+        : new ThemeCatalog(themeOptions.themes)
+      const initial = themeOptions.theme ?? (this.#catalog.has('light') ? 'light' : this.#catalog.names()[0])
+      this.#theme = this.#resolveTheme(initial)
+    } else {
+      this.#theme = ThemeConfig.from(themeOptions)
+    }
+
+    this.#model = this.#buildModel()
+    this.#unsubscribe = auth.subscribe(state => this.#sync(state))
+  }
+
+  #resolveTheme(next) {
+    if (next instanceof ThemeConfig) return next
+    if (typeof next === 'string') {
+      return this.#catalog ? this.#catalog.get(next) : ThemeConfig.from(next)
+    }
+    return ThemeConfig.from(next)
+  }
+
+  #buildModel() {
+    return Object.freeze({
+      state: this.#auth.state,
+      theme: this.#theme,
+      actions: this.#auth.actions,
+    })
+  }
+
+  #sync(nextState) {
+    if (this.#closed) return
+    const prevState = this.#model.state
+    const sameState = prevState.status === nextState.status && prevState.authenticated === nextState.authenticated
+    const sameActions = this.#model.actions === this.#auth.actions
+    if (prevState === nextState && sameActions) return
+    this.#model = this.#buildModel()
+    if (sameState && sameActions) return
+    for (const listener of [...this.#listeners]) listener(this.#model)
+  }
+
+  get state() { return this.#auth.state }
+  get theme() { return this.#theme }
+  get actions() { return this.#auth.actions }
+  get model() { return this.#model }
+  get closed() { return this.#closed }
+
+  can(action) {
+    return !this.#closed && this.#auth.actions.includes(action)
+  }
+
+  setTheme(next) {
+    if (this.#closed) throw new Error('Görünüm kapalı')
+    const resolved = this.#resolveTheme(next)
+    if (ThemeConfig.equals(this.#theme, resolved)) return this.#theme
+    this.#theme = resolved
+    this.#model = this.#buildModel()
+    for (const listener of [...this.#listeners]) listener(this.#model)
+    return this.#theme
+  }
+
+  subscribe(listener) {
+    if (this.#closed) throw new Error('Görünüm kapalı')
+    if (typeof listener !== 'function') throw new TypeError('Geçersiz abone')
+    this.#listeners.add(listener)
+    listener(this.#model)
+    return () => this.#listeners.delete(listener)
+  }
+
+  run(action) {
+    if (this.#closed) return Promise.reject(new Error('Görünüm kapalı'))
+    if (arguments.length > 1) return Promise.reject(new TypeError('Arayüz parola veya kimlik bilgisi almaz'))
+    if (!AuthView.#ACTIONS.has(action)) return Promise.reject(new RangeError('Bilinmeyen eylem'))
+    if (action === 'start') return this.#auth.start()
+    if (!this.can(action) && this.state.status !== action) {
+      return Promise.reject(new Error('Bu durumda eylem kullanılamaz'))
+    }
+    return this.#auth[action]()
+  }
+
+  #invoke(action, argCount) {
+    if (argCount > 0) return Promise.reject(new TypeError('Arayüz parola veya kimlik bilgisi almaz'))
+    return this.run(action)
+  }
+
+  start() { return this.#invoke('start', arguments.length) }
+  login() { return this.#invoke('login', arguments.length) }
+  register() { return this.#invoke('register', arguments.length) }
+  resetPassword() { return this.#invoke('resetPassword', arguments.length) }
+  refresh() { return this.#invoke('refresh', arguments.length) }
+  authorize() { return this.#invoke('authorize', arguments.length) }
+  logout() { return this.#invoke('logout', arguments.length) }
+
+  close() {
+    if (this.#closed) return
+    this.#closed = true
+    this.#unsubscribe?.()
+    this.#unsubscribe = undefined
+    this.#listeners.clear()
   }
 }

@@ -57,6 +57,11 @@ Keycloak girişten sonra adrese tek kullanımlık değerler ekler. Örneğin yet
 `auth.start()` bu değerleri adres çubuğundan ve tarayıcı geçmişinden siler.
 İstemci uygulamanın kendi parametrelerini silmez. Örneğin `?theme=dark` adreste kalır.
 İstemci yalnız `returnTo` yolundaki adresi temizler. Başka sayfalara dokunmaz.
+## Uygulama teması ve görünüm ayrımı
+
+Görsel değerleri kimlik durumundan ayrı olarak `ThemeConfig` veya `ThemeCatalog` ile tanımlayın.
+`auth.view(...)` (veya `new AuthView(auth, ...)`) aynı giriş durumunu açık ve koyu temalarda aynı eylemlerle (`view.actions`) sunar.
+`view.setTheme('dark')` yalnızca görsel temayı günceller; `auth.state` değişmez ve süren giriş süreci sıfırlanmaz.
 
 ## E-posta doğrulaması
 
