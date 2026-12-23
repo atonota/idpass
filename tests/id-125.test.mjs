@@ -131,3 +131,23 @@ test('id-125.test.mjs#iki: A için yeni istek sınırın ötesine geçemez ve be
   assert.equal(open.state.status, 'authenticated')
   open.app.close()
 })
+
+test('Aynı sayfada yapılan yeni deneme kalan süreyi bildirir', async () => {
+  const space = trialSpace()
+  await fillQuota(space, clientA)
+  const {app} = await attempt(space, clientA, 'success')
+  space.clock.tick(20_000)
+  await assert.rejects(app.login(), {retryAfter: 40})
+  app.close()
+})
+
+test('Depolama alanı dolarsa sayaç son denemeleri korur', () => {
+  const space = trialSpace()
+  const limit = new LoginLimit(LIMIT, {storage: space.storage, now: space.clock.now})
+  const key = LoginLimit.keyFor(localAdapter(clientA))
+  limit.take(key)
+  space.storage.setItem = () => { throw new Error('Alan dolu') }
+  limit.take(key)
+  limit.take(key)
+  assert.equal(limit.take(key).allowed, false)
+})

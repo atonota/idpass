@@ -10,6 +10,7 @@ export class LoginLimit {
   #storage
   #now
   #memory = new Map()
+  #pending = new Map()
 
   constructor({max = LoginLimit.DEFAULT.max, windowSeconds = LoginLimit.DEFAULT.windowSeconds} = {}, {storage, now} = {}) {
     if (!Number.isInteger(max) || max < 1 || !Number.isFinite(windowSeconds) || windowSeconds <= 0) {
@@ -46,7 +47,7 @@ export class LoginLimit {
     if (raw !== null) {
       try {
         const parsed = JSON.parse(raw)
-        if (Array.isArray(parsed)) list = parsed.filter(Number.isFinite)
+        if (Array.isArray(parsed)) list = parsed.filter(Number.isFinite).concat(this.#pending.get(slot) ?? [])
       } catch {}
     }
     return list.filter(time => time > now - this.#window && time <= now).sort((a, b) => a - b)
@@ -72,7 +73,14 @@ export class LoginLimit {
     if (recent.length >= this.#max) return {allowed: false, remaining: 0, retryAfter: this.#wait(recent, now)}
     recent.push(now)
     this.#memory.set(slot, recent)
-    try { this.#storage?.setItem(slot, JSON.stringify(recent)) } catch {}
+    try {
+      this.#storage?.setItem(slot, JSON.stringify(recent))
+      this.#pending.delete(slot)
+    } catch {
+      // Keep local starts separate so a later read can include other tabs too.
+      const pending = (this.#pending.get(slot) ?? []).filter(time => time > now - this.#window && time <= now)
+      this.#pending.set(slot, [...pending, now])
+    }
     return {allowed: true, remaining: this.#max - recent.length}
   }
 }

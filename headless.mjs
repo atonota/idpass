@@ -1901,7 +1901,10 @@ export class Idpass {
     this.#dropRemoval()
     const refused = this.#refuseCredentials(args)
     if (refused) return refused
-    if (!this.#closed && this.#waiting()) return Promise.reject(new Error('Yeniden denemeden önce bekleyin'))
+    if (!this.#closed && this.#waiting()) {
+      const retryAfter = Math.max(1, Math.ceil((this.state.retryAt - this.#clock.now()) / 1000))
+      return Promise.reject(Object.assign(new Error('Yeniden denemeden önce bekleyin'), {retryAfter}))
+    }
     const missing = this.#redirect('login')
     if (missing) return missing
     const over = this.#takeLoginQuota()
