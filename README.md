@@ -928,8 +928,8 @@ Sayaç yalnız zaman bilgisini tarayıcı deposunda tutar. Hesap, parola ve otur
 Keycloak postayı doğrudan posta sunucusuna gönderir. Posta sunucusu kapalıysa ileti bekler.
 Bekleyen iletideki bağlantının süresi dolabilir. `MailRelay` bu iletiyi kişiye göndermez.
 
-1. Aktarıcıyı Keycloak ile aynı özel ağda çalıştırın.
-2. Keycloak ayarında `smtpServer.host` değerine aktarıcının adını yazın.
+1. Aktarıcıyı Keycloak ile aynı makinede çalıştırın.
+2. Keycloak ayarında `smtpServer.host` değerine `127.0.0.1` yazın.
 3. Aktarıcıya gerçek posta sunucusunu `SmtpMailer` ile verin.
 
 ```js
@@ -937,10 +937,14 @@ import {SmtpMailer} from '@atonota/idpass/alerts'
 import {MailQueue, MailRelay} from '@atonota/idpass/mailqueue'
 const transport = new SmtpMailer({host:'posta.ornek.test', port:465, secure:true, from:'no-reply@ornek.test'})
 const relay = new MailRelay({queue: new MailQueue({transport})})
-await relay.listen(1025, '0.0.0.0')
+await relay.listen(1025)
 ```
 
-Aktarıcı her gönderimden hemen önce bağlantı süresini yeniden okur.
+Aktarıcı yalnız yerel bağlantıları kabul eder. Yalnız güvenilir işlemlerle aynı ağ alanını paylaşın.
+Her iletide tek alıcı bulunur. Kuyruk en çok 100 ileti ve 8 MiB tutar.
+Kuyruk dolunca aktarıcı 452 yanıtı verir. Gönderen daha sonra tekrar deneyebilir.
+Aktarıcı her gönderimden önce bağlantının bitiş zamanını denetler.
+Bağlantısız sayısal kodlar bu denetimin dışındadır.
 Süre Keycloak bağlantısındaki `key` değerinin `exp` alanından gelir.
 Süre dolmadıysa ileti olduğu gibi gider. Örneğin 15 dakikalık bağlantı 10 dakika bekleyince yine gider.
 Süre dolduysa ileti kuyruktan silinir ve gönderilmez.

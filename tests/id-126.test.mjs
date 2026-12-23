@@ -170,3 +170,63 @@ test('ID-126 bağlantısız ileti ve okunamayan bağlantı', () => {
   assert.deepEqual(queue.add({to: 'ayse@example.test', data: 'Subject: Uyarı\r\n\r\nBağlantı yok.'}), {queued: 1, expired: 0})
   assert.deepEqual(queue.add({to: 'ayse@example.test', data: 'Subject: x\r\n\r\nhttp://k/realms/r/login-actions/action-token?key=bozuk'}), {queued: 0, expired: 1})
 })
+
+test('Aktarıcı yalnız aynı makineden posta alır', async () => {
+  const queue = new MailQueue({transport: {relay: async () => {}}})
+  const relay = new MailRelay({queue})
+  try {
+    await assert.rejects(async () => relay.listen(0, '192.0.2.1'), /yerel/)
+  } finally {
+    await relay.close()
+  }
+})
+
+test('Kuyruk alıcı, ileti ve bayt sınırını aşamaz', async () => {
+  const queue = new MailQueue({transport: {relay: async () => {}}, maxMessages: 2, maxBytes: 8})
+  const mail = {to: 'a@example.test', data: 'ççç'}
+  assert.throws(() => queue.add({...mail, to: [mail.to, mail.to]}), /alıcı/)
+  queue.add(mail)
+  assert.throws(() => queue.add(mail), {code: 'QUEUE_FULL'})
+  queue.add({...mail, data: 'x'})
+  assert.throws(() => queue.add({...mail, data: 'x'}), {code: 'QUEUE_FULL'})
+  assert.equal(queue.size, 2)
+  await queue.flush()
+  assert.equal(queue.add(mail).queued, 1)
+})
+
+test('Gönderim sürerken gelen ileti aynı turda gider', async () => {
+  const sent = []
+  const queue = new MailQueue({transport: {relay: async ({data}) => { sent.push(data) }}})
+  const to = 'a@example.test'
+  queue.add({to, data: 'ilk'})
+  const pending = queue.flush()
+  queue.add({to, data: 'ikinci'})
+  assert.equal(queue.flush(), pending)
+  assert.equal((await pending).sent, 2)
+  assert.deepEqual(sent, ['ilk', 'ikinci'])
+})
+
+test('Dinleme ayarları bağlantı noktası yerine geçemez', async () => {
+  const queue = new MailQueue({transport: {relay: async () => {}}})
+  for (const port of [{port: 0, host: '127.0.0.1'}, '1025', -1, 65536, 1.5]) {
+    const relay = new MailRelay({queue})
+    try {
+      await assert.rejects(relay.listen(port), /bağlantı noktası/)
+    } finally {
+      await relay.close()
+    }
+  }
+})
+
+test('Kuyruk dolunca gönderen geçici hata alır', async () => {
+  const queue = new MailQueue({transport: {relay: async () => {}}, maxMessages: 1})
+  const relay = new MailRelay({queue})
+  const {port} = await relay.listen(0)
+  try {
+    queue.add({to: 'a@example.test', data: 'Bekleyen ileti'})
+    assert.deepEqual(await keycloakSends(port, 'Subject: test\r\n\r\nTest'), [220, 250, 250, 250, 354, 452, 221])
+    assert.equal(queue.size, 1)
+  } finally {
+    await relay.close()
+  }
+})

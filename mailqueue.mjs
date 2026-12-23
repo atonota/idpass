@@ -72,11 +72,18 @@ export class MailQueue {
   #transport
   #now
   #items = []
-  #sequence = 0
+  #maxBytes
+  #maxMessages
+  #bytes = 0
   #flushing = null
 
   // transport.relay({to, data}) forwards one message. SmtpMailer from '@atonota/idpass/alerts' fits.
-  constructor({transport, now = Date.now}) {
+  constructor({transport, now = Date.now, maxMessages = 100, maxBytes = 8 * 1024 * 1024}) {
+    if (![maxMessages, maxBytes].every(value => Number.isSafeInteger(value) && value > 0)) {
+      throw new TypeError('Geçersiz kuyruk sınırı')
+    }
+    this.#maxBytes = maxBytes
+    this.#maxMessages = maxMessages
     if (typeof transport?.relay !== 'function') throw new TypeError('Geçersiz posta aktarıcı')
     if (typeof now !== 'function') throw new TypeError('Geçersiz saat')
     this.#transport = transport
@@ -85,50 +92,65 @@ export class MailQueue {
 
   get size() { return this.#items.length }
 
-  // Adds one message per recipient. A message whose link already expired is not queued.
+  // Accepts one recipient per message. A message whose link already expired is not queued.
   add({to, data}) {
-    const recipients = [to].flat().filter(address => typeof address === 'string' && ADDRESS.test(address))
-    if (!recipients.length || typeof data !== 'string' || !data) throw new TypeError('Geçersiz ileti')
+    if (typeof to !== 'string' || !ADDRESS.test(to)) throw new TypeError('Tek alıcı gerekir')
+    if (typeof data !== 'string' || !data) throw new TypeError('Geçersiz ileti')
+    const bytes = Buffer.byteLength(data)
+    if (this.#items.length >= this.#maxMessages || this.#bytes + bytes > this.#maxBytes) {
+      throw Object.assign(new Error('Posta kuyruğu dolu'), {code: 'QUEUE_FULL'})
+    }
     const deadline = linkDeadline(data)
-    if (deadline !== null && deadline <= this.#now()) return {queued: 0, expired: recipients.length}
-    for (const address of recipients) this.#items.push({id: ++this.#sequence, to: address, data, deadline})
-    return {queued: recipients.length, expired: 0}
+    if (deadline !== null && deadline <= this.#now()) return {queued: 0, expired: 1}
+    this.#items.push({to, data, bytes, deadline})
+    this.#bytes += bytes
+    return {queued: 1, expired: 0}
   }
 
   // Tries every waiting message once, oldest first. The link time is checked again right before sending.
   // A failed delivery stays in the queue for the next attempt. Returns only counts.
   flush() {
-    this.#flushing ??= this.#run().finally(() => { this.#flushing = null })
+    this.#flushing ??= Promise.resolve().then(() => this.#run())
     return this.#flushing
   }
 
   async #run() {
     const result = {sent: 0, expired: 0, failed: 0}
-    for (const item of [...this.#items]) {
-      if (item.deadline !== null && item.deadline <= this.#now()) {
-        this.#remove(item)
-        result.expired++
-        continue
+    try {
+      let index = 0
+      while (index < this.#items.length) {
+        const item = this.#items[index]
+        if (item.deadline !== null && item.deadline <= this.#now()) {
+          this.#remove(item)
+          result.expired++
+          continue
+        }
+        try {
+          await this.#transport.relay({to: item.to, data: item.data})
+          this.#remove(item)
+          result.sent++
+        } catch {
+          result.failed++
+          index++
+        }
       }
-      try {
-        await this.#transport.relay({to: item.to, data: item.data})
-        this.#remove(item)
-        result.sent++
-      } catch {
-        result.failed++
-      }
+    } finally {
+      this.#flushing = null
     }
     return result
   }
 
   #remove(item) {
     const index = this.#items.indexOf(item)
-    if (index >= 0) this.#items.splice(index, 1)
+    if (index >= 0) {
+      this.#items.splice(index, 1)
+      this.#bytes -= item.bytes
+    }
   }
 }
 
 // A small SMTP server that Keycloak uses as its mail server. It accepts messages into a MailQueue
-// and starts a delivery attempt after each one. Listen only on a private network.
+// and starts a delivery attempt after each one. Only numeric loopback addresses are allowed.
 export class MailRelay {
   #queue
   #server
@@ -139,13 +161,19 @@ export class MailRelay {
 
   constructor({queue, maxBytes = 1024 * 1024, retryMs = 60000}) {
     if (!(queue instanceof MailQueue)) throw new TypeError('Geçersiz posta kuyruğu')
+    if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || !Number.isSafeInteger(retryMs) || retryMs < 0 || retryMs > 2147483647) {
+      throw new TypeError('Geçersiz posta sınırı')
+    }
     this.#queue = queue
     this.#limit = maxBytes
     this.#retry = retryMs
     this.#server = createServer(socket => this.#session(socket))
+    this.#server.maxConnections = 16
   }
 
-  listen(port = 1025, host = '127.0.0.1') {
+  async listen(port = 1025, host = '127.0.0.1') {
+    if (!Number.isInteger(port) || port < 0 || port > 65535) throw new TypeError('Geçersiz bağlantı noktası')
+    if (host !== '127.0.0.1' && host !== '::1') throw new Error('Yalnız yerel bağlantı kabul edilir')
     return new Promise((resolve, reject) => {
       this.#server.once('error', reject)
       this.#server.listen(port, host, () => { this.#server.off('error', reject); resolve(this.#server.address()) })
@@ -163,7 +191,7 @@ export class MailRelay {
     clearTimeout(this.#timer)
     this.#timer = null
     const result = await this.#queue.flush()
-    if (this.#queue.size && !this.#closed && this.#retry > 0) {
+    if (!this.#timer && this.#queue.size && !this.#closed && this.#retry > 0) {
       this.#timer = setTimeout(() => this.deliver().catch(() => {}), this.#retry)
       this.#timer.unref()
     }
@@ -185,18 +213,18 @@ export class MailRelay {
         buffer = buffer.slice(index + 2)
         if (reading) {
           if (line !== '.') {
-            size += line.length + 2
+            size += Buffer.byteLength(line) + 2
             if (size <= this.#limit) body += (line.startsWith('.') ? line.slice(1) : line) + '\r\n'
             continue
           }
           if (size > this.#limit) socket.write('552 ileti çok büyük\r\n')
           else {
             try {
-              this.#queue.add({to, data: body})
+              this.#queue.add({to: to[0], data: body})
               socket.write('250 kuyruğa alındı\r\n')
               this.deliver().catch(() => {})
-            } catch {
-              socket.write('554 ileti alınamadı\r\n')
+            } catch (error) {
+              socket.write(error.code === 'QUEUE_FULL' ? '452 kuyruk dolu\r\n' : '554 ileti alınamadı\r\n')
             }
           }
           reset()
@@ -208,6 +236,7 @@ export class MailRelay {
         else if (command === 'MAIL') { from = argument ?? null; to = []; socket.write(from === null ? '501 gönderen eksik\r\n' : '250 tamam\r\n') }
         else if (command === 'RCPT') {
           if (from === null) socket.write('503 önce gönderen\r\n')
+          else if (to.length) socket.write('452 tek alıcı gerekir\r\n')
           else if (!argument || !ADDRESS.test(argument)) socket.write('501 alıcı geçersiz\r\n')
           else { to.push(argument); socket.write('250 tamam\r\n') }
         }
