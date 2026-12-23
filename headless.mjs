@@ -15,8 +15,10 @@ export class Idpass {
   #signedOut = false
   #identity = null
   #session = 0
+  #providers
+  #expectedProvider
 
-  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate}) {
+  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate, providers = []}) {
     const url = new URL(returnTo)
     if (url.username || url.password || url.hash || url.search ||
         !(url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === 'localhost'))) {
@@ -25,6 +27,11 @@ export class Idpass {
     if (navigate !== undefined && typeof navigate !== 'function') {
       throw new TypeError('Geçersiz yönlendirici')
     }
+    // Keycloak identity provider aliases this app accepts, for example ['apple'].
+    if (!Array.isArray(providers) || providers.some(alias => typeof alias !== 'string' || !/^[a-z0-9][a-z0-9_-]*$/i.test(alias))) {
+      throw new TypeError('Geçersiz sağlayıcı')
+    }
+    this.#providers = new Set(providers)
     this.#client = client
     this.#returnTo = url.href
     this.#registration = registration
@@ -62,8 +69,16 @@ export class Idpass {
       const audience = Array.isArray(id.aud) ? id.aud : [id.aud]
       if (id.sub !== access.sub || !audience.includes(client.clientId) ||
           ((audience.length > 1 || id.azp !== undefined) && id.azp !== client.clientId)) return null
+      if (id.identity_provider !== undefined && id.identity_provider !== access.identity_provider) return null
     }
-    return Object.freeze({issuer, subject: access.sub})
+    // Keycloak keeps one account per provider alias and the provider's stable user number.
+    // The subject below is Keycloak's, so a missing or changed e-mail never moves the identity.
+    // Keycloak adds identity_provider after a brokered login. It must name a provider this app lists.
+    const provider = access.identity_provider
+    if (this.#expectedProvider !== undefined && provider !== this.#expectedProvider) return null
+    if (provider === undefined) return Object.freeze({issuer, subject: access.sub})
+    if (typeof provider !== 'string' || !this.#providers.has(provider)) return null
+    return Object.freeze({issuer, subject: access.sub, provider})
   }
 
   #settle(fallback) {
@@ -198,7 +213,18 @@ export class Idpass {
 
   login() {
     return this.#run('login', async () => {
+      this.#expectedProvider = undefined
       await this.#client.login(this.#entryOptions())
+      if (this.#client.authenticated) this.#reauth = false
+    })
+  }
+  // Sends the user straight to a listed Keycloak identity provider, for example 'apple'.
+  // Keycloak's first broker login flow decides whether a new account is created.
+  loginWith(alias) {
+    if (typeof alias !== 'string' || !this.#providers.has(alias)) return Promise.reject(new Error('Sağlayıcı izinli değil'))
+    return this.#run('login', async () => {
+      this.#expectedProvider = alias
+      await this.#client.login({...this.#entryOptions(), idpHint: alias})
       if (this.#client.authenticated) this.#reauth = false
     })
   }

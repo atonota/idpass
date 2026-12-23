@@ -39,6 +39,36 @@
     ]
   },
 
+  "identityProviders": [{
+    "alias": "apple",
+    "displayName": "Apple",
+    "providerId": "apple",
+    "enabled": true,
+    "trustEmail": true,
+    "storeToken": false,
+    "linkOnly": false,
+    "hideOnLogin": false,
+    "firstBrokerLoginFlowAlias": "idpass first broker login",
+    "config": {
+      "clientId": "${IDPASS_APPLE_SERVICE_ID:idpass-local-apple}",
+      "clientSecret": "${vault.idpass_apple_private_key}",
+      "teamId": "${IDPASS_APPLE_TEAM_ID:LOCALTEAM1}",
+      "keyId": "${IDPASS_APPLE_KEY_ID:LOCALKEY01}",
+      "syncMode": "IMPORT",
+      "defaultScope": "name%20email",
+      "tokenExchangeAccountLinkingEnabled": "false"
+    }
+  }],
+  "authenticationFlows": [{
+    "alias": "idpass first broker login",
+    "description": "One account per external identity. A same-email account is never linked automatically.",
+    "providerId": "basic-flow",
+    "topLevel": true,
+    "builtIn": false,
+    "authenticationExecutions": [
+      {"authenticator": "idp-create-user-if-unique", "authenticatorFlow": false, "requirement": "REQUIRED", "priority": 10, "userSetupAllowed": false}
+    ]
+  }],
   "ssoSessionIdleTimeout": 300,
   "clients": [{
     "clientId": "idpass-local",
@@ -50,6 +80,13 @@
     "directAccessGrantsEnabled": false,
     "redirectUris": ["http://localhost:5173/"],
     "webOrigins": ["http://localhost:5173"],
-    "attributes": {"pkce.code.challenge.method":"S256","post.logout.redirect.uris":"http://localhost:5173/"}
+    "attributes": {"pkce.code.challenge.method":"S256","post.logout.redirect.uris":"http://localhost:5173/"},
+    "protocolMappers": [{
+      "name": "identity provider",
+      "protocol": "openid-connect",
+      "protocolMapper": "oidc-usersessionmodel-note-mapper",
+      "consentRequired": false,
+      "config": {"user.session.note":"identity_provider","claim.name":"identity_provider","jsonType.label":"String","id.token.claim":"true","access.token.claim":"true","introspection.token.claim":"true"}
+    }]
   }]
 }

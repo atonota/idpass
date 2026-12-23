@@ -28,6 +28,24 @@ await auth.start()
 
 Giriş ve kayıt için sağlayıcıya yönlendirin. Arayüz durumu tek başına sunucu yetkisi vermez.
 
+## Apple ile giriş
+
+Uygulama Apple girişini açıkça izinli listeye ekler.
+
+```js
+const auth = new Idpass(adapter, {returnTo:'http://localhost:5173/', providers:['apple']})
+await auth.loginWith('apple')
+```
+
+Keycloak, Apple girişini ek bir eklentiyle yapar. Dockerfile bu eklentiyi sabit sürüm ve özetle kurar.
+Apple e-postayı yalnız ilk girişte gönderir. Gizli adres de olabilir.
+Keycloak hesabı e-postayla değil, Apple kullanıcı numarasıyla bulur.
+Sonraki girişte e-posta gelmese de aynı hesap açılır. Kayıtlı e-posta değişmez.
+Apple kullanıcı numarası değişirse Keycloak eski hesabı bağlamaz. Eski hesaba erişilemez.
+Aynı e-postalı başka bir hesap varsa Keycloak yeni hesap açmaz.
+Apple anahtarı Keycloak kasasında `idpass_apple_private_key` adıyla durur.
+Hizmet numarası, takım numarası ve anahtar numarası şu ortam değişkenlerinden gelir: `IDPASS_APPLE_SERVICE_ID`, `IDPASS_APPLE_TEAM_ID`, `IDPASS_APPLE_KEY_ID`.
+
 ## E-posta doğrulaması
 
 Keycloak kayıtta e-posta doğrulamasını zorunlu tutar. Bağlantı yalnız kayıt adresine gider.
