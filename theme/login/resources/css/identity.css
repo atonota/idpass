@@ -275,6 +275,15 @@
   color: var(--at-primary-text);
 }
 
+/* Application logo (ID-70). It takes the place of the base mark and keeps its size. */
+.at-brand__logo {
+  flex: none;
+  display: block;
+  inline-size: var(--at-brand-mark-size);
+  block-size: var(--at-brand-mark-size);
+  object-fit: contain;
+}
+
 .at-brand__name {
   min-inline-size: 0;
 }
@@ -391,6 +400,15 @@
   font-family: var(--at-font-code);
   font-size: var(--at-font-body);
   letter-spacing: 0.04em;
+}
+
+/* Kodlar her dilde soldan sağa durur (ID-71). Arapça sayfada da haneler ters çevrilmez.
+   Kural Keycloak'ın kendi kod ekranlarını da kapsar. Örneğin giriş kodu alanı "one-time-code" taşır. */
+.at-html input[autocomplete="one-time-code"],
+.at-html #kc-totp-secret-key,
+.at-html #kc-recovery-codes-list {
+  direction: ltr;
+  unicode-bidi: isolate;
 }
 
 /* ---------- Girişi başlatan adres ---------- */
@@ -532,6 +550,52 @@
   font-weight: var(--at-font-weight-md);
 }
 
+/* Parola kuralları (ID-76). Liste parola alanının altında durur.
+   Durum renkle birlikte "Sağlandı" ya da "Eksik" yazısıyla da görünür. */
+.at-html .at-c-password-rules {
+  margin-block-start: var(--at-space-xs);
+}
+
+.at-html .at-c-password-rules__title {
+  color: var(--at-color-text);
+  font-size: var(--at-font-min);
+  font-weight: var(--at-font-weight-md);
+  line-height: var(--at-line-height);
+  margin: 0 0 var(--at-space-xxs);
+}
+
+.at-html .at-c-password-rules__list {
+  display: grid;
+  gap: var(--at-space-xxs);
+  list-style: disc;
+  margin: 0;
+  padding-inline-start: var(--at-space-lg);
+}
+
+.at-html .at-c-password-rules__item {
+  color: var(--at-color-text-quiet);
+  font-size: var(--at-font-min);
+  line-height: var(--at-line-height);
+  overflow-wrap: break-word;
+}
+
+.at-html .at-c-password-rules__state:not(:empty) {
+  font-weight: var(--at-font-weight-md);
+  margin-inline-start: var(--at-space-xs);
+}
+
+.at-html .at-c-password-rules__item[data-at-state="met"] .at-c-password-rules__state {
+  color: var(--at-color-ok);
+}
+
+.at-html .at-c-password-rules__item[data-at-state="missing"] {
+  color: var(--at-color-text);
+}
+
+.at-html .at-c-password-rules__item[data-at-state="missing"] .at-c-password-rules__state {
+  color: var(--at-color-error);
+}
+
 .at-html label.at-c-check {
   align-content: center;
   align-items: center;
@@ -542,6 +606,31 @@
   accent-color: var(--at-primary-bg);
   inline-size: var(--at-checkbox-box);
   block-size: var(--at-checkbox-box);
+}
+
+/*
+ * Kayıt formu (ID-64). Her ekran genişliğinde tek sütundur. Alanlar alt alta dizilir.
+ * Uyarı alanın altındaki kapta durur. Kayıt düğmesinin yazısı dar ekranda alt satıra geçer.
+ */
+.at-html .at-register {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--at-space-md);
+}
+
+.at-html .at-register #kc-form-buttons {
+  margin: 0;
+}
+
+.at-html .at-register #kc-form-buttons .at-c-button {
+  block-size: auto;
+  padding-block: var(--at-space-xs);
+}
+
+.at-html .at-register #kc-form-options a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--at-hit-target);
 }
 
 /*
@@ -1057,4 +1146,17 @@
     transition-duration: var(--at-motion-duration-instant) !important;
     animation-duration: var(--at-motion-duration-instant) !important;
   }
+}
+
+/* ID-66: the announcement region is read by screen readers and is not drawn on screen. */
+.at-announce {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
