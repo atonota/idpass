@@ -1,4 +1,9 @@
 // The caller owns a dedicated Keycloak adapter. Secrets never enter the view model.
+
+// Live owner of each adapter. Two live applications must never share one adapter's session.
+const owners = new WeakMap()
+const HOOKS = ['onAuthLogout', 'onAuthRefreshError', 'onTokenExpired']
+
 export class Idpass {
   #client
   #listeners = new Set()
@@ -15,6 +20,7 @@ export class Idpass {
   #signedOut = false
   #identity = null
   #session = 0
+  #hooks
 
   constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate}) {
     const url = new URL(returnTo)
@@ -25,6 +31,8 @@ export class Idpass {
     if (navigate !== undefined && typeof navigate !== 'function') {
       throw new TypeError('Geçersiz yönlendirici')
     }
+    // A new application on the same adapter, for example after a reopen, replaces the old one.
+    owners.get(client)?.close()
     this.#client = client
     this.#returnTo = url.href
     this.#registration = registration
@@ -34,9 +42,13 @@ export class Idpass {
       const lang = typeof locale === 'string' && /^(tr|en)(-[a-z]{2})?$/i.test(locale) ? locale.slice(0,2).toLowerCase() : 'tr'
       this.#locale = lang
     }
-    client.onAuthLogout = () => this.#publish('guest')
-    client.onAuthRefreshError = () => this.#expire()
-    client.onTokenExpired = () => this.#publish('expired')
+    this.#hooks = {
+      onAuthLogout: () => this.#publish('guest'),
+      onAuthRefreshError: () => this.#expire(),
+      onTokenExpired: () => this.#publish('expired'),
+    }
+    Object.assign(client, this.#hooks)
+    owners.set(client, this)
   }
 
   get state() { return this.#state }
@@ -261,7 +273,9 @@ export class Idpass {
     this.#state = Object.freeze({status: 'closed', authenticated: false})
     const listeners = [...this.#listeners]
     this.#listeners.clear()
-    for (const key of ['onAuthLogout','onAuthRefreshError','onTokenExpired']) this.#client[key] = undefined
+    // Release only this instance's callbacks. A later owner of the adapter keeps its own.
+    for (const key of HOOKS) if (this.#client[key] === this.#hooks[key]) this.#client[key] = undefined
+    if (owners.get(this.#client) === this) owners.delete(this.#client)
     for (const listener of listeners) listener(this.#state)
   }
 }
