@@ -379,6 +379,8 @@ export class Idpass {
   #identity = null
   #profile
   #session = 0
+  #app
+  #appState
   #disclosure
   #location
   #history
@@ -388,7 +390,7 @@ export class Idpass {
   #errorCode
   #identityProviders
 
-  constructor(client, {returnTo, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, identityProviders, profile, location, history, scopes, theme, tokens}) {
+  constructor(client, {returnTo, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, identityProviders, profile, location, history, scopes, theme, tokens, app}) {
     if (theme !== undefined || tokens !== undefined) {
       throw new TypeError('Tema yapılandırması durumdan ayrı verilmelidir')
     }
@@ -430,6 +432,7 @@ export class Idpass {
     this.#navigate = navigate
     this.#location = location
     this.#history = history
+    if (app !== undefined) this.#app = Idpass.#mobileApp(app, this.#returnTo)
     if (locale !== undefined) {
       const lang = typeof locale === 'string' && /^(tr|en)(-[a-z]{2})?$/i.test(locale) ? locale.slice(0,2).toLowerCase() : 'tr'
       this.#locale = lang
@@ -481,6 +484,69 @@ export class Idpass {
 
   view(themeOptions) {
     return new AuthView(this, themeOptions)
+  }
+
+  // A native app signs in through the system browser and returns on its verified https app link.
+  // Custom schemes are rejected because any app may claim them.
+  static #mobileApp(app, returnTo) {
+    const fail = () => { throw new TypeError('Geçersiz mobil uygulama') }
+    if (!app || typeof app !== 'object' || typeof app.id !== 'string' || !app.id ||
+        !app.links || typeof app.links !== 'object' ||
+        typeof app.openBrowser !== 'function' || typeof app.resume !== 'function') fail()
+    const links = new Map()
+    for (const [id, link] of Object.entries(app.links)) {
+      let url
+      try { url = new URL(link) } catch { fail() }
+      if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) fail()
+      if ([...links.values()].includes(url.href)) fail()
+      links.set(id, url.href)
+    }
+    if (links.get(app.id) !== returnTo) fail()
+    return Object.freeze({id: app.id, link: returnTo, openBrowser: app.openBrowser, resume: app.resume})
+  }
+
+  #mobileLoginUrl(loginUrl) {
+    const fail = () => { throw new Error('Geçersiz giriş adresi') }
+    if (typeof loginUrl !== 'string') fail()
+    const url = new URL(loginUrl)
+    const params = url.searchParams
+    if (url.username || url.password || url.hash ||
+        !(url.protocol === 'https:' || (url.protocol === 'http:' && (url.hostname === 'localhost' || url.hostname === '127.0.0.1'))) ||
+        !/\/realms\/[^/]+\/protocol\/openid-connect\/(auth|registrations)\/?$/.test(url.pathname) ||
+        params.get('redirect_uri') !== this.#app.link || params.get('response_type') !== 'code' ||
+        params.get('code_challenge_method') !== 'S256' || !params.get('code_challenge') || !params.get('state')) fail()
+    return url
+  }
+
+  // Opens Keycloak in the system browser, never in an embedded view that could read the password.
+  async #openMobile(kind) {
+    if (typeof this.#client.createLoginUrl !== 'function') throw new Error('Mobil giriş desteklenmiyor')
+    const options = this.#entryOptions()
+    const url = this.#mobileLoginUrl(await (kind === 'register' && typeof this.#client.createRegisterUrl === 'function'
+      ? this.#client.createRegisterUrl(options)
+      : this.#client.createLoginUrl(kind === 'register' ? {...options, action: 'register'} : options)))
+    if (this.#closed) return
+    this.#appState = url.searchParams.get('state')
+    try {
+      await this.#app.openBrowser(url.href)
+    } catch (error) {
+      this.#appState = undefined
+      throw error
+    }
+  }
+
+  // The OS delivered a link to this app. Accept it only on this app's own link and for the pending sign-in.
+  async acceptReturn(link) {
+    if (this.#closed) throw new Error('İstemci kapalı')
+    const wrong = () => { throw new Error('Yanlış uygulama dönüşü') }
+    if (!this.#app || !this.#appState || typeof link !== 'string') wrong()
+    let url
+    try { url = new URL(link) } catch { wrong() }
+    if (url.username || url.password || url.origin + url.pathname !== this.#app.link) wrong()
+    const params = new URLSearchParams(url.hash ? url.hash.slice(1) : url.search.slice(1))
+    if (params.get('state') !== this.#appState || params.has('code') === params.has('error')) wrong()
+    this.#appState = undefined
+    await this.#app.resume(url.href)
   }
 
   // Issuer and subject together identify the person. Never part of the view state.
@@ -707,6 +773,7 @@ export class Idpass {
   // Fails before any state change when neither the adapter nor the host can redirect.
   #redirect(method) {
     if (this.#closed) return Promise.reject(new Error('İstemci kapalı'))
+    if (this.#app && ['login', 'register'].includes(method)) return null
     if (typeof this.#client[method] === 'function') return null
     if (method === 'resetPassword' && this.#navigate && typeof this.#client.createLoginUrl === 'function') return null
     return Promise.reject(new RedirectUnavailable())
@@ -725,6 +792,7 @@ export class Idpass {
     const missing = this.#redirect('login')
     if (missing) return missing
     return this.#run('login', async () => {
+      if (this.#app) return this.#openMobile('login')
       await this.#client.login(this.#entryOptions())
       if (this.#client.authenticated) this.#reauth = false
     })
@@ -788,7 +856,7 @@ export class Idpass {
     if (!this.#registration) return Promise.reject(new Error('Kayıt kapalı'))
     const missing = this.#redirect('register')
     if (missing) return missing
-    return this.#run('register', () => this.#client.register(this.#entryOptions()))
+    return this.#run('register', () => this.#app ? this.#openMobile('register') : this.#client.register(this.#entryOptions()))
   }
   resetPassword() {
     if (!this.#resetPassword) return Promise.reject(new Error('Parola sıfırlama kapalı'))
@@ -903,6 +971,7 @@ export class Idpass {
     if (this.#closed) return
     this.#closed = true
     this.#navigate = undefined
+    this.#appState = undefined
     this.#identity = null
     verifiedProfiles.delete(this)
     this.#state = Object.freeze({status: 'closed', authenticated: false})

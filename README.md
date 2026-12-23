@@ -328,3 +328,22 @@ new Idpass(keycloak, {returnTo, scopes: {
 - Keycloak e-postayı onaylamadıysa e-posta uygulamaya verilmez.
 - E-posta isteğe bağlıysa onaysız e-posta girişi engellemez.
 - E-posta zorunluysa ya da `scopes` yazılmadıysa onaysız e-posta girişi engeller.
+## Mobil uygulamadan giriş
+
+Mobil uygulama girişi sistem tarayıcısında başlatır. Gömülü görünüm parolayı görmez.
+Dönüş adresi doğrulanmış bir `https` uygulama bağlantısı olmalıdır. Özel şemalı adresler kabul edilmez.
+Kurucuya `app` seçeneğini verin. `links` her uygulama kimliğini kendi bağlantısıyla eşler.
+
+```js
+const auth = new Idpass(adapter, {returnTo:'https://app.example.com/auth/return', app:{
+  id:'com.example.app',
+  links:{'com.example.app':'https://app.example.com/auth/return'},
+  openBrowser:url => Browser.open({url}),
+  resume:url => location.assign(url),
+}})
+await auth.login()
+// İşletim sistemi bağlantıyı uygulamaya iletince:
+await auth.acceptReturn(gelenAdres)
+```
+
+`acceptReturn` yalnız bu uygulamanın bağlantısını ve bekleyen girişi kabul eder. Başka uygulamanın yolu, farklı durum değeri veya ikinci kullanım "Yanlış uygulama dönüşü" hatası verir. Kabul edilen adres `resume` ile uygulamanın web katmanına yüklenir. Kodun takası keycloak-js içinde PKCE ile yapılır.
