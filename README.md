@@ -186,3 +186,34 @@ Bu durumda `receive` "Geçersiz çıkış bildirimi" hatası verir. Yanıt olara
 Keycloak aynı bildirimi yeniden gönderebilir. Dinleyici yine tek olay alır.
 Olay yalnız `type`, `issuer`, `subject` ve `session` değerlerini taşır. Belirteç olaya girmez.
 Aktarıcı uygulamanın oturum deposuna yazmaz. Oturumu dinleyicide uygulama kendisi kapatır.
+## Telefon numarası doğrulaması
+
+Telefon doğrulamasını uygulama sunucusunda yapın. Tarayıcıda kod üretmeyin.
+`@atonota/idpass/phone` yolundan `PhoneVerification` sınıfını alın.
+Sınıfa bir gönderici ve bir kullanıcı dizini verin.
+Gönderici kodu kısa mesajla iletir. Kullanıcı dizini sonucu Keycloak kullanıcısına yazar.
+
+```js
+import { PhoneVerification, KeycloakPhoneDirectory } from '@atonota/idpass/phone'
+const directory = new KeycloakPhoneDirectory({url:'http://localhost:8080', realm:'idpass-local', accessToken})
+const phones = new PhoneVerification({sender, directory})
+await phones.request({identity, phone:'+905320000001', operation:'verify-phone'})
+const result = await phones.confirm({identity, phone:'+905320000001', operation:'verify-phone', code})
+```
+
+1. Kişiyi `auth.identity` değeriyle belirleyin.
+2. `request` çağrısıyla kod isteyin. Kod 6 haneli olur.
+3. Kullanıcı kodu yazınca `confirm` çağrısını yapın.
+
+Kod yalnız istendiği kişi, numara ve işlem için geçerlidir.
+Başka numaraya gönderilen kod doğrulamayı başarısız bırakır.
+Kod 5 dakika geçerlidir ve yalnız bir kez kullanılır.
+5 yanlış denemeden sonra kod geçersiz olur.
+Yeni kod istenirse eski kod geçersiz olur.
+
+Bellekte kodun kendisi tutulmaz. Yalnız anahtarlı özeti tutulur.
+Kod, numara ve anahtar günlüğe ve hata iletisine yazılmaz.
+Doğrulanan numara Keycloak kullanıcısında `phone_number` alanına yazılır.
+`phone_number_verified` alanı da `true` olur.
+Kullanıcı bu iki alanı kendisi değiştiremez. Alanlar `keycloak.json` içinde tanımlıdır.
+Dizin için `manage-users` yetkili bir hizmet hesabı belirteci kullanın.
