@@ -1,3 +1,4 @@
+export {AccountDeletion} from './deletion.mjs'
 // The host gave no way to send the browser to Keycloak.
 export class RedirectUnavailable extends Error {
   constructor() {

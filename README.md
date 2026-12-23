@@ -473,3 +473,22 @@ Keycloak her girişte sıradaki kodu ister. Kod doğruysa Keycloak bu kodu giri�
 Aynı kodla ikinci giriş reddedilir.
 Kullanıcı yeni kodlar üretip kaydederse Keycloak eski kodların hepsini iptal eder.
 Kodları destek görevlisine göstermeyin. İstemcide kodları okuyan bir yol yoktur.
+## Silme talebini geri alma
+
+Kullanıcı hesap silme talebini süre bitmeden geri alabilir.
+Son iptal anını Keycloak tutar. Bu değer `idpassDeletionCancelBefore` alanındadır.
+Bu alanı yalnız yönetici ya da silme işi yazar. Kullanıcı alanı değiştiremez.
+
+```js
+import { Idpass, AccountDeletion } from './headless.mjs'
+const deletion = new AccountDeletion(auth, adapter)
+await deletion.status()   // bekleyen talep ve son iptal anı, talep yoksa null
+await deletion.cancel()   // { status: 'cancelled', requestedAt, cancelledAt }
+```
+
+İstemci yalnız bekleyen talebi geri alır. Talep yoksa hata verir ve Keycloak'a yazmaz.
+Son iptal anı okunamazsa istemci iptal yapmaz.
+Süre dolduysa istemci "İptal süresi doldu" hatası verir. Talep olduğu gibi kalır.
+İstemci iptalden sonra hesabı Keycloak'tan yeniden okur. Talep silinmişse iptali doğrular.
+Hesap silindiyse oturum yenilenemez. İstemci yeni giriş ya da kayıt başlatmaz. Hesap kendiliğinden geri gelmez.
+Silme işi süre dolunca talebi sunucuda ayrıca denetlemelidir.
