@@ -285,3 +285,8 @@ Doğrulanan numara Keycloak kullanıcısında `phone_number` alanına yazılır.
 Kullanıcı bu iki alanı kendisi değiştiremez. Alanlar `keycloak.json` içinde tanımlıdır.
 Dizin için `manage-users` yetkili bir hizmet hesabı belirteci kullanın.
 Ekranda profil özeti göstermek için `new ProfileSummary(auth, {name: true, picture: true})` oluşturun veya kurucuya `profile: {name: true, picture: true}` verip `auth.profile` değerini okuyun. Görünen ad ve resim yalnız açık izinle seçilir; oturum durumu ve gizli belirteçler bu görünüm nesnesine girmez.
+Çıkış yalnız bu cihazın oturumunu kapatır. `auth.logout()` önce yerel oturumu geçersiz kılar. Sonra Keycloak çıkışını kayıtlı dönüş adresiyle tamamlar.
+
+Çıkıştan sonra açılacak adres kayıtlı listeden seçilir. Liste `returnTo` adresiyle başlar. Ek adresleri kurucuya `logoutTargets: ['https://ornek.com/hosca-kal']` biçiminde verin. Bu adresleri Keycloak istemcisinin `post.logout.redirect.uris` ayarına da ekleyin. `auth.logout(adres)` yalnız listedeki adresle birebir eşleşen adresi açar. Listede olmayan adres istenirse ana sayfa açılır. Örneğin `https://kotu.example/` istenirse tarayıcı `returnTo` adresine döner.
+
+Korunan sayfayı `new ProtectedPage(auth, yukle)` ile açın. Oturum kapanınca sayfa içeriği silinir. Eski oturumla gelen geç yanıt gösterilmez.
