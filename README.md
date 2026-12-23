@@ -31,3 +31,5 @@ Başlatma başarısız olursa yeni bir sağlayıcı ve istemci oluşturun.
 Türkçe ve İngilizce giriş ve e-posta temaları aynı kuruluşun corecore deposundaki identity/keycloak/themes/identity dizininden alındı. Temel stil derleme sırasında ilgili Keycloak sürümünden üretilir. Kimlik sunucusu ve onun bileşenleri kendi lisanslarını korur.
 
 [Beş aşamadaki bağımsız işler](https://karacaismail.github.io/frappesetup/idpass/)
+
+Giriş ve kayıtta dil seçmek için kurucu seçeneklerine `locale: 'tr-TR'` veya `locale: 'en-GB'` ekleyin. Desteklenmeyen bir değer Türkçeye döner. Dil belirtilmezse seçimi Keycloak yapar.

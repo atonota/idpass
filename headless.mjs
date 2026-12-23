@@ -8,8 +8,9 @@ export class Idpass {
   #closed = false
   #returnTo
   #registration
+  #locale
 
-  constructor(client, {returnTo, registration = true}) {
+  constructor(client, {returnTo, registration = true, locale}) {
     const url = new URL(returnTo)
     if (url.username || url.password || url.hash || url.search ||
         !(url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === 'localhost'))) {
@@ -18,6 +19,10 @@ export class Idpass {
     this.#client = client
     this.#returnTo = url.href
     this.#registration = registration
+    if (locale !== undefined) {
+      const lang = typeof locale === 'string' && /^(tr|en)(-[a-z]{2})?$/i.test(locale) ? locale.slice(0,2).toLowerCase() : 'tr'
+      this.#locale = lang
+    }
     client.onAuthLogout = () => this.#publish('guest')
     client.onAuthRefreshError = () => this.#publish('expired')
     client.onTokenExpired = () => this.#publish('expired')
@@ -78,10 +83,14 @@ export class Idpass {
     return promise
   }
 
-  login() { return this.#run('login', () => this.#client.login({redirectUri: this.#returnTo})) }
+  #entryOptions() {
+    return this.#locale ? {redirectUri: this.#returnTo, locale:this.#locale} : {redirectUri: this.#returnTo}
+  }
+
+  login() { return this.#run('login', () => this.#client.login(this.#entryOptions())) }
   register() {
     if (!this.#registration) return Promise.reject(new Error('Kayıt kapalı'))
-    return this.#run('register', () => this.#client.register({redirectUri: this.#returnTo}))
+    return this.#run('register', () => this.#client.register(this.#entryOptions()))
   }
   logout() { return this.#run('logout', () => this.#client.logout({redirectUri: this.#returnTo})) }
   refresh() { return this.#run('refresh', () => this.#client.updateToken(30)) }
