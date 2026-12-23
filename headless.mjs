@@ -58,12 +58,14 @@ const TEXTS = Object.freeze({
     session_expired: 'Oturumunuzun süresi doldu. Devam etmek için yeniden giriş yapın.',
     access_denied: 'Giriş tamamlanmadı. İsterseniz yeniden deneyin.',
     temporarily_unavailable: 'Giriş hizmeti şu anda yanıt vermiyor. Biraz sonra yeniden deneyin.',
+    offline: 'İnternet bağlantısı kesildi. Bağlantı gelince oturumunuz yeniden denetlenecek.',
     unknown: 'Bir sorun oluştu. Lütfen yeniden deneyin.',
   }),
   en: Object.freeze({
     session_expired: 'Your session has expired. Sign in again to continue.',
     access_denied: 'Sign-in was not completed. You can try again.',
     temporarily_unavailable: 'The sign-in service is not responding. Try again shortly.',
+    offline: 'The connection was lost. Your session will be checked again when it returns.',
     unknown: 'Something went wrong. Please try again.',
   }),
 })
@@ -613,8 +615,11 @@ export class Idpass {
 
   #servers
   #restoreServer
+  #network
+  #onNetwork
+  #offline
 
-  constructor(client, {returnTo, timings, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, clock, verificationCooldown = 60, identityProviders, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin'}) {
+  constructor(client, {returnTo, network, timings, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, clock, verificationCooldown = 60, identityProviders, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin'}) {
     if (theme !== undefined || tokens !== undefined) {
       throw new TypeError('Tema yapılandırması durumdan ayrı verilmelidir')
     }
@@ -777,6 +782,20 @@ export class Idpass {
       }
       page.addEventListener('visibilitychange', this.#onVisible)
     }
+    // Connection loss is its own state. Browsers report it on window with 'offline' and 'online'.
+    if (network !== undefined && network !== false && typeof network?.addEventListener !== 'function') {
+      throw new TypeError('Geçersiz ağ kaynağı')
+    }
+    const source = network ?? (typeof Window === 'function' && globalThis instanceof Window ? globalThis : false)
+    if (source) {
+      this.#network = source
+      this.#onNetwork = event => {
+        if (event?.type === 'offline') this.#disconnect()
+        else if (event?.type === 'online') this.#reconnect().catch(() => {})
+      }
+      source.addEventListener('offline', this.#onNetwork)
+      source.addEventListener('online', this.#onNetwork)
+    }
   }
 
   // Result of the last Keycloak account action, for example {action: 'CONFIGURE_TOTP', status: 'cancelled'}.
@@ -843,6 +862,7 @@ export class Idpass {
   // Text for the current failure in the user's language, or null when nothing failed.
   get notice() {
     if (this.#state.status === 'expired') return this.#messages.describe('session_expired')
+    if (this.#state.status === 'offline') return this.#messages.describe('offline')
     if (this.#state.status === 'cancelled') return this.#messages.describe('access_denied')
     if (this.#state.status === 'error') return this.#messages.describe(this.#errorCode)
     return null
@@ -867,6 +887,7 @@ export class Idpass {
       case 'login':
       case 'register':
       case 'resetPassword':
+      case 'offline':
         return Idpass.#PENDING_ACTIONS
       default:
         return Idpass.#NO_ACTIONS
@@ -1298,6 +1319,11 @@ export class Idpass {
   #end(reason) {
     if (this.#closed) return
     const state = this.#state
+    // Keycloak may report an end while the connection is down. It is applied when the connection returns.
+    if (state.status === 'offline') {
+      if (reason !== 'token-expired' && this.#offline) this.#offline.ended ??= reason
+      return
+    }
     if (reason === 'signed-out') {
       const live = state.authenticated || state.status === 'unverified' ||
         (state.status === 'expired' && state.reason === 'token-expired')
@@ -1407,6 +1433,8 @@ export class Idpass {
 
   #renew(action, minValidity) {
     if (this.#signedOut || this.#cancelled) return Promise.reject(new Error('Giriş gerekli'))
+    // A failed refresh during an outage would end a session Keycloak still holds. Wait for the connection.
+    if (['offline', 'reconnecting'].includes(this.#state.status)) return Promise.reject(new Error('Bağlantı bekleniyor'))
     if (this.#reauth) return Promise.reject(new Error('Yeniden giriş gerekli'))
     return this.#run(action, () => this.#client.updateToken(minValidity))
   }
@@ -2307,6 +2335,55 @@ export class Idpass {
     })
   }
 
+  // The connection dropped. The old sign-in stops counting at once: ticket() is empty
+  // and protected work waits. The refresh token stays so the session can be checked again.
+  #disconnect() {
+    if (this.#closed || this.#pending || this.#state.status === 'offline') return
+    const state = this.#state
+    const live = state.authenticated || (state.status === 'expired' && state.reason === 'token-expired')
+    if (!live && state.status !== 'guest') return
+    this.#offline = {live, subject: this.#identity?.subject, issuer: this.#identity?.issuer}
+    this.#publish('offline')
+  }
+
+  // The connection is back. Only Keycloak's answer to a forced refresh restores the session.
+  // A session ended or revoked during the outage never comes back from the local token.
+  async #reconnect() {
+    if (this.#closed || this.#state.status !== 'offline') return this.state
+    const before = this.#offline
+    this.#offline = undefined
+    if (!before?.live) {
+      this.#publish('guest')
+      return this.state
+    }
+    if (before.ended) {
+      this.#dropToken()
+      if (before.ended === 'signed-out') this.#publish('guest', 'signed-out')
+      else this.#end('session-expired')
+      return this.state
+    }
+    this.#publish('reconnecting')
+    const generation = this.#session
+    try {
+      await this.#client.updateToken(-1)
+    } catch {
+      if (this.#closed || generation !== this.#session) return this.state
+      this.#dropToken()
+      this.#end('session-expired')
+      return this.state
+    }
+    if (this.#closed || generation !== this.#session) return this.state
+    const identity = this.#verified()
+    if (identity && before.subject !== undefined &&
+        (identity.subject !== before.subject || identity.issuer !== before.issuer)) {
+      this.#dropToken()
+      this.#publish('guest')
+      return this.state
+    }
+    this.#settle('guest')
+    return this.state
+  }
+
   // Opaque marker for the current sign-in. It changes when the session ends.
   ticket() { return this.state.authenticated ? this.#session : undefined }
   isCurrent(ticket) { return ticket !== undefined && this.ticket() === ticket }
@@ -2319,6 +2396,10 @@ export class Idpass {
     this.#navigate = undefined
     this.#page?.removeEventListener('visibilitychange', this.#onVisible)
     this.#page = undefined
+    this.#network?.removeEventListener('offline', this.#onNetwork)
+    this.#network?.removeEventListener('online', this.#onNetwork)
+    this.#network = undefined
+    this.#offline = undefined
     this.#appState = undefined
     this.#expectedProvider = undefined
     this.#brokeredProvider = undefined
