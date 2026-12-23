@@ -394,6 +394,27 @@ await devices.remove('cihaz-dizustu')     // gerekirse önce Keycloak doğrulama
 3. Oturum eskiyse istemci `prompt: 'login'`, `maxAge` ve `acr` parametreleriyle Keycloak yönlendirmesi başlatır; parola veya kod istemciye girmez.
 4. Kullanıcı ek doğrulamayı iptal ederse çağrı `REAUTH_CANCELLED` koduyla reddedilir ve cihaz kaldırılmaz.
 5. Uygulama kendi paket ve yetki kurallarını `SensitiveActionGuard` üzerindeki `authorize(identity, operation)` seçeneğiyle kimlik doğrulamasından ayrı denetler.
+
+### Yüksek riskte yeniden doğrulama
+
+Risk değeri Keycloak kullanıcı kaydındaki `idp_risk` alanında durur. Bu alanı yalnız yönetici görür ve değiştirir.
+Alan `low` ya da `high` değerini alır. Keycloak'taki `risk` ayarı değeri belirtece ekler.
+
+```js
+import { Idpass, RiskPolicy } from '@atonota/idpass'
+const auth = new Idpass(adapter, {riskPolicy: new RiskPolicy({high: {maxAge: 60, acr: '2'}})})
+auth.risk // 'high', 'low' ya da oturum yoksa null
+```
+
+1. İstemci riski yalnız doğrulanmış belirteçten okur.
+2. Risk yüksekse işlemin düzeyi `high` düzeyine yükselir. Örneğin 5 dakikalık kural 1 dakikaya iner.
+3. Ek doğrulama bitmeden `SensitiveActionGuard` işlemi çalıştırmaz.
+4. İstemcinin gönderdiği risk değeri dikkate alınmaz.
+5. Belirteçler çelişirse ya da değer tanınmazsa risk yüksek sayılır.
+6. Varsayılan `high` düzeyi `{maxAge: 60}` değeridir.
+7. `high` düzeyinde `amr` kullanmayın. Yöntemi `acr` düzeyiyle isteyin.
+8. Adlı `acr` düzeyleri birleşemezse işlem reddedilir.
+
 ## Bağlı uygulamaların onayı
 
 Kullanıcı bir uygulamaya verdiği onayı geri çekebilir. Diğer uygulamaların onayı değişmez.

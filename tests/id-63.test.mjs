@@ -102,6 +102,9 @@ test('id-63.test.mjs#bir: saklı deneme hesabı giriş alanlarını doğru hesap
   const register = render('register.ftl')
   const purposes = Object.fromEntries(register.filter(field => field.type !== 'password').map(field => [field.name, field.autocomplete]))
   assert.deepEqual(purposes, {email: 'email', firstName: 'given-name', lastName: 'family-name', phone_number: 'off', phone_number_verified: 'off', idp_tenant: 'off'})
+  assert.equal(register.some(field => field.name === 'idp_risk'), false)
+  const risk = profile().attributes.find(attribute => attribute.name === 'idp_risk')
+  assert.deepEqual(risk.permissions, {view: ['admin'], edit: ['admin']})
 })
 
 test('id-63.test.mjs#iki: yeni parola ekranı eski parolayı yeni değer olarak kullanmaz', () => {

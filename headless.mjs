@@ -556,6 +556,68 @@ export class VerificationPolicy {
   }
 }
 
+// Raises the verification level of a sensitive operation when Keycloak marks the session as high risk.
+// The risk comes only from the verified token claim (default "idp_risk"). Keycloak copies it from an
+// admin-only user attribute. The client cannot lower it: callers pass no risk, and an unreadable,
+// unknown or conflicting value counts as high risk.
+export class RiskPolicy {
+  static #LOW = new Set(['low'])
+  static #CLAIM = /^[a-z][a-z0-9_]{0,63}$/
+  #claim
+  #high
+
+  constructor({claim = 'idp_risk', high = {maxAge: 60}} = {}) {
+    if (hasCredentialField(arguments[0])) throw new TypeError('Doğrudan parola girişi kapalı')
+    if (typeof claim !== 'string' || !RiskPolicy.#CLAIM.test(claim)) throw new TypeError('Geçersiz risk alanı')
+    const level = VerificationLevel.from(high)
+    // Keycloak gets only prompt, max_age and acr from the client. An amr rule could never be requested,
+    // so a high risk user could never finish. Ask for the method through an acr level instead.
+    if (level.amr.length > 0) throw new TypeError('Risk düzeyi amr yerine acr kullanmalı')
+    this.#claim = claim
+    this.#high = level
+    Object.freeze(this)
+  }
+
+  static DEFAULT = new RiskPolicy()
+
+  get claim() { return this.#claim }
+  get high() { return this.#high }
+
+  // 'high' or 'low'. A token without the claim is low risk. Anything else unreadable is high risk.
+  riskOf(access, id) {
+    const read = token => (token && typeof token === 'object' && Object.hasOwn(token, this.#claim) ? token[this.#claim] : undefined)
+    const values = [read(access), read(id)].filter(value => value !== undefined)
+    if (values.length === 0) return 'low'
+    return values.every(value => typeof value === 'string' && RiskPolicy.#LOW.has(value.trim().toLowerCase()))
+      ? 'low'
+      : 'high'
+  }
+
+  // The base level of the operation, made at least as strict as the high risk level when needed.
+  levelFor(base, risk) {
+    const level = VerificationLevel.from(base)
+    if (risk === 'low') return level
+    const high = this.#high
+    const ages = [level.maxAge, high.maxAge].filter(age => age !== undefined)
+    const numeric = list => list.length > 0 && list.every(value => /^\d+$/.test(value))
+    const same = level.acr.length === high.acr.length && level.acr.every(value => high.acr.includes(value))
+    let acr
+    if (level.acr.length === 0 || same) acr = high.acr.length > 0 ? high.acr : level.acr
+    else if (high.acr.length === 0) acr = level.acr
+    else if (numeric(level.acr) && numeric(high.acr)) {
+      acr = [String(Math.max(Math.min(...level.acr.map(Number)), Math.min(...high.acr.map(Number))))]
+    } else {
+      // Named levels have no order. Refuse rather than drop the operation's own level.
+      throw Object.assign(new Error('Risk düzeyi işlem düzeyiyle birleştirilemez'), {code: 'INSUFFICIENT_VERIFICATION'})
+    }
+    return new VerificationLevel({
+      ...(ages.length > 0 ? {maxAge: Math.min(...ages)} : {}),
+      ...(acr.length > 0 ? {acr: [...acr]} : {}),
+      ...(level.amr.length > 0 ? {amr: [...level.amr]} : {}),
+    })
+  }
+}
+
 // Session event versions this client understands. Version 1 comes from older clients.
 //   v1: {version: 1, type: 'logout' | 'expired'}
 //   v2: {version: 2, type: 'session', state: 'ended' | 'expired'}
@@ -967,6 +1029,8 @@ export class Idpass {
   #location
   #history
   #verificationPolicy
+  #riskPolicy
+  #lastRisk = 'low'
   #now
   #hooks
   #messages
@@ -995,7 +1059,7 @@ export class Idpass {
   #loginHelp
   #organization
 
-  constructor(client, {returnTo, desktop, extension, logoutReceiver, network, sessionStore, timings, refreshRate, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, loginLimit, loginHelp, organization, clock, verificationCooldown = 60, identityProviders, outages, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin', organizationPolicies = {}, groupRoles, directory, verificationPolicy = VerificationPolicy.DEFAULT, now}) {
+  constructor(client, {returnTo, desktop, extension, logoutReceiver, network, sessionStore, timings, refreshRate, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, loginLimit, loginHelp, organization, clock, verificationCooldown = 60, identityProviders, outages, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin', organizationPolicies = {}, groupRoles, directory, verificationPolicy = VerificationPolicy.DEFAULT, riskPolicy = RiskPolicy.DEFAULT, now}) {
     if (theme !== undefined || tokens !== undefined) {
       throw new TypeError('Tema yapılandırması durumdan ayrı verilmelidir')
     }
@@ -1075,6 +1139,8 @@ export class Idpass {
     this.#verificationPolicy = verificationPolicy instanceof VerificationPolicy
       ? verificationPolicy
       : new VerificationPolicy(verificationPolicy)
+    if (!(riskPolicy instanceof RiskPolicy)) throw new TypeError('Geçersiz risk politikası')
+    this.#riskPolicy = riskPolicy
     parseProfilePermissions(profile)
     if (identityProviders !== undefined && typeof identityProviders !== 'function') {
       throw new TypeError('Geçersiz sağlayıcı kaynağı')
@@ -1629,6 +1695,7 @@ export class Idpass {
       this.#sessionId = sid ?? null
       this.#lastIdentity = identity
       this.#eventScope = identity.organization ?? null
+      this.#lastRisk = this.#riskPolicy.riskOf(this.#client.tokenParsed, this.#client.idTokenParsed)
       this.#shared = this.#captureDisclosure()
       this.#roles = this.#groupRoles?.resolve(this.#client.tokenParsed) ?? Object.freeze([])
       verifiedProfiles.set(this, this.#extractProfileClaims())
@@ -2684,7 +2751,26 @@ export class Idpass {
       : (isPlainObject(target) ? VerificationLevel.from(target) : this.verificationLevel(target))
     if (!this.state.authenticated || !this.#identity || this.#reauth || this.#signedOut) return false
     const claims = this.#verificationClaims()
-    return claims !== null && level.satisfies(claims, this.#now() / 1000)
+    return claims !== null && this.#riskLevel(level).satisfies(claims, this.#now() / 1000)
+  }
+
+  // Risk of the live session as Keycloak reported it in the verified token: 'high', 'low' or null without a session.
+  get risk() {
+    if (!this.#verified()) return null
+    return this.#readRisk()
+  }
+
+  #readRisk() {
+    // A live claim can raise the requirement. Only a verified session update can lower it.
+    if (this.#lastRisk === 'high') return 'high'
+    return this.#riskPolicy.riskOf(this.#client.tokenParsed, this.#client.idTokenParsed)
+  }
+
+  // The level the live session must meet. A high risk session needs the stricter level.
+  // Without a verified token (an expired session) the last verified risk decides what Keycloak is asked for.
+  #riskLevel(level) {
+    const risk = this.#verified() ? this.#readRisk() : this.#lastRisk
+    return this.#riskPolicy.levelFor(level, risk)
   }
 
   // Refreshes proof of identity at Keycloak before a sensitive action whenever current proof is stale or insufficient.
@@ -2738,7 +2824,7 @@ export class Idpass {
       const priorId = this.#client.idTokenParsed
 
       await this.#run('reauthenticate', async () => {
-        const options = level.loginOptions(this.#baseOptions())
+        const options = this.#riskLevel(level).loginOptions(this.#baseOptions())
         if (this.#app) {
           await this.#openMobile('login', options)
           return
