@@ -403,6 +403,9 @@ export class Idpass {
   #identity = null
   #profile
   #session = 0
+  #tabs
+  #channel = null
+
   #verificationCooldown
   #verificationUntil = 0
   #adminRole
@@ -417,7 +420,7 @@ export class Idpass {
   #errorCode
   #identityProviders
 
-  constructor(client, {returnTo, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, verificationCooldown = 60, identityProviders, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin'}) {
+  constructor(client, {returnTo, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, tabs, verificationCooldown = 60, identityProviders, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin'}) {
     if (theme !== undefined || tokens !== undefined) {
       throw new TypeError('Tema yapılandırması durumdan ayrı verilmelidir')
     }
@@ -428,6 +431,12 @@ export class Idpass {
     if (navigate !== undefined && typeof navigate !== 'function') {
       throw new TypeError('Geçersiz yönlendirici')
     }
+    if (tabs !== undefined && tabs !== false && typeof tabs !== 'function') {
+      throw new TypeError('Geçersiz sekme kanalı')
+    }
+    // Browsers share sign-out across tabs by default. Other runtimes opt in.
+    this.#tabs = tabs ?? (typeof Window === 'function' && globalThis instanceof Window &&
+      typeof globalThis.BroadcastChannel === 'function' ? name => new globalThis.BroadcastChannel(name) : false)
     // Keep equal to emailResendCooldownSeconds in keycloak.json. Keycloak enforces it on the server too.
     if (!Number.isInteger(verificationCooldown) || verificationCooldown < 1) {
       throw new TypeError('Geçersiz bekleme süresi')
@@ -724,6 +733,7 @@ export class Idpass {
       return initOnce(this.#client, {flow: 'standard', pkceMethod: 'S256', redirectUri: this.#returnTo})
     }).then(() => {
       this.#scrubAddress()
+      this.#listen()
       this.#settle('guest')
       return this.state
     }).catch(reason => {
@@ -1080,6 +1090,37 @@ export class Idpass {
     })
   }
 
+  // One channel per application: the realm's issuer and this client's id name it.
+  #listen() {
+    if (this.#closed || this.#channel || !this.#tabs) return
+    const client = this.#client
+    const base = typeof client.authServerUrl === 'string' ? client.authServerUrl.replace(/\/+$/, '') : ''
+    if (!base || typeof client.realm !== 'string' || !client.realm ||
+        typeof client.clientId !== 'string' || !client.clientId) return
+    try {
+      const channel = this.#tabs('idpass:' + base + '/realms/' + encodeURIComponent(client.realm) + '#' + client.clientId)
+      channel.onmessage = event => this.#heard(event?.data)
+      channel.unref?.()
+      this.#channel = channel
+    } catch {}
+  }
+
+  // Another tab of this application signed out. Its Keycloak session is already gone.
+  #heard(data) {
+    if (this.#closed || !data || typeof data !== 'object' || Object.keys(data).length !== 2 ||
+        data.type !== 'idpass:state' || data.status !== 'guest') return
+    if (this.#pending?.action === 'logout') return
+    this.#signedOut = true
+    this.#identity = null
+    try { this.#client.clearToken?.() } catch {}
+    if (this.state.status !== 'guest') this.#publish('guest')
+  }
+
+  // Sends only the state. Tokens and identity never leave this tab.
+  #announce() {
+    try { this.#channel?.postMessage({type: 'idpass:state', status: 'guest'}) } catch {}
+  }
+
   // A requested address is used only when it exactly matches a registered one. Anything else goes home.
   #logoutTarget(requested) {
     if (typeof requested !== 'string') return this.#returnTo
@@ -1098,6 +1139,7 @@ export class Idpass {
     if (!this.#closed && this.#pending?.action !== 'logout') this.#publish('logout')
     return this.#run('logout', async () => {
       this.#session++
+      this.#announce()
       try {
         await this.#client.logout({redirectUri: target})
       } finally {
@@ -1140,6 +1182,12 @@ export class Idpass {
     for (const key of HOOKS) if (this.#client[key] === this.#hooks[key]) this.#client[key] = undefined
     if (owners.get(this.#client) === this) owners.delete(this.#client)
     this.#errorCode = undefined
+    const channel = this.#channel
+    this.#channel = null
+    if (channel) {
+      channel.onmessage = null
+      try { channel.close() } catch {}
+    }
     for (const listener of listeners) listener(this.#state)
   }
 }

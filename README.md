@@ -61,6 +61,16 @@ Keycloak girişten sonra adrese tek kullanımlık değerler ekler. Örneğin yet
 Görsel değerleri kimlik durumundan ayrı olarak `ThemeConfig` veya `ThemeCatalog` ile tanımlayın.
 `auth.view(...)` (veya `new AuthView(auth, ...)`) aynı giriş durumunu açık ve koyu temalarda aynı eylemlerle (`view.actions`) sunar.
 `view.setTheme('dark')` yalnızca görsel temayı günceller; `auth.state` değişmez ve süren giriş süreci sıfırlanmaz.
+## Sekmeler arası çıkış
+
+Kullanıcı bir sekmede çıkış yapınca istemci öteki sekmelere haber verir.
+Aynı uygulamanın açık sekmeleri de misafir durumuna döner.
+Kanal adı sağlayıcı adresinden, Keycloak realm adından ve istemci kimliğinden oluşur.
+Bu yüzden başka bir istemcinin çıkışı sizin oturumunuzu kapatmaz.
+Mesaj yalnız durum bilgisini taşır. Örneğin `{type:'idpass:state', status:'guest'}` gönderilir.
+Mesajda jeton, kullanıcı numarası veya adres bulunmaz.
+Tarayıcıda kanal kendiliğinden açılır. Kanalı kapatmak için `tabs:false` verin.
+Tarayıcı dışında kanal için `tabs: name => new BroadcastChannel(name)` verin.
 
 ## E-posta doğrulaması
 
