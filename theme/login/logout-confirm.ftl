@@ -25,7 +25,7 @@
                 <li class="at-logout-scope">
                     <h2 class="at-logout-scope-title">${msg("logoutScopeThisTitle")}</h2>
                     <p class="at-logout-scope-text">${msg("logoutScopeThisText")}</p>
-                    <form class="form-actions" action="${url.logoutConfirmAction}" onsubmit="confirmLogout.disabled = true; return true;" method="POST">
+                    <form class="form-actions" action="${url.logoutConfirmAction}" method="POST">
                         <input type="hidden" name="session_code" value="${logoutConfirm.code}">
                         <div id="at-form-buttons" class="${properties.kcFormGroupClass!}">
                             <input
