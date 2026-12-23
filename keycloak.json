@@ -27,7 +27,6 @@
     "starttls": "false"
   },
   "resetPasswordAllowed": true,
-  "eventsListeners": ["jboss-logging", "idpass-session-reset"],
   "bruteForceProtected": true,
   "eventsEnabled": true,
   "eventsExpiration": 604800,
@@ -37,7 +36,8 @@
     "SEND_VERIFY_EMAIL"
   ],
   "eventsListeners": [
-    "jboss-logging"
+    "jboss-logging",
+    "idpass-session-reset"
   ],
   "bruteForceStrategy": "MULTIPLE",
   "failureFactor": 5,
