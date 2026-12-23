@@ -28,6 +28,13 @@ await auth.start()
 
 Giriş ve kayıt için sağlayıcıya yönlendirin. Arayüz durumu tek başına sunucu yetkisi vermez.
 
+## Dönüş adresi
+
+Keycloak girişten sonra adrese tek kullanımlık değerler ekler. Örneğin yetki kodu `code` ve `state` değerleriyle gelir.
+`auth.start()` bu değerleri adres çubuğundan ve tarayıcı geçmişinden siler.
+İstemci uygulamanın kendi parametrelerini silmez. Örneğin `?theme=dark` adreste kalır.
+İstemci yalnız `returnTo` yolundaki adresi temizler. Başka sayfalara dokunmaz.
+
 ## E-posta doğrulaması
 
 Keycloak kayıtta e-posta doğrulamasını zorunlu tutar. Bağlantı yalnız kayıt adresine gider.

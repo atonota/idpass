@@ -1,3 +1,6 @@
+// One-time values that Keycloak adds to the return address.
+const CALLBACK_PARAMS = ['code', 'state', 'session_state', 'iss', 'error', 'error_description', 'error_uri', 'kc_action_status', 'kc_action']
+
 // The caller owns a dedicated Keycloak adapter. Secrets never enter the view model.
 export class Idpass {
   #client
@@ -15,8 +18,10 @@ export class Idpass {
   #signedOut = false
   #identity = null
   #session = 0
+  #location
+  #history
 
-  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate}) {
+  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate, location, history}) {
     const url = new URL(returnTo)
     if (url.username || url.password || url.hash || url.search ||
         !(url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === 'localhost'))) {
@@ -30,6 +35,8 @@ export class Idpass {
     this.#registration = registration
     this.#resetPassword = resetPassword
     this.#navigate = navigate
+    this.#location = location ?? globalThis.location
+    this.#history = history ?? globalThis.history
     if (locale !== undefined) {
       const lang = typeof locale === 'string' && /^(tr|en)(-[a-z]{2})?$/i.test(locale) ? locale.slice(0,2).toLowerCase() : 'tr'
       this.#locale = lang
@@ -111,13 +118,39 @@ export class Idpass {
       if (this.#closed) return false
       return this.#client.init({flow: 'standard', pkceMethod: 'S256', redirectUri: this.#returnTo})
     }).then(() => {
+      this.#scrubAddress()
       this.#settle('guest')
       return this.state
     }).catch(() => {
+      this.#scrubAddress()
       this.#publish('error')
       throw new Error('Kimlik hizmeti başlatılamadı')
     })
     return this.#init.then(() => this.state)
+  }
+
+  // The login callback leaves one-time values in the address. Remove them from history,
+  // but keep the application's own parameters. Only the registered return path is touched.
+  #scrubAddress() {
+    try {
+      const history = this.#history, href = this.#location?.href
+      if (typeof history?.replaceState !== 'function' || typeof href !== 'string') return
+      const url = new URL(href), target = new URL(this.#returnTo)
+      if (url.origin !== target.origin || url.pathname !== target.pathname) return
+      const strip = params => {
+        let changed = false
+        for (const key of CALLBACK_PARAMS) {
+          if (params.has(key)) { params.delete(key); changed = true }
+        }
+        return changed
+      }
+      const query = strip(url.searchParams)
+      const fragment = new URLSearchParams(url.hash.slice(1))
+      const hash = strip(fragment)
+      if (!query && !hash) return
+      if (hash) url.hash = fragment.toString()
+      history.replaceState(history.state, '', url.href.replace(/[?#]$/, '').replace('?#', '#'))
+    } catch {}
   }
 
   // Keycloak ended the session, for example after the idle limit. Only a new login may continue.
