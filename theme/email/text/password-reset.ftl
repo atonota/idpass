@@ -9,4 +9,6 @@ ${link}
 
 ${msg("atExpiry", linkExpirationFormatter(linkExpiration))}
 
+${msg("atResetOnce")}
+
 ${msg("atResetNote")}
