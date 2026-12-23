@@ -80,7 +80,7 @@ export class OrganizationConnections {
   #role
 
   constructor({keycloak, registry, role = ORG_ADMIN_ROLE}) {
-    for (const method of ['accountOf', 'realmRoles', 'user', 'identityProvider', 'updateIdentityProvider']) {
+    for (const method of ['accountOf', 'realmRoles', 'user', 'identityProvider', 'identityProviderMappers', 'updateIdentityProvider']) {
       if (typeof keycloak?.[method] !== 'function') throw new TypeError('Eksik Keycloak bağlantısı')
     }
     if (!(registry instanceof EnterpriseRegistry)) throw new TypeError('Eksik kurum kaydı')
@@ -99,7 +99,22 @@ export class OrganizationConnections {
     const organization = tenantOf(await this.#keycloak.user(account))
     // The managed organization must be a registered one. A typo or an empty value manages nothing.
     if (!organization || this.#registry.providerFor(organization) === undefined) return {status: 403}
+    // A login can change idp_tenant. Only a separate realm role grants administration.
+    if (!roles.includes(this.#role + ':' + organization)) return {status: 403}
     return {status: 200, organization}
+  }
+
+  async #matches(provider, alias, organization) {
+    const issuer = this.#registry.issuerOf(alias)
+    if (!issuer || provider?.alias !== alias || provider.providerId !== 'saml' ||
+        provider.config?.idpEntityId !== issuer || provider.config.validateSignature !== 'true' ||
+        provider.config.wantAssertionsSigned !== 'true') return false
+    const mappers = await this.#keycloak.identityProviderMappers(alias)
+    if (!Array.isArray(mappers)) return false
+    const tenant = mappers.filter(item => item?.config?.attribute === 'idp_tenant')
+    return tenant.length === 1 && tenant[0].identityProviderAlias === alias &&
+      tenant[0].identityProviderMapper === 'hardcoded-attribute-idp-mapper' &&
+      tenant[0].config.syncMode === 'FORCE' && tenant[0].config['attribute.value'] === organization
   }
 
   #aliases(organization) {
@@ -113,7 +128,7 @@ export class OrganizationConnections {
     const connections = []
     for (const alias of this.#aliases(admin.organization)) {
       const provider = await this.#keycloak.identityProvider(alias)
-      if (provider?.alias !== alias) continue
+      if (!await this.#matches(provider, alias, admin.organization)) continue
       connections.push(view(admin.organization, provider))
     }
     return {status: 200, organization: admin.organization, connections}
@@ -132,6 +147,7 @@ export class OrganizationConnections {
 
     const current = await this.#keycloak.identityProvider(alias)
     if (current?.alias !== alias) return {status: 404}
+    if (!await this.#matches(current, alias, admin.organization)) return {status: 403}
     const next = {...current, ...parsed.changes, config: {...current.config, ...parsed.config}}
     await this.#keycloak.updateIdentityProvider(alias, next)
     return {status: 200, organization: admin.organization, connection: view(admin.organization, next)}

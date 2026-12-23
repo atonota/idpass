@@ -4,25 +4,47 @@
 // that skipped the flow out of the app.
 
 const ORGANIZATION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
+const MAX_AUTH_AGE_SECONDS = 604_800
+const CREDENTIAL_FIELD = /^(?:password|passcode|secret|clientsecret|token|accesstoken|idtoken|refreshtoken|code|otp|username|email)$/i
+
+function isPlainObject(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const proto = Object.getPrototypeOf(value)
+  return (proto === Object.prototype || proto === null) && Object.getOwnPropertySymbols(value).length === 0
+}
+
+function hasCredentialField(value) {
+  if (!value || typeof value !== 'object') return false
+  return Object.keys(value).some(key => CREDENTIAL_FIELD.test(key.replace(/[_-\s]/g, '')))
+}
 
 export class SecondFactorPolicy {
   #adminRole
   #organizations
 
-  // organizations: {'<idp_tenant>': {secondFactor: true | false}}.
+  // organizations: {'<idp_tenant>': {secondFactor?: true | false, maxAge?: number}}.
   // A listed organization without secondFactor: true keeps the default rule.
   constructor({adminRole = 'idpass-admin', organizations = {}} = {}) {
     if (typeof adminRole !== 'string' || adminRole === '') throw new TypeError('Geçersiz yönetici rolü')
-    if (!organizations || typeof organizations !== 'object' || Array.isArray(organizations)) {
+    if (hasCredentialField(organizations)) throw new TypeError('Doğrudan parola girişi kapalı')
+    if (!isPlainObject(organizations)) {
       throw new TypeError('Geçersiz kurum politikası')
     }
     const required = new Set()
     for (const [id, rule] of Object.entries(organizations)) {
-      if (!ORGANIZATION_ID.test(id) || !rule || typeof rule !== 'object' || Array.isArray(rule) ||
-          Object.keys(rule).some(key => key !== 'secondFactor') || typeof rule.secondFactor !== 'boolean') {
+      if (hasCredentialField(rule)) throw new TypeError('Doğrudan parola girişi kapalı')
+      if (!ORGANIZATION_ID.test(id) || !isPlainObject(rule) ||
+          Object.keys(rule).some(key => key !== 'secondFactor' && key !== 'maxAge')) {
         throw new TypeError('Geçersiz kurum politikası')
       }
-      if (rule.secondFactor) required.add(id)
+      if (Object.hasOwn(rule, 'secondFactor') && typeof rule.secondFactor !== 'boolean') {
+        throw new TypeError('Geçersiz kurum politikası')
+      }
+      if (Object.hasOwn(rule, 'maxAge') && rule.maxAge !== undefined &&
+          (!Number.isInteger(rule.maxAge) || rule.maxAge < 1 || rule.maxAge > MAX_AUTH_AGE_SECONDS)) {
+        throw new TypeError('Geçersiz kurum politikası')
+      }
+      if (rule.secondFactor === true) required.add(id)
     }
     this.#adminRole = adminRole
     this.#organizations = required
