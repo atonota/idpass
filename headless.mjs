@@ -1170,6 +1170,7 @@ export class Idpass {
       try {
         await call()
         if (this.#pending?.promise !== promise) throw new Error('Oturum değişti')
+        if (renewal && this.#signedOut) throw new Error('Oturum kapatıldı')
         if (renewal ? generation === this.#session : this.state.status === action) {
           if (action === 'logout' || action === 'logoutAll') this.#publish('guest')
           else {
@@ -1180,6 +1181,11 @@ export class Idpass {
         return this.state
       } catch (reason) {
         if (this.#pending?.promise !== promise || this.#closed) throw new Error('Oturum değişti')
+        // The session ended while the request ran. A late answer from another node cannot restore it.
+        if (renewal && this.#signedOut) {
+          this.#dropToken()
+          throw new Error('Yeniden giriş gerekli')
+        }
         // The waiting screen stays. The user can try again.
         if (action === 'checkEmail') throw new Error('E-posta durumu okunamadı')
         if (action === 'refresh' || action === 'authorize') {
@@ -1895,6 +1901,7 @@ export class Idpass {
   // when the event's version or content is not recognized.
   receive(event) {
     if (this.#closed) return false
+    if (event && typeof event === 'object' && event.type === 'session-ended') return this.#serverEnded(event)
     const decoded = decodeSessionEvent(event)
     if (!decoded) return false
     if (decoded.kind === 'ended') {
@@ -1904,6 +1911,36 @@ export class Idpass {
     } else {
       this.#end('session-expired')
     }
+    return true
+  }
+
+  // Applies a LogoutRelay event: {type: 'session-ended', issuer, subject, session}.
+  // Keycloak sent it after a logout on any cluster node. Only the named session ends.
+  // An event for another session, person or realm changes nothing and returns false.
+  #serverEnded(event) {
+    const client = this.#client
+    const base = typeof client.authServerUrl === 'string' ? client.authServerUrl.replace(/\/+$/, '') : ''
+    if (!base || typeof client.realm !== 'string' || !client.realm) return false
+    if (event.issuer !== base + '/realms/' + encodeURIComponent(client.realm)) return false
+    const text = value => typeof value === 'string' && value !== '' ? value : undefined
+    const session = text(event.session), subject = text(event.subject)
+    if (!session && !subject) return false
+    // keycloak-js keeps the parsed tokens until clearToken, also after a token-only expiry.
+    const tokens = [client.tokenParsed, client.idTokenParsed, client.refreshTokenParsed]
+      .filter(token => token && typeof token === 'object' && token.iss === event.issuer)
+    if (tokens.length === 0) return false
+    const own = name => [...new Set(tokens.map(token => text(token[name])).filter(Boolean))]
+    // Keycloak 26 names the session with sid. Older tokens carry session_state.
+    const sids = own('sid').length ? own('sid') : own('session_state'), subs = own('sub')
+    if (subs.length !== 1 || sids.length > 1) return false
+    if (subject && subject !== subs[0]) return false
+    if (session ? sids[0] !== session : !subject) return false
+    if (this.#pending?.action === 'logout') return true
+    this.#signedOut = true
+    this.#reauth = true
+    this.#dropToken()
+    this.#identity = null
+    if (this.state.status !== 'guest' || this.state.reason !== 'signed-out') this.#publish('guest', 'signed-out')
     return true
   }
 

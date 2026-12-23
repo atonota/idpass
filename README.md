@@ -542,6 +542,15 @@ Bu durumda `receive` "Geçersiz çıkış bildirimi" hatası verir. Yanıt olara
 Keycloak aynı bildirimi yeniden gönderebilir. Dinleyici yine tek olay alır.
 Olay yalnız `type`, `issuer`, `subject` ve `session` değerlerini taşır. Belirteç olaya girmez.
 Aktarıcı uygulamanın oturum deposuna yazmaz. Oturumu dinleyicide uygulama kendisi kapatır.
+
+Uygulama olayı tarayıcıya iletebilir. Bu durumda olayı `auth.receive(olay)` ile verin.
+İstemci olayı yalnız kendi oturumuna aitse uygular.
+Oturumu olaydaki `session` değeri belirler. Bu değer belirteçteki `sid` değeridir.
+Olay başka bir oturuma aitse istemci durumu değiştirmez. Bu durumda `receive` işlevi `false` döner.
+Olay bu oturuma aitse durum `guest` olur. Durumdaki `relogin` değeri `true` olur.
+Bundan sonra istemci yenileme isteği göndermez. Kullanıcı yeniden giriş yapmalıdır.
+Keycloak birden çok sunucuyla çalışabilir. Bir sunucu kapanan oturumu henüz silmemiş olabilir.
+Bu sunucunun geç gelen yenileme yanıtı da kapanan oturumu açmaz.
 ## Telefon numarası doğrulaması
 
 Telefon doğrulamasını uygulama sunucusunda yapın. Tarayıcıda kod üretmeyin.
