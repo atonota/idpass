@@ -9,11 +9,15 @@ class FrappeSession extends Idpass {
     super(client, options)
     let active = false
     let ending = false
+    const failed = () => {
+      const entry = Object.freeze({code: 'local_logout_failed'})
+      try { Promise.resolve(options.errorLog?.(entry)).catch(() => {}) } catch {}
+    }
     this.#endLocal = () => {
       if (!active) return
       active = false
       // An application callback must not interrupt the provider's logout.
-      try { Promise.resolve(onLocalLogout()).catch(() => {}) } catch {}
+      try { Promise.resolve(onLocalLogout()).catch(failed) } catch { failed() }
     }
     this.subscribe(state => {
       if (state.authenticated) active = true
