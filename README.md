@@ -159,6 +159,7 @@ Süreli sıfırlama bağlantısı (15 dakika) yalnız kayıtlı adrese gönderil
 Bağlantı tek kullanımlıktır. Kullanıcı yeni parolayı kaydedince Keycloak bağlantıyı geçersiz kılar.
 Aynı bağlantı yeniden açılırsa Keycloak `expiredActionMessage` iletisini gösterir. Eski parola da artık çalışmaz.
 E-posta bağlantının yalnız bir kez kullanılabileceğini söyler (`atResetOnce`).
+Parola yenileme başarıyla tamamlanınca `idpass-session-reset` olay dinleyicisi yalnız ilgili hesabın önceki oturumlarını kapatır. İkinci bir cihazdan korunan sayfa tekrar istendiğinde içerik temizlenir ve istemci yeni giriş (`prompt: 'login'`) ister. Başarısız yenilemeler veya başka hesapların oturumları etkilenmez.
 
 ## Giriş yöntemleri ve dış bağlantılar
 
