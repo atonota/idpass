@@ -8,4 +8,5 @@ FROM base
 COPY --chown=1000:0 theme/ /opt/keycloak/themes/identity/
 COPY --from=styles --chown=1000:0 /out/ /opt/keycloak/themes/identity/login/resources/
 COPY --chown=1000:0 keycloak.json /opt/keycloak/data/import/idpass-local-realm.json
-CMD ["start-dev", "--import-realm"]
+# update-email: a new address is used only after its link is opened.
+CMD ["start-dev", "--import-realm", "--features=update-email"]

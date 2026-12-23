@@ -226,6 +226,44 @@ export class Idpass {
       await navigate(target)
     })
   }
+  // Keycloak asks for the password again, then mails a link to the new address.
+  // The old address stays valid until that link is opened. The app never takes the address itself.
+  changeEmail() {
+    if (this.#closed) return Promise.reject(new Error('İstemci kapalı'))
+    const before = this.#identity
+    if (!this.state.authenticated || !before) return Promise.reject(new Error('Giriş gerekli'))
+    let failed = false
+    return this.#run('changeEmail', async () => {
+      try {
+        await this.#client.login({...this.#baseOptions(), action: 'UPDATE_EMAIL', prompt: 'login'})
+      } catch {
+        failed = true
+      }
+      const after = this.#verified()
+      if (failed || !after || after.issuer !== before.issuer || after.subject !== before.subject) {
+        failed = true
+        throw new Error('E-posta değiştirilemedi')
+      }
+    }).catch(error => {
+      if (failed && !this.#closed && this.state.status === 'error') {
+        const after = this.#verified()
+        if (after && after.issuer === before.issuer && after.subject === before.subject) this.#settle('guest')
+        else {
+          try { this.#client.clearToken?.() } catch {}
+          this.#publish('guest')
+        }
+      }
+      throw failed ? new Error('E-posta değiştirilemedi') : error
+    })
+  }
+
+  // The address Keycloak last confirmed for this account. A pending new address is never shown here.
+  get email() {
+    if (!this.state.authenticated) return null
+    const token = this.#client.tokenParsed
+    return token?.email_verified === true && typeof token.email === 'string' ? token.email : null
+  }
+
   refresh() { return this.#renew('refresh', 30) }
   // Call before every protected action. The forced refresh lets Keycloak check and reset its idle limit.
   authorize() {
