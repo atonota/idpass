@@ -448,6 +448,61 @@ export class Idpass {
       await this.#navigate(target)
     })
   }
+
+  #go(target) {
+    const navigate = this.#navigate
+    if (!navigate) throw new Error('Yönlendirici bulunamadı')
+    return navigate(target)
+  }
+
+  // Keycloak's own account console for this realm. Its back link returns to the registered client.
+  async #accountUrl() {
+    const client = this.#client
+    const base = typeof client.authServerUrl === 'string' ? client.authServerUrl.replace(/\/+$/, '') : ''
+    if (!base || typeof client.realm !== 'string' || !client.realm ||
+        typeof client.clientId !== 'string' || !client.clientId) throw new Error('Geçersiz hesap adresi')
+    const expected = new URL(base + '/realms/' + encodeURIComponent(client.realm) + '/account')
+    const raw = typeof client.createAccountUrl === 'function'
+      ? await client.createAccountUrl({redirectUri: this.#returnTo})
+      : expected.href + '?referrer=' + encodeURIComponent(client.clientId) +
+        '&referrer_uri=' + encodeURIComponent(this.#returnTo)
+    if (typeof raw !== 'string') throw new Error('Geçersiz hesap adresi')
+    const url = new URL(raw)
+    if (url.username || url.password || url.hash || url.origin !== expected.origin ||
+        !(url.protocol === 'https:' || (url.protocol === 'http:' && (url.hostname === 'localhost' || url.hostname === '127.0.0.1'))) ||
+        url.pathname.replace(/\/+$/, '') !== expected.pathname ||
+        url.searchParams.get('referrer') !== client.clientId ||
+        url.searchParams.get('referrer_uri') !== this.#returnTo) {
+      throw new Error('Geçersiz hesap adresi')
+    }
+    return url.href
+  }
+
+  // Opens Keycloak's account screen. Without a live sign-in the user is sent to Keycloak login first.
+  account() {
+    if (this.#closed) return Promise.reject(new Error('İstemci kapalı'))
+    if (this.#pending) {
+      if (this.#pending.action === 'account') return this.#pending.promise
+      return Promise.reject(new Error('Başka işlem sürüyor'))
+    }
+    const promise = this.start().then(async () => {
+      if (this.#closed) return this.state
+      if (!this.state.authenticated) {
+        if (this.#pending?.promise === promise) this.#pending = undefined
+        return this.login()
+      }
+      const ticket = this.ticket()
+      let target
+      try { target = await this.#accountUrl() } catch { throw new Error('Hesap ekranı açılamadı') }
+      if (this.#closed || !this.isCurrent(ticket)) throw new Error('Oturum değişti')
+      try { await this.#go(target) } catch { throw new Error('Hesap ekranı açılamadı') }
+      return this.state
+    }).finally(() => {
+      if (this.#pending?.promise === promise) this.#pending = undefined
+    })
+    this.#pending = {action: 'account', promise}
+    return promise
+  }
   refresh() { return this.#renew('refresh', 30) }
   // Call before every protected action. The forced refresh lets Keycloak check and reset its idle limit.
   authorize() {

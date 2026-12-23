@@ -22,7 +22,7 @@ const adapter = new Keycloak({url:'http://localhost:8080', realm:'idpass-local',
 const auth = new Idpass(adapter, {returnTo:'http://localhost:5173/', navigate: new BrowserNavigator().navigate})
 const unsubscribe = auth.subscribe(state => console.log(state.status))
 await auth.start()
-// auth.login(), auth.register(), auth.resetPassword(), auth.refresh(), auth.logout()
+// auth.login(), auth.register(), auth.resetPassword(), auth.account(), auth.refresh(), auth.logout()
 // Korunan her işlemden önce: await auth.authorize()
 // unsubscribe(), auth.close()
 ```
@@ -129,6 +129,15 @@ await apps.revoke('muhasebe')  // yalnız bu istemcinin onayını siler
 
 İstemci uygulamanın kendi izinlerini ve verilerini değiştirmez. Bu izinler ve veriler uygulamaya aittir.
 Hesap uç noktası için belirteçte `account` hedefi ve `manage-account` rolü gerekir.
+
+## Hesap ekranı
+
+Hesap ekranını açmak için `auth.account()` çağırın.
+Hesap yönetimini Keycloak hesap ekranı yapar. İstemci parola veya hesap bilgisi almaz.
+Oturum açıksa istemci kullanıcıyı Keycloak hesap ekranına gönderir.
+Hesap ekranındaki geri bağlantı, kayıtlı dönüş adresine götürür.
+Oturum yoksa istemci önce Keycloak giriş ekranını açar.
+Bağlantı başka bir sunucuya giderse istemci bağlantıyı açmaz.
 
 ## Yerel deneme
 
