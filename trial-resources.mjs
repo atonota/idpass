@@ -1,0 +1,43 @@
+// A name can belong to an existing container or be reused after startup.
+// Only the immutable IDs returned by successful create commands belong to this trial.
+export class TrialResources {
+  #runtime
+  #network
+  #containers = new Map()
+
+  constructor(runtime) { this.#runtime = runtime }
+
+  async create(args, options) {
+    const network = args[0] === 'network' && args[1] === 'create'
+    if (network && this.#network) throw new Error('Deneme ağı zaten açık')
+    if (!network && (args[0] !== 'run' || !args.includes('--name') || !this.#network)) {
+      throw new Error('Geçersiz deneme komutu')
+    }
+    const {stdout} = await this.#runtime.exec(args, options)
+    const id = stdout.trim()
+    if (!/^[0-9a-f]{64}$/.test(id)) throw new Error('Deneme kaynağının kimliği alınamadı')
+    if (network) this.#network = id
+    else this.#containers.set(args[args.indexOf('--name') + 1], id)
+  }
+
+  container(name) {
+    const id = this.#containers.get(name)
+    if (!id) throw new Error('Bu sunucu denemeye ait değil')
+    return id
+  }
+
+  async remove() {
+    const failures = []
+    for (const [name, id] of this.#containers) {
+      try {
+        await this.#runtime.exec(['rm', '-f', '-v', id])
+        this.#containers.delete(name)
+      } catch (error) { failures.push(error) }
+    }
+    if (failures.length) throw new AggregateError(failures, 'Deneme sunucuları kaldırılamadı')
+    if (this.#network) {
+      await this.#runtime.exec(['network', 'rm', this.#network])
+      this.#network = undefined
+    }
+  }
+}

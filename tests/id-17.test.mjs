@@ -10,9 +10,14 @@ class LocalDocker {
   envs = []
   containers = new Map()
   networks = new Set()
+  #ids = new Map()
   #seq = 40000
 
   async exec(args, {env = {}} = {}) {
+    const id = (this.#ids.size + 1).toString(16).padStart(64, '0')
+    if (args[0] === 'run') this.#ids.set(id, args[args.indexOf('--name') + 1])
+    if (args[0] === 'network' && args[1] === 'create') this.#ids.set(id, args[2])
+    args = args.map(value => this.#ids.get(value) ?? value)
     this.calls.push(args)
     this.envs.push(env)
     const [command] = args
@@ -21,7 +26,7 @@ class LocalDocker {
     if (command === 'rm') for (const name of args.slice(3)) this.containers.delete(name)
     if (command === 'run') this.#run(args)
     if (command === 'logs') return {stdout: '', stderr: this.#logs(args[1])}
-    return {stdout: '', stderr: ''}
+    return {stdout: id, stderr: ''}
   }
 
   #run(args) {
@@ -116,4 +121,19 @@ test('a node with another release or another cluster name fails the comparison',
   docker.containers.set('idpass-kc-b', {network: 'idpass-cluster-trial', cluster: 'other', image: KEYCLOAK_IMAGE, address: 'idpass-kc-b-1', keycloak: true})
   assert.equal(ClusterView.fromLog('x', 'no cluster yet'), null)
   assert.equal((await trial.verify()).reason, 'cluster-name-mismatch')
+})
+
+test('Aynı adlı kaynak varsa deneme onu silmez', async () => {
+  const calls = []
+  const id = 'a'.repeat(64)
+  const trial = new LocalClusterTrial({async exec(args) {
+    calls.push(args)
+    if (args[0] === 'run') throw new Error('name conflict')
+    return {stdout: id}
+  }})
+  await trial.stop()
+  assert.deepEqual(calls, [])
+  await assert.rejects(trial.start(), /name conflict/)
+  await trial.stop()
+  assert.deepEqual(calls.slice(2), [['network', 'rm', id]])
 })

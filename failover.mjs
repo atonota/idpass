@@ -1,3 +1,4 @@
+import {TrialResources} from './trial-resources.mjs'
 import {execFile} from 'node:child_process'
 import {createHash, randomBytes} from 'node:crypto'
 import {readFileSync} from 'node:fs'
@@ -263,6 +264,7 @@ export class DockerRuntime {
 // one embedded Infinispan cluster. Both nodes use the same public address, like behind a load balancer.
 export class LocalSessionCluster {
   #runtime
+  #resources
   #fetch
   #secrets
   #sleep
@@ -286,6 +288,7 @@ export class LocalSessionCluster {
       throw new Error('Deneme iki ayrı sunucu kullanır')
     }
     this.#runtime = runtime
+    this.#resources = new TrialResources(runtime)
     this.#fetch = fetch
     this.#sleep = sleep
     this.#secrets = {db: randomBytes(24).toString('hex'), admin: randomBytes(24).toString('hex')}
@@ -333,11 +336,11 @@ export class LocalSessionCluster {
   async start({timeoutMs = 240_000} = {}) {
     const [network, db, first, second] = this.plan()
     const env = this.#env()
-    await this.#runtime.exec(network)
-    await this.#runtime.exec(db, {env})
-    await this.#runtime.exec(first, {env})
+    await this.#resources.create(network)
+    await this.#resources.create(db, {env})
+    await this.#resources.create(first, {env})
     await this.#ready(this.nodes[0], timeoutMs)
-    await this.#runtime.exec(second, {env})
+    await this.#resources.create(second, {env})
     await this.#ready(this.nodes[1], timeoutMs)
   }
 
@@ -364,13 +367,12 @@ export class LocalSessionCluster {
 
   stop(name) {
     if (!this.nodes.some(node => node.name === name)) return Promise.reject(new Error('Bilinmeyen sunucu'))
-    return this.#runtime.exec(['stop', '-t', '10', name])
+    return this.#runtime.exec(['stop', '-t', '10', this.#resources.container(name)])
   }
 
   // Removes only what this trial created.
   async remove() {
-    await this.#runtime.exec(['rm', '-f', '-v', ...this.nodes.map(node => node.name), this.database]).catch(() => {})
-    await this.#runtime.exec(['network', 'rm', this.network]).catch(() => {})
+    await this.#resources.remove()
   }
 }
 
@@ -386,7 +388,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const cluster = new LocalSessionCluster(new DockerRuntime(), {image: process.argv[2] ?? 'idpass-keycloak:trial'})
   const client = localClient()
   try {
-    await cluster.remove()
     await cluster.start()
     const credentials = await cluster.createUser()
     const trial = new SessionFailoverTrial(cluster, () => new TrialBrowser({origin: cluster.origin, ...client}))

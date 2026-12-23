@@ -1,3 +1,4 @@
+import {TrialResources} from './trial-resources.mjs'
 import {execFile} from 'node:child_process'
 import {randomBytes} from 'node:crypto'
 import {pathToFileURL} from 'node:url'
@@ -78,6 +79,7 @@ export class DockerRuntime {
 // Starts same-version Keycloak nodes on a dedicated local network and checks their cluster membership.
 export class LocalClusterTrial {
   #runtime
+  #resources
   #secret
 
   constructor(runtime, {
@@ -96,6 +98,7 @@ export class LocalClusterTrial {
     const names = clusterNames ?? nodes.map(() => 'idpass-trial')
     if (names.length !== nodes.length || names.some(name => !NAME.test(name))) throw new Error('one cluster name per node')
     this.#runtime = runtime
+    this.#resources = new TrialResources(runtime)
     this.#secret = randomBytes(24).toString('hex')
     this.image = image
     this.version = image.match(/:(\d+\.\d+\.\d+)$/)?.[1]
@@ -122,12 +125,12 @@ export class LocalClusterTrial {
 
   async start() {
     const env = {POSTGRES_PASSWORD: this.#secret, KC_DB_PASSWORD: this.#secret}
-    for (const args of this.plan()) await this.#runtime.exec(args, {env})
+    for (const args of this.plan()) await this.#resources.create(args, {env})
   }
 
   async views() {
     return Promise.all(this.nodes.map(async node => {
-      const {stdout = '', stderr = ''} = await this.#runtime.exec(['logs', node])
+      const {stdout = '', stderr = ''} = await this.#runtime.exec(['logs', this.#resources.container(node)])
       return ClusterView.fromLog(node, `${stdout}\n${stderr}`)
     }))
   }
@@ -149,8 +152,7 @@ export class LocalClusterTrial {
 
   // Removes only what this trial created.
   async stop() {
-    await this.#runtime.exec(['rm', '-f', '-v', ...this.nodes, this.database]).catch(() => {})
-    await this.#runtime.exec(['network', 'rm', this.network]).catch(() => {})
+    await this.#resources.remove()
   }
 }
 
@@ -159,7 +161,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const separate = process.argv.includes('--separate')
   const trial = new LocalClusterTrial(new DockerRuntime(), separate ? {clusterNames: ['idpass-trial-a', 'idpass-trial-b']} : {})
   try {
-    await trial.stop()
     await trial.start()
     const result = await trial.waitAndVerify({timeoutMs: separate ? 90_000 : 180_000})
     console.log(JSON.stringify(result))
