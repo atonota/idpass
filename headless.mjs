@@ -540,6 +540,8 @@ export class MessageLimit {
 
 // The caller owns a dedicated Keycloak adapter. Secrets never enter the view model.
 export {LogoutReceiver} from './logout.mjs'
+// Server side: verifies identity responses with the provider's current signing keys.
+export {IdentityTokenVerifier} from './keys.mjs'
 
 // Maps provider failures to known view states. The provider's raw text never leaves this module.
 const GUEST_ERRORS = new Set(['login_required', 'interaction_required', 'consent_required', 'account_selection_required'])
