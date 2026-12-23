@@ -6,4 +6,5 @@
   expiry=msg("atExpiry", linkExpirationFormatter(linkExpiration))
   note=msg("atResetNote")>
 <@layout.paragraph>${msg("atResetIntro", realmName)}</@layout.paragraph>
+<@layout.paragraph>${msg("atResetOnce")}</@layout.paragraph>
 </@layout.actionEmail>
