@@ -1,6 +1,6 @@
 # idpass ürün geliştirme
 
-Yalnız idpass giriş, kayıt, hesap kurtarma ve oturum davranışlarını geliştir. Keycloak kimlik sağlayıcısıdır. Arayüz katmanı bağımsızdır. Corecore veya Frappe kurulumu gerektirme.
+Yalnız idpass giriş, kayıt, hesap kurtarma ve oturum davranışlarını geliştir. Keycloak kimlik sağlayıcısıdır. Arayüz katmanı bağımsızdır. Frappe bağlantısını ayrı tutun. Bağımsız istemci Frappe kurulmadan da çalışsın. Frappe dilini yalnız gösterim için kullanın. Kullanıcının kimliğini Keycloak doğrulasın.
 
 Her ID işinde iki kabul örneğini çalıştır. Eksik davranışı ürünün gerçek giriş noktasına bağla. `node --test tests/*.test.mjs` komutunu çalıştır. Dış hizmet kullanılamadığında bağdaştırıcıyı testte temsil et ve doğrulanamayan canlı akışı açıkça belirt. Parola, anahtar veya oturum verisi kaydetme.
 

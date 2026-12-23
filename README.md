@@ -2,6 +2,14 @@
 
 Keycloak tabanlı bağımsız giriş, kayıt ve hesap kurtarma paketi. Sunumdan bağımsız kullanıcı arayüzü (Headless UI) parola veya oturum anahtarını ekran durumuna taşımaz.
 
+## Frappe bağlantısı
+
+Frappe 16 kullanan uygulamada `@atonota/idpass/frappe` yolundan `fromFrappe` işlevini alın.
+`fromFrappe(adapter, frappe.boot, {returnTo})` ile istemciyi oluşturun.
+Bağlantı yalnız `frappe.boot.lang` değerini okur. Dönüş adresini uygulama yapılandırmasından alın.
+Dil desteklenmiyorsa istemci Türkçe kullanır. Sunucu oturumu ayrıca doğrular.
+Frappe kullanmayan uygulamalar doğrudan `Idpass` sınıfıyla çalışabilir.
+
 ## Kullanım
 
 Uygulamanızda keycloak-js 26 ile her istemci için ayrı bir Keycloak nesnesi oluşturun. Dönüş adresini uygulama ayarından okuyun. Kullanıcı girdisinden almayın.
