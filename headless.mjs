@@ -267,43 +267,75 @@ export class Idpass {
 }
 
 // Holds a protected page's content only while the session that loaded it is live.
+// The page is one screen: close() stops its running load and no later result reaches it.
 export class ProtectedPage {
   #auth
   #load
   #content = null
   #listeners = new Set()
+  #closed = false
+  #stop
+  #loads = new Set()
 
   constructor(auth, load) {
     this.#auth = auth
     this.#load = load
-    auth.subscribe(state => { if (!state.authenticated) this.clear() })
+    this.#stop = auth.subscribe(state => { if (!state.authenticated) this.clear() })
   }
 
   get content() { return this.#content }
+  get closed() { return this.#closed }
 
   subscribe(listener) {
+    if (this.#closed) throw new Error('Ekran kapalı')
     this.#listeners.add(listener)
     listener(this.#content)
     return () => this.#listeners.delete(listener)
   }
 
   clear() {
-    if (this.#content === null) return
+    if (this.#closed || this.#content === null) return
     this.#content = null
     for (const listener of [...this.#listeners]) listener(null)
   }
 
+  // Ends the screen. The running load gets an abort signal. Late results are dropped.
+  close() {
+    if (this.#closed) return
+    this.#closed = true
+    this.#content = null
+    this.#listeners.clear()
+    this.#stop?.()
+    this.#stop = undefined
+    for (const controller of [...this.#loads]) controller.abort()
+    this.#loads.clear()
+  }
+
   async open() {
+    if (this.#closed) throw new Error('Ekran kapalı')
     await this.#auth.start()
+    if (this.#closed) return null
     if (this.#auth.ticket() === undefined) {
       this.clear()
       if (['guest', 'expired'].includes(this.#auth.state.status)) await this.#auth.login()
       return null
     }
     await this.#auth.authorize()
+    if (this.#closed) return null
     const ticket = this.#auth.ticket()
     if (ticket === undefined) return null
-    const content = await this.#load()
+    const controller = new AbortController()
+    this.#loads.add(controller)
+    let content
+    try {
+      content = await this.#load({signal: controller.signal})
+    } catch (error) {
+      if (this.#closed || controller.signal.aborted) return null
+      throw error
+    } finally {
+      this.#loads.delete(controller)
+    }
+    if (this.#closed || controller.signal.aborted) return null
     if (!this.#auth.isCurrent(ticket)) {
       this.clear()
       return null
