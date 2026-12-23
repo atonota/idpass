@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://docs.propr.dev/schemas/repository-workflow.schema.json
+# Format source: ProPR 0.9.3 documentation, features/repository-workflow.md, "Auto-merge policy".
+# ProPR merges a pull request that carries the auto-merge label by itself.
+# It merges only when CI passes and the branch contains the latest main commit.
+# A pull request that changes a protected path waits for the project owner.
+on_blocker: report
+auto_merge:
+  enabled: true
+  method: merge
+  require_up_to_date: true
+  max_branch_updates_per_hour: 3
+  protected_paths:
+    - ".github/**"
+    - ".propr/**"
+    - "AGENTS.md"
+    - "CLAUDE.md"
