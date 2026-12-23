@@ -71,3 +71,28 @@ test('Durum sorgusu başarısızsa hiçbir sağlayıcı çağrılmaz', async () 
   assert.equal(auth.state.status, 'guest')
   auth.close()
 })
+
+test('Dinamik sağlayıcı dönüşü yalnız seçilen adı kabul eder', async () => {
+  for (const redirect of [true, false]) {
+    for (const provider of [undefined, 'apple', 'google']) {
+      const data = new Map()
+      const storage = {setItem: (k,v) => data.set(k,v), getItem: k => data.get(k), removeItem: k => data.delete(k)}
+      const options = {returnTo: 'http://localhost:5173/', providers: ['apple'], storage,
+        identityProviders: async () => [{alias: 'google', displayName: 'Google', enabled: true}]}
+      const client = {...claims('member'), authenticated: false, init: async () => false,
+        login: async () => { client.authenticated = !redirect }}
+      client.tokenParsed.identity_provider = provider
+      let auth = new Idpass(client, options)
+      await auth.loginWith('idp:google')
+      if (redirect) {
+        auth.close()
+        const next = {...claims('member'), authenticated: true, init: async () => true}
+        next.tokenParsed.identity_provider = provider
+        auth = new Idpass(next, {...options, location: {href: options.returnTo + '#code=a&state=b'}})
+        await auth.start()
+      }
+      assert.equal(auth.state.authenticated, provider === 'google', JSON.stringify({redirect, provider}))
+      auth.close()
+    }
+  }
+})

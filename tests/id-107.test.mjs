@@ -106,3 +106,19 @@ test('ID-107 başka başlatma hatası iptal sayılmaz', async () => {
   assert.equal(app.state.authenticated, false)
   assert.equal(app.state.status, 'error')
 })
+
+test('Eski girişin iptali yeni oturumu silmez', async () => {
+  const {provider, calls} = localProvider({})
+  const pending = Promise.withResolvers()
+  const started = Promise.withResolvers()
+  provider.init = () => { started.resolve(); return pending.promise }
+  const first = new Idpass(provider, {returnTo})
+  const result = first.start()
+  await started.promise
+  const next = new Idpass(provider, {returnTo})
+  const before = calls.cleared
+  pending.reject({error: 'access_denied'})
+  await result
+  assert.equal(calls.cleared, before)
+  next.close()
+})

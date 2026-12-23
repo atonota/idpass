@@ -978,7 +978,41 @@ export class Idpass {
 
   // A cancel never signs in. Tokens from an older return are dropped.
   // Only a new login or register chosen by the person can continue.
+  // Bind the next callback in this tab to the chosen provider. Keycloak validates OAuth state.
+  #providerKey() {
+    const {authServerUrl, realm, clientId} = this.#client
+    return 'idpass:provider:' + JSON.stringify([authServerUrl, realm, clientId, this.#returnTo])
+  }
+
+  #rememberProvider(alias) {
+    if (!this.#storage) return
+    if (!alias) this.#storage.removeItem?.(this.#providerKey())
+    else this.#storage.setItem(this.#providerKey(), JSON.stringify({alias, at: Date.now()}))
+  }
+
+  async #restoreProvider() {
+    if (!this.#storage) return
+    const saved = this.#storage.getItem(this.#providerKey())
+    if (!saved) return
+    const href = (this.#location ?? globalThis.location)?.href
+    if (!href) return
+    const url = new URL(href), target = new URL(this.#returnTo)
+    if (url.origin !== target.origin || url.pathname !== target.pathname) return
+    const callback = [url.searchParams, new URLSearchParams(url.hash.slice(1))]
+      .some(params => params.has('state') && params.has('code'))
+    if (!callback) return
+    this.#rememberProvider()
+    const {alias, at} = JSON.parse(saved)
+    if (!Number.isFinite(at) || at > Date.now() || Date.now() - at > 600000 ||
+        typeof alias !== 'string' || !alias) throw new Error('Geçersiz giriş dönüşü')
+    this.#expectedProvider = alias
+    if (this.#providers.has(alias)) return
+    if (!(await this.#visibleProviders()).has(alias)) throw new Error('Sağlayıcı kullanılamıyor')
+    this.#brokeredProvider = alias
+  }
+
   #cancel() {
+    if (this.#closed || owners.get(this.#client) !== this) return
     this.#cancelled = true
     this.#identity = null
     try { this.#client.clearToken?.() } catch {}
@@ -989,14 +1023,17 @@ export class Idpass {
     if (this.#closed) return Promise.reject(new Error('İstemci kapalı'))
     this.#init ??= Promise.resolve().then(() => {
       if (this.#closed) return false
-      return initOnce(this.#client, this.#initOptions())
+      const ready = this.#restoreProvider()
+      return ready.then(() => this.#closed ? false : initOnce(this.#client, this.#initOptions()))
     }).then(async () => {
+      if (this.#closed) return this.state
       this.#scrubAddress()
       this.#listen()
       this.#settle('guest')
       await this.#finishPasskey()
       return this.state
     }, error => {
+      if (this.#closed || owners.get(this.#client) !== this) return
       // Keycloak returned an OAuth error to the redirect address. The adapter is ready for a new login.
       if (this.#callbackFailed && !this.#closed) {
         this.#scrubAddress()
@@ -1010,6 +1047,7 @@ export class Idpass {
       if (status === 'cancelled') this.#cancel()
       else this.#fail(error, status)
     }).then(() => this.state).catch(reason => {
+      if (this.#closed || owners.get(this.#client) !== this) return this.state
       this.#scrubAddress()
       if (isCancellation(reason) && !this.#closed) {
         this.#cancel()
@@ -1218,6 +1256,7 @@ export class Idpass {
     return this.#run('login', async () => {
       this.#expectedProvider = undefined
       this.#brokeredProvider = undefined
+      this.#rememberProvider()
       if (this.#app) return this.#openMobile('login')
       await this.#client.login(this.#entryOptions())
       if (this.#client.authenticated) this.#reauth = false
@@ -1288,7 +1327,8 @@ export class Idpass {
       if (!alias || !visible.has(alias)) throw new Error('Sağlayıcı kullanılamıyor')
       return this.#run('login', async () => {
         this.#brokeredProvider = alias
-        this.#expectedProvider = this.#providers.has(alias) ? alias : undefined
+        this.#expectedProvider = alias
+        this.#rememberProvider(alias)
         await this.#client.login({...this.#entryOptions(), idpHint: alias})
         if (this.#client.authenticated) this.#reauth = false
       })
@@ -1296,6 +1336,7 @@ export class Idpass {
     if (typeof target === 'string' && this.#providers.has(target)) {
       return this.#run('login', async () => {
         this.#expectedProvider = target
+        this.#rememberProvider(target)
         this.#brokeredProvider = undefined
         await this.#client.login({...this.#entryOptions(), idpHint: target})
         if (this.#client.authenticated) this.#reauth = false
