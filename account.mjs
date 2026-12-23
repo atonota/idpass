@@ -17,6 +17,11 @@ export class KeycloakAccount {
     const client = this.#client
     const base = typeof client.authServerUrl === 'string' ? client.authServerUrl.replace(/\/+$/, '') : ''
     if (!base || typeof client.realm !== 'string' || !client.realm) throw new Error('Hesap hizmeti bulunamadı')
+    const url = new URL(base)
+    if (url.username || url.password || url.search || url.hash || client.realm === '.' || client.realm === '..' ||
+        !(url.protocol === 'https:' || (url.protocol === 'http:' && ['localhost','127.0.0.1'].includes(url.hostname)))) {
+      throw new Error('Geçersiz hesap adresi')
+    }
     return base + '/realms/' + encodeURIComponent(client.realm) + '/account' + path
   }
 
@@ -24,7 +29,7 @@ export class KeycloakAccount {
     const token = this.#client.token
     if (typeof token !== 'string' || !token) throw new Error('Giriş gerekli')
     const response = await this.#fetch(this.#url(path), {
-      method,
+      method, redirect: 'error',
       headers: {Authorization: 'Bearer ' + token, Accept: 'application/json'},
       credentials: 'omit',
       cache: 'no-store',
@@ -109,7 +114,8 @@ export class SignInMethods {
     return this.#exclusive(async () => {
       this.#publish('loading')
       try {
-        const {methods} = await this.#fresh()
+        const {ticket, methods} = await this.#fresh()
+        if (!this.#auth.isCurrent(ticket)) throw new Error('Oturum değişti')
         this.#publish('ready', methods)
         return this.#state
       } catch (error) {
@@ -125,6 +131,7 @@ export class SignInMethods {
       try {
         // Count again on the server right before removal. A cached list may be stale.
         const {ticket, methods} = await this.#fresh()
+        if (!this.#auth.isCurrent(ticket)) throw new Error('Oturum değişti')
         const target = methods.find(method => method.kind === 'link' && method.id === providerAlias)
         if (!target) {
           this.#publish('ready', methods)

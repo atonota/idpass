@@ -59,7 +59,7 @@ export class KeycloakAdmin {
   async #get(path, query = {}) {
     const url = new URL(this.#base + '/admin/realms/' + encodeURIComponent(this.#realm) + path)
     for (const [key, value] of Object.entries(query)) url.searchParams.set(key, String(value))
-    const response = await this.#fetch(url, {headers: {authorization: 'Bearer ' + await this.#token(), accept: 'application/json'}})
+    const response = await this.#fetch(url, {redirect: 'error', headers: {authorization: 'Bearer ' + await this.#token(), accept: 'application/json'}})
     if (!response.ok) throw new Error('Keycloak isteği başarısız: ' + response.status)
     return response.json()
   }
@@ -78,12 +78,15 @@ export class SmtpMailer {
 
   constructor({host, port = 25, from, secure = false, timeout = 10000}) {
     if (typeof host !== 'string' || !host || !Number.isInteger(Number(port))) throw new TypeError('Geçersiz posta sunucusu')
-    if (!verifiedAddress({email: from, emailVerified: true})) throw new TypeError('Geçersiz gönderen adresi')
+    if (!secure && !['localhost', '127.0.0.1', '::1'].includes(host)) throw new TypeError('TLS gerekli')
+    from = verifiedAddress({email: from, emailVerified: true})
+    if (!from) throw new TypeError('Geçersiz gönderen adresi')
     this.#options = {host, port: Number(port), from, secure, timeout}
   }
 
   async send({to, subject, text}) {
-    if (!verifiedAddress({email: to, emailVerified: true})) throw new Error('Geçersiz alıcı adresi')
+    to = verifiedAddress({email: to, emailVerified: true})
+    if (!to) throw new Error('Geçersiz alıcı adresi')
     const {host, port, from, secure, timeout} = this.#options
     const socket = secure ? connectTls({host, port, servername: host}) : connectTcp({host, port})
     socket.setEncoding('utf8')

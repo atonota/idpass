@@ -80,12 +80,13 @@ export class EmailChangeNotifier {
     return true
   }
 
-  // Reads one page of events from a source and handles them in time order.
+  // Reads the available events from a source and handles them in time order.
   async drain(source) {
     let sent = 0
     const events = await source.next()
     for (const event of [...events].sort((a, b) => (a.time ?? 0) - (b.time ?? 0))) {
       if (await this.handle(event)) sent++
+      source.acknowledge?.(event.time)
     }
     return sent
   }
@@ -122,12 +123,19 @@ export class KeycloakEventSource {
     address.searchParams.set('type', 'UPDATE_EMAIL')
     address.searchParams.set('dateFrom', new Date(this.#since).toISOString().slice(0, 10))
     address.searchParams.set('max', '100')
-    const response = await this.#fetch(address.href, {headers: {authorization: 'Bearer ' + await this.#token()}})
-    if (!response.ok) throw new Error('Kimlik olayları okunamadı')
-    const events = await response.json()
-    if (!Array.isArray(events)) throw new Error('Kimlik olayları okunamadı')
-    const fresh = events.filter(event => Number.isFinite(event?.time) && event.time >= this.#since)
-    for (const event of fresh) this.#since = Math.max(this.#since, event.time)
-    return fresh
+    const fresh = []
+    for (let first = 0; ; first += 100) {
+      address.searchParams.set('first', String(first))
+      const response = await this.#fetch(address.href, {redirect: 'error', headers: {authorization: 'Bearer ' + await this.#token()}})
+      if (!response.ok) throw new Error('Kimlik olayları okunamadı')
+      const events = await response.json()
+      if (!Array.isArray(events)) throw new Error('Kimlik olayları okunamadı')
+      fresh.push(...events.filter(event => Number.isFinite(event?.time) && event.time >= this.#since))
+      if (events.length < 100) return fresh
+    }
+  }
+
+  acknowledge(time) {
+    if (Number.isFinite(time)) this.#since = Math.max(this.#since, time)
   }
 }

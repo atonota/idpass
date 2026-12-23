@@ -111,7 +111,7 @@ test('Geçersiz numara ve bilinmeyen işlem reddedilir', async () => {
 // Stands in for the Keycloak 26 Admin REST API. No live server is contacted.
 test('Doğrulanan numara Keycloak kullanıcı özelliğine yazılır', async () => {
   const calls = []
-  const user = {id: 'u-ayse', email: 'ayse@example.test', attributes: {locale: ['tr']}}
+  const user = {enabled: true, id: 'u-ayse', email: 'ayse@example.test', attributes: {locale: ['tr']}}
   const fetch = async (url, init = {}) => {
     calls.push({url, method: init.method ?? 'GET', auth: init.headers.authorization, body: init.body && JSON.parse(init.body)})
     return {ok: true, json: async () => structuredClone(user)}
@@ -124,6 +124,7 @@ test('Doğrulanan numara Keycloak kullanıcı özelliğine yazılır', async () 
   ])
   assert.equal(calls[1].auth, 'Bearer svc')
   assert.deepEqual(calls[1].body.attributes, {locale: ['tr'], phone_number: ['+905320000001'], phone_number_verified: ['true']})
+  assert.deepEqual(Object.keys(calls[1].body), ['attributes'])
   assert.equal('credentials' in calls[1].body, false)
 
   await assert.rejects(directory.setVerifiedPhone({issuer: 'https://other.test/realms/idpass-local', subject: 'u-ayse'}, '+905320000001'))

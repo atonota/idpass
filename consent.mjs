@@ -15,6 +15,11 @@ export class KeycloakConsents {
     const client = this.#client
     const base = typeof client.authServerUrl === 'string' ? client.authServerUrl.replace(/\/+$/, '') : ''
     if (!base || typeof client.realm !== 'string' || !client.realm) throw new Error('Hesap hizmeti bulunamadı')
+    const url = new URL(base)
+    if (url.username || url.password || url.search || url.hash || client.realm === '.' || client.realm === '..' ||
+        !(url.protocol === 'https:' || (url.protocol === 'http:' && ['localhost','127.0.0.1'].includes(url.hostname)))) {
+      throw new Error('Geçersiz hesap adresi')
+    }
     return base + '/realms/' + encodeURIComponent(client.realm) + '/account' + path
   }
 
@@ -22,7 +27,7 @@ export class KeycloakConsents {
     const token = this.#client.token
     if (typeof token !== 'string' || !token) throw new Error('Giriş gerekli')
     const response = await this.#fetch(this.#url(path), {
-      method,
+      method, redirect: 'error',
       headers: {Authorization: 'Bearer ' + token, Accept: 'application/json'},
       credentials: 'omit',
       cache: 'no-store',
@@ -106,7 +111,8 @@ export class ConnectedApps {
     return this.#exclusive(async () => {
       this.#publish('loading')
       try {
-        const {apps} = await this.#fresh()
+        const {ticket, apps} = await this.#fresh()
+        if (!this.#auth.isCurrent(ticket)) throw new Error('Oturum değişti')
         this.#publish('ready', apps)
         return this.#state
       } catch (error) {
@@ -122,6 +128,7 @@ export class ConnectedApps {
       this.#publish('revoking')
       try {
         const {ticket, apps} = await this.#fresh()
+        if (!this.#auth.isCurrent(ticket)) throw new Error('Oturum değişti')
         if (!apps.some(app => app.clientId === clientId)) {
           this.#publish('ready', apps)
           throw Object.assign(new Error('Onay bulunamadı'), {code: 'CONSENT_NOT_FOUND'})

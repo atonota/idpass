@@ -156,11 +156,11 @@ export class KeycloakPhoneDirectory {
     if (identity.issuer !== this.#issuer) throw new Error('Kimlik bu sağlayıcıya ait değil')
     const user = this.#base + '/admin/realms/' + encodeURIComponent(this.#realm) + '/users/' + encodeURIComponent(identity.subject)
     const headers = {authorization: 'Bearer ' + await this.#accessToken(), 'content-type': 'application/json'}
-    const current = await this.#fetch(user, {headers})
+    const current = await this.#fetch(user, {redirect: 'error', headers})
     if (!current.ok) throw new Error('Kullanıcı okunamadı')
     const representation = await current.json()
     const attributes = {...(representation.attributes ?? {}), phone_number: [phone], phone_number_verified: ['true']}
-    const saved = await this.#fetch(user, {method: 'PUT', headers, body: JSON.stringify({...representation, attributes})})
+    const saved = await this.#fetch(user, {redirect: 'error', method: 'PUT', headers, body: JSON.stringify({attributes})})
     if (!saved.ok) throw new Error('Telefon numarası kaydedilemedi')
   }
 }

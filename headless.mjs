@@ -51,7 +51,7 @@ function registeredAddress(value) {
   if (typeof value !== 'string') throw new TypeError('Geçersiz dönüş adresi')
   const url = new URL(value)
   if (url.username || url.password || url.hash || url.search ||
-      !(url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === 'localhost'))) {
+      !(url.protocol === 'https:' || (url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname)))) {
     throw new TypeError('Geçersiz dönüş adresi')
   }
   return url.href
@@ -402,6 +402,7 @@ export class Idpass {
   #app
   #appState
   #disclosure
+  #shared = null
   #location
   #history
 
@@ -580,9 +581,16 @@ export class Idpass {
 
   // The data the app may use now. An unverified email is never included.
   sharedData() {
-    if (!this.state.authenticated) return null
-    const id = this.#client.idTokenParsed
-    return this.#disclosure.share(id && typeof id === 'object' ? {...this.#client.tokenParsed, ...id} : this.#client.tokenParsed)
+    return this.state.authenticated ? this.#shared : null
+  }
+
+  #captureDisclosure() {
+    const {tokenParsed: access, idTokenParsed: id} = this.#client
+    const data = {...access, ...id}
+    const source = id?.email !== undefined ? id : access
+    const mismatch = id?.email !== undefined && access.email !== undefined && id.email !== access.email
+    data.email_verified = !mismatch && source.email_verified === true && access.email_verified !== false
+    return this.#disclosure.share(data)
   }
 
   // keycloak-js parses the tokens. Accept them only for this realm and this client.
@@ -635,12 +643,14 @@ export class Idpass {
         this.#publish('guest')
       }
       this.#identity = identity
+      this.#shared = this.#captureDisclosure()
       verifiedProfiles.set(this, this.#extractProfileClaims())
       this.#publish('authenticated')
       return
     }
     const claimed = this.#client.authenticated
     this.#identity = null
+    this.#shared = null
     verifiedProfiles.delete(this)
     if (claimed) {
       try { this.#client.clearToken?.() } catch {}
@@ -660,6 +670,7 @@ export class Idpass {
     if (status !== 'error') this.#errorCode = undefined
     if (status !== 'authenticated') {
       this.#identity = null
+      this.#shared = null
       verifiedProfiles.delete(this)
       this.#session++
     }
@@ -1009,6 +1020,7 @@ export class Idpass {
     this.#navigate = undefined
     this.#appState = undefined
     this.#identity = null
+    this.#shared = null
     verifiedProfiles.delete(this)
     this.#state = Object.freeze({status: 'closed', authenticated: false})
     const listeners = [...this.#listeners]

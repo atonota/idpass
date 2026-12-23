@@ -61,12 +61,26 @@ export class LogoutRelay {
 
     // Keycloak may retry a notice. Each notice ends a session once.
     const now = Date.now()
-    for (const [jti, until] of this.#seen) if (until <= now) this.#seen.delete(jti)
-    if (this.#seen.has(claims.jti)) return true
-    this.#seen.set(claims.jti, now + this.#maxTokenAge * 1000)
-
+    for (const [key, delivery] of this.#seen) {
+      if (delivery.until <= now) this.#seen.delete(key)
+    }
     const ended = Object.freeze({type: 'session-ended', issuer: this.#issuer, subject, session})
-    for (const clientId of new Set(targets)) this.#clients.get(clientId)?.(ended)
+    const results = await Promise.allSettled([...new Set(targets)].map(clientId => {
+      const key = JSON.stringify([claims.jti, clientId])
+      const prior = this.#seen.get(key)
+      if (prior) return prior.pending
+      const listener = this.#clients.get(clientId)
+      const delivery = {until: Infinity}
+      delivery.pending = Promise.resolve().then(() => listener(ended)).then(() => {
+        delivery.until = Date.now() + this.#maxTokenAge * 1000
+      }, error => {
+        this.#seen.delete(key)
+        throw error
+      })
+      this.#seen.set(key, delivery)
+      return delivery.pending
+    }))
+    if (results.some(result => result.status === 'rejected')) throw new Error('Çıkış bildirimi iletilemedi')
     return true
   }
 }
