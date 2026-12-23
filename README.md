@@ -286,9 +286,14 @@ await notifier.drain(source)
 ## Yeni cihaz girişi uyarısı
 
 Keycloak her girişi `LOGIN` olayı olarak kaydeder. Olaylar 7 gün saklanır.
+Keycloak oturum yenilemesini `REFRESH_TOKEN` olayı olarak kaydeder.
 `@atonota/idpass/alerts` modülü bu olayları sunucuda okur. Modül tarayıcıda çalışmaz.
 Modül tarayıcı bilgisini ve IP adresini birleştirir. Sonra bu değerden bir özet üretir.
 Kişi, sağlayıcı adresi ve kalıcı kullanıcı numarasıyla eşleşir.
+
+Modül her olay için bir sonuç ve bir risk düzeyi verir.
+Yeni cihazdan giriş yüksek risklidir. Bu olayda `risk` değeri `high` olur.
+Bilinen cihaz ve oturum yenilemesi düşük risklidir. Bu olayda `risk` değeri `low` olur.
 
 Modül her olay için şu sonuçlardan birini verir:
 
@@ -298,8 +303,13 @@ Modül her olay için şu sonuçlardan birini verir:
 - Adres doğrulanmamışsa sonuç `unverified` olur. Modül uyarı göndermez.
 - Olayda tarayıcı ve IP bilgisi yoksa sonuç `undefined-device` olur. Modül uyarı göndermez.
 - Olay daha önce işlendiyse sonuç `duplicate` olur. Modül ikinci uyarı göndermez.
+- Olay oturum yenilemesiyse sonuç `routine` olur. Modül uyarı göndermez.
+  Yenileme cihazı öğretmez. Bu yüzden sonraki yeni cihaz girişi yine uyarı verir.
 
-Uyarıda giriş zamanı, tarayıcı ve IP adresi yazar. Uyarıda bağlantı yoktur.
+Her riskli olay en çok bir uyarı üretir.
+Uyarı, kişiden girişi incelemesini ister.
+Uyarıda giriş zamanı ve tarayıcı yazar. Uyarıda bağlantı yoktur.
+IP adresinin yalnız ilk bölümü yazar. Örneğin `198.51.100.23` adresi `198.51.100.x` olarak görünür.
 Parola, doğrulama kodu ve oturum numarası uyarıya ve kayda girmez.
 Gönderim başarısız olursa modül olayı işlenmiş saymaz. Sonraki okumada olay yeniden denenir.
 
