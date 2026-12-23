@@ -316,6 +316,23 @@ await methods.unlink('google')  // yalnız Keycloak bağlantısını kaldırır
 5. Bu durumda `methods.state.status` değeri `needsSecondMethod` olur. Ekranda kullanıcıdan ikinci bir yöntem isteyin.
 
 İstemci dış sağlayıcıdaki hesabı silmez. Keycloak da sunucuda son giriş yolunu ayrıca korur.
+## Hassas işlem öncesi kimlik yenileme ve cihaz kaldırma
+
+Cihaz kaldırma gibi hassas işlemlerden önce istemci işlemin doğrulama düzeyini (`VerificationLevel`) okur ve mevcut oturum kanıtı eskiyse ya da düzeyi yetersizse Keycloak üzerinden ek doğrulama başlatır.
+
+```js
+import { KeycloakAccount, AccountDevices } from '@atonota/idpass/account'
+const devices = new AccountDevices(auth, new KeycloakAccount(adapter))
+await devices.load()               // devices.state.devices bağlı cihazları oturum anahtarı taşımadan verir
+const level = devices.verificationLevel() // örn. {maxAge: 300, acr: ['1'], amr: []}
+await devices.remove('cihaz-dizustu')     // gerekirse önce Keycloak doğrulaması başlatır, yeni kanıt sonrası kaldırır
+```
+
+1. `auth.verificationLevel('remove-device')` (veya `devices.verificationLevel()`) işlemin tazelik (`maxAge`) ve doğrulama düzeyi (`acr`, `amr`) kuralını döndürür.
+2. Mevcut oturumdaki `auth_time`, `acr` ve `amr` değerleri düzeyi karşılıyorsa gereksiz yönlendirme yapılmaz.
+3. Oturum eskiyse istemci `prompt: 'login'`, `maxAge` ve `acr` parametreleriyle Keycloak yönlendirmesi başlatır; parola veya kod istemciye girmez.
+4. Kullanıcı ek doğrulamayı iptal ederse çağrı `REAUTH_CANCELLED` koduyla reddedilir ve cihaz kaldırılmaz.
+5. Uygulama kendi paket ve yetki kurallarını `SensitiveActionGuard` üzerindeki `authorize(identity, operation)` seçeneğiyle kimlik doğrulamasından ayrı denetler.
 ## Bağlı uygulamaların onayı
 
 Kullanıcı bir uygulamaya verdiği onayı geri çekebilir. Diğer uygulamaların onayı değişmez.
@@ -403,6 +420,34 @@ Hata iletisini `auth.notice` alanından okuyun. Durum `expired` ya da `error` ol
 Giriş ekranındaki tüm alan, düğme ve bağlantılara pozitif `tabindex` kullanılmadan doğal `Tab` sırasıyla ulaşılır. Alan içinden `Enter` veya gönder düğmesinde `Enter`/`Space` ile form gönderilir; boş alan ya da sunucu doğrulama hatasında odak ilgili alanda kalır ve belge başına kaçmaz.
 
 Parola kurtarma e-postası da bu dili kullanır. İstemci kurtarma adresine `kc_locale` değerini ekler. Keycloak bu değeri hesapta kayıtlı eski dilden önce kullanır. E-postadaki bağlantı dile göre değişmez. Bir satırın çevirisi eksikse Keycloak önce Türkçe, sonra İngilizce metni kullanır.
+
+## Masaüstü girişi
+
+Masaüstü uygulaması girişi sistem tarayıcısında açar. Uygulama parolayı hiç görmez.
+
+1. Uygulama `idpass/desktop` paketinden bir `DesktopLogin` nesnesi oluşturur.
+2. `openBrowser` işlevi adresi sistem tarayıcısında açar.
+3. `resume` işlevi dönüş adresini pencerenin keycloak-js bağdaştırıcısına verir.
+4. Uygulama bu nesneyi `Idpass` kurucusuna `desktop` seçeneğiyle verir.
+
+```js
+import {Idpass} from '@atonota/idpass'
+import {DesktopLogin} from '@atonota/idpass/desktop'
+
+const desktop = new DesktopLogin({openBrowser, resume})
+const idpass = new Idpass(keycloak, {returnTo, desktop})
+```
+
+Girişte idpass `127.0.0.1` üzerinde geçici bir dinleyici açar. Keycloak sonucu bu dinleyiciye gönderir. Sonuç yalnız girişi başlatan pencereye ulaşır. Durum değeri tutmayan yanıtı dinleyici reddeder.
+
+Dinleyici dört durumda kapanır:
+
+- Doğru yanıt gelince.
+- Kullanıcı Keycloak ekranında girişi iptal edince.
+- Uygulama `cancelLogin()` çağırınca ya da pencere kapanınca.
+- Varsayılan 5 dakikalık süre dolunca.
+
+İptal edilen giriş hata vermez. Durum “guest” olur. Keycloak istemcisinde dönüş adresi olarak `http://127.0.0.1` kayıtlı olmalıdır. Canlı Keycloak ile bu akış henüz denenmedi.
 
 ## Giriş yanıtının doğrulanması
 
@@ -675,6 +720,28 @@ Biri eksikse istemci belirteci siler. Durum `rejected` olur ve sonraki giriş pa
 Rol adı farklıysa kurucuya `adminRole: 'rol-adi'` seçeneğini verin.
 
 Ekran kapanınca `page.close()` çağırın. Yükleme işlevi `{signal}` alır. `close()` bu sinyali iptal eder. Kapanan ekrana geç gelen sonuç gitmez.
+
+## Tarayıcı eklentisinde giriş
+
+Tarayıcı eklentisi girişi Keycloak yönlendirmesi ve PKCE (`S256`) ile başlatır. Eklenti parolayı hiç görmez.
+`BrowserExtension` yalnız kayıtlı eklenti kimliğine ait dönüş yolunu seçer ve sonucu yalnız isteği başlatan eklenti bağlamına iletir.
+
+```js
+import {Idpass, BrowserExtension} from '@atonota/idpass'
+
+const extension = new BrowserExtension({
+  id: chrome.runtime.id,
+  redirects: {
+    [chrome.runtime.id]: `https://${chrome.runtime.id}.chromiumapp.org/auth/callback`,
+  },
+  launchWebAuthFlow: url => chrome.identity.launchWebAuthFlow({url, interactive: true}),
+  resume: callbackUrl => adapter.acceptCallback(callbackUrl),
+})
+const auth = new Idpass(adapter, {extension})
+const result = await extension.signIn({id: chrome.runtime.id})
+```
+
+Farklı veya kayıtsız eklenti kimliğinden gelen giriş, dönüş ve oturum sorguları reddedilir; oturum bilgisi paylaşılmaz.
 
 ## Uygulamaya göre logo
 

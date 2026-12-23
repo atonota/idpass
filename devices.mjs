@@ -1,4 +1,7 @@
 import {accountOrigin} from './account-origin.mjs'
+import {AccountDevices, SensitiveActionGuard, VerificationLevel, VerificationPolicy} from './account.mjs'
+
+export {AccountDevices, SensitiveActionGuard, VerificationLevel, VerificationPolicy}
 // Recognized devices of the current account. The view never sees tokens or session ids.
 // Keycloak trusts a browser while it holds a live SSO session for the account (auth-cookie step).
 // Forgetting the device ends those sessions, so the next sign-in there asks for proof again.
@@ -79,16 +82,37 @@ const visible = device => Object.freeze({
 export class RecognizedDevices {
   #auth
   #devices
+  #guard = null
+  #operation
   #listeners = new Set()
   #state = Object.freeze({status: 'idle', devices: Object.freeze([])})
   #pending = null
+  #loaded = false
 
-  constructor(auth, devices) {
+  constructor(auth, devices, {verify = false, operation = 'remove-device', policy, authorize} = {}) {
     this.#auth = auth
     this.#devices = devices
+    this.#operation = operation
+    if (verify === true || policy !== undefined || authorize !== undefined) {
+      this.#guard = new SensitiveActionGuard(auth, {policy, authorize})
+      this.#guard.levelFor(operation)
+    }
+    let owner
     auth.subscribe(state => {
-      if (!state.authenticated && this.#state.status !== 'idle') this.#publish('idle', [])
+      if (state.status === 'reauthenticate') return
+      const next = state.authenticated ? JSON.stringify([auth.identity?.issuer, auth.identity?.subject]) : undefined
+      const changed = owner !== undefined && owner !== next
+      owner = next
+      if (!state.authenticated || changed) {
+        this.#loaded = false
+        if (this.#state.status !== 'idle') this.#publish('idle', [])
+      }
     })
+  }
+
+  verificationLevel() {
+    if (arguments.length > 0) throw new TypeError('Doğrudan parola girişi kapalı')
+    return this.#guard ? this.#guard.levelFor(this.#operation) : this.#auth.verificationLevel(this.#operation)
   }
 
   get state() { return this.#state }
@@ -126,6 +150,7 @@ export class RecognizedDevices {
       try {
         const {ticket, devices} = await this.#fresh()
         if (!this.#auth.isCurrent(ticket)) throw new Error('Oturum değişti')
+        this.#loaded = true
         this.#publish('ready', devices)
         return this.#state
       } catch (error) {
@@ -138,11 +163,34 @@ export class RecognizedDevices {
   // Finds the device on the server for this account, then ends only that device's sessions.
   // The device in use is not forgotten here. Use logout for it.
   forget(deviceId) {
+    if (arguments.length > 1) return Promise.reject(new TypeError('Doğrudan parola girişi kapalı'))
     return this.#exclusive(async () => {
+      let verified
+      if (this.#guard) {
+        this.#publish('verifying')
+        try {
+          verified = await this.#guard.verifySession(this.#operation)
+          if (!this.#auth.isCurrent(verified.ticket)) throw new Error('Oturum değişti')
+        } catch (error) {
+          if (error?.code === 'REAUTH_CANCELLED' || error?.code === 'FORBIDDEN') {
+            if (this.#auth.state.authenticated) {
+              this.#publish(this.#loaded ? 'ready' : 'idle', this.#loaded ? null : [])
+            } else {
+              this.#loaded = false
+              this.#publish('idle', [])
+            }
+            throw error
+          }
+          this.#fail()
+          throw error
+        }
+      }
       this.#publish('forgetting')
       try {
         const {ticket, devices} = await this.#fresh()
+        if (verified && verified.ticket !== ticket) throw new Error('Oturum değişti')
         if (!this.#auth.isCurrent(ticket)) throw new Error('Oturum değişti')
+        this.#loaded = true
         const target = devices.find(device => device.id === deviceId)
         if (!target) {
           this.#publish('ready', devices)
