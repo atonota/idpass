@@ -42,7 +42,7 @@
         <div id="at-form">
           <div id="at-form-wrapper">
             <#if realm.password>
-                <form id="at-form-login" class="${properties.kcFormClass!}" onsubmit="login.disabled = true; return true;" action="${url.loginAction}" method="post" novalidate="novalidate"
+                <form id="at-form-login" class="${properties.kcFormClass!}" action="${url.loginAction}" method="post" novalidate="novalidate"
                       data-at-required="username password" data-at-empty-username="${atEmptyUsername}" data-at-empty-password="${msg("atEmptyPassword")}">
                     <#if !usernameHidden??>
                         <#assign label>
@@ -57,7 +57,7 @@
                         </@field.password>
                     <#else>
                         <@account.usernameField/>
-                        <@field.password name="password" label=msg("password") forgotPassword=false autofocus=usernameHidden?? autocomplete="current-password">
+                        <@field.password name="password" label=msg("password") error=atLoginError forgotPassword=false autofocus=usernameHidden?? autocomplete="current-password">
                             <#if realm.rememberMe && !usernameHidden??>
                                 <@field.checkbox name="rememberMe" label=msg("rememberMe") value=login.rememberMe?? />
                             </#if>
