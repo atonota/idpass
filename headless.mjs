@@ -272,6 +272,26 @@ export class ThemeCatalog {
   }
 }
 
+// Session event versions this client understands. Version 1 comes from older clients.
+//   v1: {version: 1, type: 'logout' | 'expired'}
+//   v2: {version: 2, type: 'session', state: 'ended' | 'expired'}
+export const SESSION_EVENT_VERSIONS = Object.freeze([1, 2])
+
+const SESSION_EVENT_DECODERS = Object.freeze({
+  1: event => ({logout: 'ended', expired: 'expired'})[event.type],
+  2: event => event.type === 'session' ? ({ended: 'ended', expired: 'expired'})[event.state] : undefined,
+})
+
+// Decodes an incoming session event by its version. Unknown versions or shapes return null.
+// Only the version and kind are kept; other fields are never read or stored.
+export function decodeSessionEvent(event) {
+  if (!event || typeof event !== 'object') return null
+  const {version} = event
+  if (!Number.isInteger(version) || !SESSION_EVENT_VERSIONS.includes(version)) return null
+  const kind = SESSION_EVENT_DECODERS[version](event)
+  return typeof kind === 'string' && Object.hasOwn({ended: 1, expired: 1}, kind) ? Object.freeze({version, kind}) : null
+}
+
 // The caller owns a dedicated Keycloak adapter. Secrets never enter the view model.
 
 // Live owner of each adapter. Two live applications must never share one adapter's session.
@@ -962,6 +982,22 @@ export class Idpass {
         this.#client.clearToken?.()
       }
     })
+  }
+
+  // Applies a session event from another client or tab. Returns false and changes nothing
+  // when the event's version or content is not recognized.
+  receive(event) {
+    if (this.#closed) return false
+    const decoded = decodeSessionEvent(event)
+    if (!decoded) return false
+    if (decoded.kind === 'ended') {
+      this.#signedOut = true
+      try { this.#client.clearToken?.() } catch {}
+      this.#publish('guest')
+    } else {
+      this.#expire()
+    }
+    return true
   }
 
   // Opaque marker for the current sign-in. It changes when the session ends.

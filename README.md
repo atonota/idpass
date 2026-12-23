@@ -103,6 +103,14 @@ Hesabı Keycloak seçtirir. İstemci parola almaz.
 Kullanıcı bir hesap seçerse oturum o hesapla sürer.
 Kullanıcı seçimi iptal ederse çağrı "Hesap seçilmedi" hatası verir.
 Bu durumda eski oturum sürer. Eski hesap yeni seçim sayılmaz.
+## Oturum olayı sürümleri
+
+Başka sekme veya istemci oturum olayı gönderebilir. Bu olayı `auth.receive(olay)` ile iletin.
+İstemci olayı sürümüne göre çözer. Desteklenen sürümler `SESSION_EVENT_VERSIONS` listesindedir.
+Sürüm 1 eski istemcilerin biçimidir. Örnek: `{version: 1, type: 'logout'}`.
+Sürüm 2 güncel biçimdir. Örnek: `{version: 2, type: 'session', state: 'ended'}`.
+Oturum bitti olayı durumu `guest` yapar. Süre doldu olayı durumu `expired` yapar.
+Sürüm bilinmiyorsa istemci durumu değiştirmez. Bu durumda `receive` işlevi `false` döner.
 
 ## Parola sıfırlama
 
