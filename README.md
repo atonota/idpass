@@ -92,3 +92,14 @@ Giriş ve kayıtta dil seçmek için kurucu seçeneklerine `locale: 'tr-TR'` vey
 Görünüm yalnız `status` ve `authenticated` değerlerini alır. Kişiyi eşleştirmek için `auth.identity` değerini okuyun. Bu değer yalnız sağlayıcı adresini (`issuer`) ve kalıcı kullanıcı numarasını (`subject`) taşır. Uygulama yetkisini sunucuda ayrıca denetleyin.
 
 Çıkış yalnız bu cihazın oturumunu kapatır. `auth.logout()` önce yerel oturumu geçersiz kılar. Sonra Keycloak çıkışını kayıtlı dönüş adresiyle tamamlar. Korunan sayfayı `new ProtectedPage(auth, yukle)` ile açın. Oturum kapanınca sayfa içeriği silinir. Eski oturumla gelen geç yanıt gösterilmez.
+
+## Yönetici için ikinci doğrulama
+
+Keycloak yöneticiden parola ve doğrulama uygulaması kodu ister. Yönetici, `idpass-admin` rolü olan kullanıcıdır.
+`keycloak.json` bu kuralı `idpass browser` giriş akışıyla kurar. Normal kullanıcının giriş yöntemi değişmez.
+Yöneticinin uygulaması bağlı değilse Keycloak önce uygulamayı bağlatır. Bu ilk giriş uygulamayı açmaz.
+Yönetici sonra yeniden giriş yapar. Keycloak bu girişte parolayı ve yeni bir kodu ister.
+Hatalı kod girilirse Keycloak oturum açmaz.
+İstemci de yönetici belirtecini ayrıca denetler. Belirteçteki `amr` değerinde `pwd` ve `otp` birlikte olmalıdır.
+Biri eksikse istemci belirteci siler. Durum `rejected` olur ve sonraki giriş parolayı yeniden ister.
+Rol adı farklıysa kurucuya `adminRole: 'rol-adi'` seçeneğini verin.
