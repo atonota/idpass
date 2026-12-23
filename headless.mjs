@@ -403,6 +403,8 @@ export class Idpass {
   #identity = null
   #profile
   #session = 0
+  #verificationCooldown
+  #verificationUntil = 0
   #adminRole
   #app
   #appState
@@ -410,13 +412,12 @@ export class Idpass {
   #shared = null
   #location
   #history
-
   #hooks
   #messages
   #errorCode
   #identityProviders
 
-  constructor(client, {returnTo, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, identityProviders, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin'}) {
+  constructor(client, {returnTo, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, verificationCooldown = 60, identityProviders, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin'}) {
     if (theme !== undefined || tokens !== undefined) {
       throw new TypeError('Tema yapılandırması durumdan ayrı verilmelidir')
     }
@@ -427,6 +428,11 @@ export class Idpass {
     if (navigate !== undefined && typeof navigate !== 'function') {
       throw new TypeError('Geçersiz yönlendirici')
     }
+    // Keep equal to emailResendCooldownSeconds in keycloak.json. Keycloak enforces it on the server too.
+    if (!Number.isInteger(verificationCooldown) || verificationCooldown < 1) {
+      throw new TypeError('Geçersiz bekleme süresi')
+    }
+    this.#verificationCooldown = verificationCooldown
     if (typeof adminRole !== 'string' || adminRole === '') throw new TypeError('Geçersiz yönetici rolü')
     this.#adminRole = adminRole
     parseProfilePermissions(profile)
@@ -699,6 +705,8 @@ export class Idpass {
   #publish(status) {
     if (this.#closed) return
     if (status !== 'error') this.#errorCode = undefined
+    if (status === 'authenticated' || status === 'guest' || status === 'logout') this.#verificationUntil = 0
+
     if (status !== 'authenticated') {
       this.#identity = null
       this.#shared = null
@@ -1001,6 +1009,29 @@ export class Idpass {
     return this.#run('recoveryCodes', () =>
       this.#client.login({...this.#baseOptions(), action: 'CONFIGURE_RECOVERY_AUTHN_CODES'}))
   }
+  // Seconds until a new verification email may be requested. Undefined when no verification is pending.
+  verificationWait() {
+    if (this.state.status !== 'unverified') return undefined
+    return Math.max(0, Math.ceil((this.#verificationUntil - Date.now()) / 1000))
+  }
+
+  // Opens Keycloak's verify-email action. Keycloak sends the link only to the account's address.
+  resendVerification() {
+    if (this.#closed) return Promise.reject(new Error('İstemci kapalı'))
+    if (this.#pending?.action === 'verifyEmail') return this.#pending.promise
+    const wait = this.verificationWait()
+    if (wait === undefined) return Promise.reject(new Error('Doğrulama beklenmiyor'))
+    if (wait > 0) {
+      return Promise.reject(Object.assign(new Error('Yeniden göndermek için bekleyin'), {retryAfter: wait}))
+    }
+    this.#verificationUntil = Date.now() + this.#verificationCooldown * 1000
+    return this.#run('verifyEmail', () => this.#client.login({...this.#baseOptions(), action: 'VERIFY_EMAIL'}))
+      .catch(error => {
+        this.#verificationUntil = 0
+        throw error
+      })
+  }
+
   refresh() { return this.#renew('refresh', 30) }
   // Call before every protected action. The forced refresh lets Keycloak check and reset its idle limit.
   authorize() {
