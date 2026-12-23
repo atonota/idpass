@@ -1,3 +1,6 @@
+// Keycloak's required action that registers a passkey. The private key stays on the user's device.
+const PASSKEY_ACTION = 'webauthn-register-passwordless'
+
 // The caller owns a dedicated Keycloak adapter. Secrets never enter the view model.
 export class Idpass {
   #client
@@ -15,6 +18,7 @@ export class Idpass {
   #signedOut = false
   #identity = null
   #session = 0
+  #passkeyResult = null
 
   constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate}) {
     const url = new URL(returnTo)
@@ -37,9 +41,16 @@ export class Idpass {
     client.onAuthLogout = () => this.#publish('guest')
     client.onAuthRefreshError = () => this.#expire()
     client.onTokenExpired = () => this.#publish('expired')
+    // keycloak-js reports kc_action_status after the redirect back from the required action.
+    client.onActionUpdate = (status, action) => {
+      if (action === PASSKEY_ACTION && ['success', 'cancelled', 'error'].includes(status)) this.#passkeyResult = status
+    }
   }
 
   get state() { return this.#state }
+
+  // Result of the last passkey registration: 'success', 'cancelled', 'error' or null.
+  get passkeyResult() { return this.#passkeyResult }
 
   // Issuer and subject together identify the person. Never part of the view state.
   get identity() { return this.#identity }
@@ -135,7 +146,8 @@ export class Idpass {
     const promise = this.start().then(async () => {
       if (this.#closed) return this.state
       if (this.#pending?.promise !== promise) throw new Error('Oturum değişti')
-      const renewal = action === 'refresh' || action === 'authorize'
+      // These actions keep the current sign-in. Only a changed session moves the state.
+      const renewal = action === 'refresh' || action === 'authorize' || action === 'addPasskey'
       const generation = this.#session
       if (!renewal) this.#publish(action)
       if (this.#closed) return this.state
@@ -157,6 +169,7 @@ export class Idpass {
           this.#expire()
           throw new Error('Yeniden giriş gerekli')
         }
+        if (action === 'addPasskey') throw new Error('Geçiş anahtarı eklenemedi')
         this.#publish('error')
         throw new Error('Kimlik işlemi tamamlanamadı')
       }
@@ -226,6 +239,17 @@ export class Idpass {
       await navigate(target)
     })
   }
+  // Keycloak registers the passkey for the signed-in account. The app never sees key material.
+  addPasskey() {
+    if (!this.state.authenticated || this.#reauth || this.#signedOut) return Promise.reject(new Error('Giriş gerekli'))
+    return this.#run('addPasskey', async () => {
+      this.#passkeyResult = null
+      await this.#client.login({...this.#baseOptions(), action: PASSKEY_ACTION})
+    }).then(() => {
+      if (this.#passkeyResult === 'error') throw new Error('Geçiş anahtarı eklenemedi')
+      return this.#passkeyResult
+    })
+  }
   refresh() { return this.#renew('refresh', 30) }
   // Call before every protected action. The forced refresh lets Keycloak check and reset its idle limit.
   authorize() {
@@ -261,7 +285,7 @@ export class Idpass {
     this.#state = Object.freeze({status: 'closed', authenticated: false})
     const listeners = [...this.#listeners]
     this.#listeners.clear()
-    for (const key of ['onAuthLogout','onAuthRefreshError','onTokenExpired']) this.#client[key] = undefined
+    for (const key of ['onAuthLogout','onAuthRefreshError','onTokenExpired','onActionUpdate']) this.#client[key] = undefined
     for (const listener of listeners) listener(this.#state)
   }
 }

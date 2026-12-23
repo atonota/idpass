@@ -25,6 +25,10 @@
   },
   "resetPasswordAllowed": true,
   "bruteForceProtected": true,
+  "webAuthnPolicyPasswordlessRpEntityName": "idpass",
+  "webAuthnPolicyPasswordlessUserVerificationRequirement": "required",
+  "webAuthnPolicyPasswordlessResidentKey": "Yes",
+  "webAuthnPolicyPasswordlessPasskeysEnabled": true,
   "components": {
     "org.keycloak.userprofile.UserProfileProvider": [
       {
