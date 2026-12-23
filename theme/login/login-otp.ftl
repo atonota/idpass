@@ -42,7 +42,7 @@
             <#assign otpError=messagesPerField.get('totp')>
             <@field.group name="otp" label=msg("loginOtpOneTime") error=otpError required=true>
                 <span class="${properties.kcInputClass} <#if otpError?has_content>${properties.kcError}</#if>">
-                    <input id="otp" name="otp" value="" type="text" autocomplete="one-time-code" inputmode="numeric" maxlength="${properties.otpDigits}" data-at-code-length="${properties.otpDigits}" autofocus aria-invalid="<#if otpError?has_content>true</#if>">
+                    <input id="otp" name="otp" dir="ltr" value="" type="text" autocomplete="one-time-code" inputmode="numeric" maxlength="${properties.otpDigits}" data-at-code-length="${properties.otpDigits}" autofocus aria-invalid="<#if otpError?has_content>true</#if>">
                     <@field.errorIcon error=otpError/>
                 </span>
             </@field.group>

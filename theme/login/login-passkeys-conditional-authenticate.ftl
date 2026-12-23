@@ -123,10 +123,14 @@
             };
 
             document.addEventListener("DOMContentLoaded", () => initAuthenticate(args, (available) => {
-                if (available) {
-                    document.getElementById("at-form-login").style.display = "block";
+                const form = document.getElementById("at-form-login");
+                const username = form?.querySelector('input[name="username"]:not([disabled]):not([type="hidden"])');
+                if (available && username) {
+                    form.style.display = "block";
+                    username.focus();
                 } else {
                     document.getElementById("kc-form-passkey-button").style.display = 'block';
+                    authButton.focus();
                 }
             }));
             </#outputformat>

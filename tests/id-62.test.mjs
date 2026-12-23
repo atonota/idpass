@@ -1375,3 +1375,18 @@ test('Giriş teması şablonları doğal odak sırasını ve görsel katman ayr�
   const headlessSource = read('headless.mjs')
   assert.doesNotMatch(headlessSource, /document\.|querySelector|at-c-login/)
 })
+
+test('Kullanıcı alanı yoksa geçiş anahtarı düğmesi açılır', () => {
+  const page = read('theme/login/login-passkeys-conditional-authenticate.ftl')
+  const start = page.indexOf('(available) => {')
+  const callback = page.slice(start, page.indexOf('}));', start) + 1)
+  for (const form of [null, {querySelector: () => null}]) {
+    const panel = {style: {display:'none'}}
+    let focused = false
+    const document = {getElementById: id => id === 'at-form-login' ? form : panel}
+    const authButton = {focus() { focused = true }}
+    vm.runInNewContext('(' + callback + ')(true)', {document, authButton})
+    assert.equal(panel.style.display, 'block')
+    assert.ok(focused)
+  }
+})

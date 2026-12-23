@@ -87,10 +87,8 @@
   function pastedCode(text, length) {
     var joined = String(text).replace(/(\d)[\s-]+(?=\d)/g, '$1');
     var runs = joined.match(/\d+/g) || [];
-    for (var i = 0; i < runs.length; i += 1) {
-      if (runs[i].length === length) return runs[i];
-    }
-    return runs.join('').slice(0, length);
+    if (runs.length !== 1 || runs[0].length > length) return '';
+    return runs[0];
   }
 
   function requiredNames(form) {
@@ -231,7 +229,7 @@
     'submit',
     function (event) {
       var form = event.target;
-      if (!form || form.tagName !== 'FORM') return;
+      if (!form || form.tagName !== 'FORM' || !form.hasAttribute('data-at-required')) return;
 
       if (form.getAttribute('data-at-submitting') === 'true') {
         event.preventDefault();
@@ -273,7 +271,17 @@
         }
       }
 
+      if (event.defaultPrevented) return;
       form.setAttribute('data-at-submitting', 'true');
+      // The application may cancel submission after capture. Keep a retry possible.
+      Promise.resolve().then(function () {
+        if (!event.defaultPrevented) return;
+        form.removeAttribute('data-at-submitting');
+        for (var j = 0; j < buttons.length; j += 1) {
+          buttons[j].removeAttribute('aria-disabled');
+          buttons[j].classList.remove(DISABLED_CLASS);
+        }
+      });
       var buttons = submitButtons(form);
       for (var b = 0; b < buttons.length; b += 1) {
         buttons[b].setAttribute('aria-disabled', 'true');

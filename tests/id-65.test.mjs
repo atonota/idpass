@@ -169,3 +169,12 @@ test('id-65.test.mjs#iki: eksik kodla erken gönderim yapılmaz', () => {
   assert.deepEqual(screen.form.posted, [{otp: '012345'}])
   assert.equal(screen.container.text(), '')
 })
+
+test('Birden fazla kodu veya uzun bir sayıyı kısaltarak göndermez', () => {
+  for (const text of ['01234567', '123456 ve 654321']) {
+    const screen = loginOtpPage()
+    screen.paste(text)
+    assert.equal(screen.submit().defaultPrevented, true)
+    assert.deepEqual(screen.form.posted, [])
+  }
+})
