@@ -16,6 +16,7 @@
     "./notices": "./notices.mjs",
     "./alerts": "./alerts.mjs",
     "./registration": "./registration.mjs",
-    "./logout": "./logout.mjs"
+    "./logout": "./logout.mjs",
+    "./account": "./account.mjs"
   }
 }
