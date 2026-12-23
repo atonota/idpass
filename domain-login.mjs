@@ -16,7 +16,8 @@ export class DomainLogin {
   // Returns the domain in lower case, or null when the text is not a usable domain.
   static domain(value) {
     if (typeof value !== 'string') return null
-    const name = value.trim().toLowerCase()
+    if (!/^[A-Za-z0-9.-]+$/.test(value)) return null
+    const name = value.toLowerCase()
     if (name.length === 0 || name.length > 253) return null
     const labels = name.split('.')
     if (labels.length < 2 || labels.some(label => !LABEL.test(label))) return null
@@ -27,6 +28,7 @@ export class DomainLogin {
   static domainOf(email) {
     if (typeof email !== 'string') return null
     const text = email.trim()
+    if (/\s/.test(text)) return null
     const at = text.lastIndexOf('@')
     if (at < 1 || at !== text.indexOf('@')) return null
     return DomainLogin.domain(text.slice(at + 1))

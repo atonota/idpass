@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
-import {Idpass} from '@atonota/idpass'
+import {Idpass, DomainLogin} from '@atonota/idpass'
 import {claims} from './provider.mjs'
 
 const realm = JSON.parse(readFileSync(new URL('../keycloak.json', import.meta.url), 'utf8'))
@@ -100,4 +100,10 @@ test('doğrulanmamış veya iki sağlayıcının paylaştığı alan adı öneri
   const third = sandbox(hidden)
   assert.equal(await third.auth.loginSuggestion('ayse@atonota.example'), null)
   third.auth.close()
+})
+
+test('giriş önerisi alan adındaki boşluğu ve benzer harfleri reddeder', () => {
+  assert.equal(DomainLogin.domainOf('ayse@ atonota.example'), null)
+  assert.equal(DomainLogin.domainOf('ayse@Kurum.example'), null)
+  assert.equal(DomainLogin.domainOf(' ayse@KURUM.example '), 'kurum.example')
 })
