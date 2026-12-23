@@ -161,3 +161,25 @@ test('Kurum kaydı bir sağlayıcıyı iki kuruma bağlamaz', () => {
   assert.throws(() => EnterpriseRegistry.fromRealm(broken), /sabit kuruluşu yok/)
   assert.equal(EnterpriseRegistry.fromRealm(realm, {IDPASS_SAML_ORGANIZATION: 'acme'}).providerFor('acme'), 'kurum-saml')
 })
+
+test('aynı SAML sağlayıcısı iki ayrı adla iki kuruma bağlanamaz', () => {
+  const data = structuredClone(realm)
+  const provider = data.identityProviders.find(item => item.alias === 'kurum-saml')
+  const mapper = data.identityProviderMappers.find(item => item.identityProviderAlias === provider.alias)
+  data.identityProviders.push({...provider, alias: 'other', config: {...provider.config, idpEntityId: 'urn:test'}})
+  data.identityProviderMappers.push({...mapper, identityProviderAlias: 'other',
+    config: {...mapper.config, 'attribute.value': 'kurum-b'}})
+  assert.throws(() => EnterpriseRegistry.fromRealm(data, {IDPASS_SAML_IDP_ENTITY_ID: 'urn:test'}), /sağlayıcı kimliği/)
+})
+
+test('kurumu eksik veya imza kontrolü kapalı SAML ayarları reddedilir', () => {
+  for (const key of ['validateSignature', 'wantAssertionsSigned', 'idpEntityId']) {
+    const data = structuredClone(realm)
+    const provider = data.identityProviders.find(item => item.alias === 'kurum-saml')
+    provider.config[key] = key === 'idpEntityId' ? ' ' : 'false'
+    assert.throws(() => EnterpriseRegistry.fromRealm(data), /SAML/)
+  }
+  const data = structuredClone(realm)
+  delete data.identityProviderMappers.find(item => item.identityProviderAlias === 'kurum-saml').config['attribute.value']
+  assert.throws(() => EnterpriseRegistry.fromRealm(data), /kurum kaydı/)
+})

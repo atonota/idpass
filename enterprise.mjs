@@ -32,9 +32,18 @@ export class EnterpriseRegistry {
     const resolve = value => typeof value === 'string'
       ? value.replace(PLACEHOLDER, (_, name, fallback) => env[name] ?? fallback ?? '')
       : value
-    const entries = {}
+    const entries = Object.create(null)
+    const issuers = new Set()
     for (const provider of realm?.identityProviders ?? []) {
       if (provider?.providerId !== 'saml' || provider.enabled !== true) continue
+      const issuer = resolve(provider.config?.idpEntityId)
+      if (typeof issuer !== 'string' || !issuer.trim() || issuer !== issuer.trim() || issuers.has(issuer)) {
+        throw new TypeError('Geçersiz SAML sağlayıcı kimliği')
+      }
+      issuers.add(issuer)
+      if (provider.config.validateSignature !== 'true' || provider.config.wantAssertionsSigned !== 'true') {
+        throw new TypeError('SAML imza denetimi zorunludur')
+      }
       const fixed = (realm.identityProviderMappers ?? []).filter(mapper =>
         mapper?.identityProviderAlias === provider.alias &&
         mapper.identityProviderMapper === 'hardcoded-attribute-idp-mapper' &&
@@ -43,6 +52,9 @@ export class EnterpriseRegistry {
         throw new TypeError('Kurum sağlayıcısının sabit kuruluşu yok: ' + provider.alias)
       }
       const organization = resolve(fixed[0].config['attribute.value'])
+      if (typeof organization !== 'string' || !ORGANIZATION_ID.test(organization)) {
+        throw new TypeError('Geçersiz kurum kaydı')
+      }
       if (Object.hasOwn(entries, organization)) throw new TypeError('Kuruluş birden çok sağlayıcıya kayıtlı')
       entries[organization] = provider.alias
     }
