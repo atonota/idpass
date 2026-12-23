@@ -145,7 +145,9 @@ const auth = new Idpass(adapter, {
 
 Keycloak, erişim jetonuna `idpass_groups` ve `idpass_roles` alanlarını yazar.
 İstemci bir rolü yalnız iki koşulda iletir. Jetonda onaylı grup ve o grubun rolü birlikte bulunmalıdır.
-Uygulama rolleri `auth.roles` ile okur. Girişte rol yoksa değer boş listedir. Giriş yoksa değer `null` olur.
+Uygulama onaylı çiftlerin rollerini `auth.approvedRoles` ile okur.
+`await auth.roles()` çağrısı çiftler tanımlıysa aynı listeyi döndürür.
+Diğer durumlarda bu çağrı mevcut alan rollerini ve varsa üyelik denetimini korur. Girişte rol yoksa değer boş listedir. Giriş yoksa değer `null` olur.
 Yönetici çalışanı gruba ekleyebilir. Bu durumda `auth.refresh()` yeni rolü getirir.
 Rol yalnız kimlik bilgisidir. Uygulama içi veri yetkisini uygulama kendisi verir.
 

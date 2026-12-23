@@ -952,7 +952,6 @@ export class Idpass {
   #adminRole
   #groupRoles
   #roles = null
-  #membershipRoles = () => this.#filterRoles()
   #app
   #appState
   #extension
@@ -1051,7 +1050,7 @@ export class Idpass {
     this.#adminRole = adminRole
     // Approved group-role pairs or live membership filter.
     if (groupRoles === undefined) {
-      this.#groupRoles = new GroupRoles()
+      this.#groupRoles = undefined
     } else if (groupRoles instanceof GroupRoles) {
       this.#groupRoles = groupRoles
     } else if (isPlainObject(groupRoles) && Object.keys(groupRoles).length > 0) {
@@ -1413,12 +1412,8 @@ export class Idpass {
 
   // Issuer and subject together identify the person. Never part of the view state.
   get identity() { return this.#identity }
-  // Roles Keycloak gave through an approved group, or an async filter method when backed by a membership directory.
-  // Identity information only, never a data permission.
-  get roles() {
-    if (this.#groupRoles.usesMembership) return this.#membershipRoles
-    return this.state.authenticated ? this.#roles : null
-  }
+  // Only client roles from approved pairs. Never a data permission.
+  get approvedRoles() { return this.state.authenticated ? this.#roles : null }
   // Permitted account profile snapshot or configured display summary, kept separate from session state and tokens.
   get profile() { return this.#profile ? this.#profile.view : this.#userProfile.data }
   get userProfile() { return this.#userProfile }
@@ -1435,12 +1430,13 @@ export class Idpass {
 
   // Realm roles this sign-in forwards to the app. Group roles are checked against the membership source.
   // Returns null when nobody is signed in or the person changed while the source answered.
-  async #filterRoles() {
+  async roles() {
     if (!this.state.authenticated || !this.#identity) return null
     const identity = this.#identity
     const roles = this.#client.tokenParsed?.realm_access?.roles
     const list = Array.isArray(roles) ? roles.filter(role => typeof role === 'string' && role !== '') : []
-    const result = await this.#groupRoles.filter(identity, list)
+    if (this.#groupRoles && !this.#groupRoles.usesMembership) return this.approvedRoles
+    const result = this.#groupRoles ? await this.#groupRoles.filter(identity, list) : Object.freeze([...new Set(list)])
     const now = this.#identity
     if (!this.state.authenticated || !now || now.issuer !== identity.issuer || now.subject !== identity.subject) return null
     return result
@@ -1597,7 +1593,7 @@ export class Idpass {
       this.#sessionId = sid ?? null
       this.#lastIdentity = identity
       this.#shared = this.#captureDisclosure()
-      this.#roles = this.#groupRoles.usesMembership ? null : this.#groupRoles.resolve(this.#client.tokenParsed)
+      this.#roles = this.#groupRoles?.resolve(this.#client.tokenParsed) ?? Object.freeze([])
       verifiedProfiles.set(this, this.#extractProfileClaims())
       const changed = previous !== JSON.stringify([identity, this.#shared, verifiedProfiles.get(this), this.#roles])
       this.#publish('authenticated', undefined, changed)

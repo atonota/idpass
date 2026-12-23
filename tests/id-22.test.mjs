@@ -93,7 +93,7 @@ test('ID-22-A çalışan izinli gruba eklenip üyeliği yenilenince yalnız grub
   await auth.start()
   await auth.login()
   assert.equal(auth.state.authenticated, true)
-  assert.deepEqual(auth.roles, [], 'no group yet, so no role')
+  assert.deepEqual(auth.approvedRoles, [], 'no group yet, so no role')
 
   keycloak.join('calisan-a', '/deneme-kurumu/okuyucular')
   // A role Keycloak added outside the approved pairs is never passed on.
@@ -101,14 +101,15 @@ test('ID-22-A çalışan izinli gruba eklenip üyeliği yenilenince yalnız grub
   const seen = []
   auth.subscribe(state => seen.push(state.status))
   await auth.refresh()
-  assert.deepEqual(auth.roles, ['okuma'])
-  assert.ok(Object.isFrozen(auth.roles))
+  assert.deepEqual(auth.approvedRoles, ['okuma'])
+  assert.deepEqual(await auth.roles(), ['okuma'])
+  assert.ok(Object.isFrozen(auth.approvedRoles))
   assert.ok(seen.filter(status => status === 'authenticated').length >= 2, 'the role change is published')
   assert.equal(JSON.stringify(auth.state).includes('access-secret'), false)
-  assert.equal(JSON.stringify(auth.roles).includes('yazma'), false)
+  assert.equal(JSON.stringify(auth.approvedRoles).includes('yazma'), false)
 
   await auth.logout().catch(() => {})
-  assert.equal(auth.roles, null)
+  assert.equal(auth.approvedRoles, null)
   auth.close()
 })
 
@@ -120,7 +121,7 @@ test('ID-22-B eşlemesi olmayan gruptaki çalışana rol iletilmez', async () =>
   await auth.start()
   await auth.login()
   assert.equal(auth.state.authenticated, true)
-  assert.deepEqual(auth.roles, [])
+  assert.deepEqual(auth.approvedRoles, [])
   auth.close()
 })
 
@@ -147,9 +148,9 @@ test('grup rolü ayarı yoksa uygulamaya rol iletilmez', async () => {
   keycloak.addUser('calisan-c')
   keycloak.join('calisan-c', '/deneme-kurumu/okuyucular')
   const auth = new Idpass(keycloak.adapter('calisan-c'), {returnTo})
-  assert.equal(auth.roles, null)
+  assert.equal(auth.approvedRoles, null)
   await auth.start()
   await auth.login()
-  assert.deepEqual(auth.roles, [])
+  assert.deepEqual(auth.approvedRoles, [])
   auth.close()
 })
