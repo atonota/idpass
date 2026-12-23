@@ -479,6 +479,7 @@ export class Idpass {
   #closed = false
   #returnTo
   #logoutTargets
+  #registrationAllowed
   #registration
   #resetPassword
   #idleActions
@@ -562,19 +563,24 @@ export class Idpass {
       throw new TypeError('Geçersiz bekleme süresi')
     }
     this.#verificationCooldown = verificationCooldown
+    if (typeof registration !== 'boolean') throw new TypeError('Geçersiz kayıt ayarı')
     if (typeof adminRole !== 'string' || adminRole === '') throw new TypeError('Geçersiz yönetici rolü')
     this.#adminRole = adminRole
     parseProfilePermissions(profile)
     if (identityProviders !== undefined && typeof identityProviders !== 'function') {
       throw new TypeError('Geçersiz sağlayıcı kaynağı')
     }
-    // A new application on the same adapter, for example after a reopen, replaces the old one.
     this.#disclosure = new Disclosure(scopes)
+    if (app !== undefined) this.#app = Idpass.#mobileApp(app, home)
+    // A new application on the same adapter, for example after a reopen, replaces the old one.
     owners.get(client)?.close()
     this.#client = client
     this.#identityProviders = identityProviders
     this.#returnTo = home
-    this.#registration = Boolean(registration)
+    this.#registrationAllowed = registration
+    // Registration is offered only when the app allows it and the provider can start Keycloak's own form.
+    const canRegister = this.#app ? typeof client?.createLoginUrl === 'function' : typeof client?.register === 'function'
+    this.#registration = registration && canRegister
     this.#resetPassword = Boolean(resetPassword)
     this.#idleActions = Object.freeze([
       'start',
@@ -1166,7 +1172,14 @@ export class Idpass {
   register(...args) {
     const refused = this.#refuseCredentials(args)
     if (refused) return refused
-    if (!this.#registration) return Promise.reject(new Error('Kayıt kapalı'))
+    if (this.#closed) return Promise.reject(new Error('İstemci kapalı'))
+    if (!this.#registrationAllowed) return Promise.reject(new Error('Kayıt kapalı'))
+    if (!this.#registration) {
+      if (!this.#app && !this.#navigate && typeof this.#client?.login !== 'function') {
+        return Promise.reject(new RedirectUnavailable())
+      }
+      return Promise.reject(new Error('Kayıt kapalı'))
+    }
     const missing = this.#redirect('register')
     if (missing) return missing
     return this.#run('register', () => this.#app ? this.#openMobile('register') : this.#client.register(this.#entryOptions()))

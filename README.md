@@ -24,6 +24,8 @@ const unsubscribe = auth.subscribe(state => console.log(state.status))
 await auth.start()
 // auth.login(), auth.register(), auth.switchAccount(), auth.resetPassword(), auth.changeEmail(), auth.account(), auth.refresh(), auth.logout()
 // auth.login(), auth.register(), auth.resetPassword(), auth.changePassword(), auth.refresh(), auth.logout()
+// auth.actions gösterilecek giriş eylemlerini verir. Kayıt kapalıysa "register" yer almaz.
+// auth.login(), auth.register(), auth.switchAccount(), auth.resetPassword(), auth.account(), auth.refresh(), auth.logout()
 // Korunan her işlemden önce: await auth.authorize()
 // unsubscribe(), auth.close()
 ```
