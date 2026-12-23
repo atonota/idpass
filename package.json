@@ -40,6 +40,8 @@
     "./mailqueue": "./mailqueue.mjs",
     "./refresh-rate": "./refresh-rate.mjs",
     "./closures": "./closures.mjs",
-    "./group-roles": "./group-roles.mjs"
+    "./group-roles": "./group-roles.mjs",
+    "./deletion": "./deletion.mjs",
+    "./login-help": "./login-help.mjs"
   }
 }

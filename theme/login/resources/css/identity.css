@@ -1015,6 +1015,28 @@
   content: none;
 }
 
+/* ---------- Giriş yardımı (ID-73) ---------- */
+
+.at-html .at-c-login__main > .at-c-login__main-footer > .at-help {
+  padding: var(--at-space-md) 0 0;
+}
+
+.at-help__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--at-space-xxs) var(--at-space-lg);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.at-html a.at-help__link {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--at-hit-target);
+  font-size: var(--at-font-min);
+}
+
 /* ---------- Dil seçimi ---------- */
 
 .at-html .at-c-login__main > .at-locale {

@@ -44,6 +44,8 @@ function render(page, {account} = {}) {
       const commons = read('theme/login/user-profile-commons.ftl')
       for (const attribute of profile().attributes) {
         if (attribute.name === 'username' && realm.registrationEmailAsUsername) continue
+        // Keycloak shows a person only the attributes their role may view.
+        if (!attribute.permissions?.view?.includes('user')) continue
         fields.push({name: attribute.name, type: attribute.name === 'email' ? 'email' : 'text', autocomplete: profilePurpose(attribute, commons) ?? macroDefault})
       }
       continue
@@ -99,7 +101,10 @@ test('id-63.test.mjs#bir: saklı deneme hesabı giriş alanlarını doğru hesap
   // Registration marks the personal fields with standard purposes, never the password of a saved login.
   const register = render('register.ftl')
   const purposes = Object.fromEntries(register.filter(field => field.type !== 'password').map(field => [field.name, field.autocomplete]))
-  assert.deepEqual(purposes, {email: 'email', firstName: 'given-name', lastName: 'family-name', phone_number: 'off', phone_number_verified: 'off', idp_tenant: 'off', idp_risk: 'off'})
+  assert.deepEqual(purposes, {email: 'email', firstName: 'given-name', lastName: 'family-name', phone_number: 'off', phone_number_verified: 'off', idp_tenant: 'off'})
+  assert.equal(register.some(field => field.name === 'idp_risk'), false)
+  const risk = profile().attributes.find(attribute => attribute.name === 'idp_risk')
+  assert.deepEqual(risk.permissions, {view: ['admin'], edit: ['admin']})
 })
 
 test('id-63.test.mjs#iki: yeni parola ekranı eski parolayı yeni değer olarak kullanmaz', () => {

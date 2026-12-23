@@ -463,6 +463,70 @@ const sonuc = await auth.freezeAccount(kullaniciNumarasi, {
 - Yönetici kendi hesabını donduramaz.
 - Parola Keycloak'ta kalır. idpass parolayı görmez ve saklamaz.
 
+## Onaylı hesap silme
+
+Sunucudaki silme işi onaylı talebi tamamlar. İş Keycloak yönetim bağlantısını kullanır.
+
+```js
+import { ApprovedAccountDeletion, KeycloakDeletionAccounts } from '@atonota/idpass/deletion'
+
+const accounts = new KeycloakDeletionAccounts({ url, realm, token: servisAnahtari, withAccountLock })
+const silme = new ApprovedAccountDeletion({ accounts })
+const sonuc = await silme.run({ issuer, subject })
+```
+
+- `issuer` sağlayıcı adresidir. `subject` Keycloak'taki kalıcı kullanıcı numarasıdır.
+- `token` işlevi servis hesabının erişim anahtarını verir. Bu hesapta `manage-users` yetkisi olmalıdır.
+
+### Hesap kilidi
+
+Hesap kilidi, aynı hesapta aynı anda yalnız bir işin çalışmasını sağlar. `withAccountLock` zorunludur. Bu işlevi sunucunuz verir.
+
+```js
+async function withAccountLock({ issuer, subject }, work) {
+  const kilit = await kilitAl(`${issuer} ${subject}`)
+  try {
+    return await work({ signal: kilit.signal })
+  } finally {
+    await kilit.birak()
+  }
+}
+```
+
+- `kilitAl` sizin sunucunuzdaki kilit işlevidir. idpass bu işlevi vermez.
+- Kilit bütün sunucularınızda ortak olmalıdır. Tek sunucunun belleğindeki kilit yetmez.
+- Kilidin anahtarı `issuer` ve `subject` değerleridir.
+- Silme onayını yazan işlem aynı kilidi almalıdır.
+- İptali yazan işlem aynı kilidi almalıdır.
+- Koruma kararını yazan işlem aynı kilidi almalıdır.
+- İşlev `work` işini kilit açıkken bir kez çalıştırmalıdır. İşlev `work` sonucunu döndürmelidir.
+- `withAccountLock` verilmezse iş kurulmaz. Hata `Hesap kilidi zorunludur` olur.
+- Kilit alınamazsa hesap silinmez. Hata `Hesap kilidi alınamadı` olur.
+- İş bütün okumaları, son denetimi, silmeyi ve teyidi kilit içinde yapar.
+- Kilit süreli olabilir. Bu durumda `work` işine `signal` verin. Kilit düşünce `signal` değerini iptal edin.
+- `signal` iptal olursa iş Keycloak'a istek göndermez. Hata `Hesap kilidi geçerli değil` olur.
+
+### Silme koşulları
+
+- Keycloak dört alanı tutar. Bu alanları yalnız yönetici görür ve değiştirir.
+  - `idpassDeletionRequestedAt`: talebin zamanı.
+  - `idpassDeletionVerifiedAt`: onayın zamanı.
+  - `idpassDeletionCancelBefore`: iptal süresinin sonu.
+  - `idpassDeletionHold`: koruma kararı.
+- Koruma kararı varsa hesap silinmez. Sonuç `kept` ve neden `hold` olur.
+- Talep onaylı değilse hesap silinmez. Neden `not-approved` olur.
+- İptal süresi bitmediyse hesap silinmez. Neden `not-due` olur.
+- İptal süresi onay zamanından sonra olmalıdır. Eski talebin süresi yeni talebe sayılmaz.
+- Tarihler tam UTC biçiminde olmalıdır. Örnek: `2026-12-01T09:05:00.000Z`.
+- Keycloak profilinde bu dört alan yoksa iş durur. Bu durumda hesap silinmez.
+- Koruma alanı kayıtta varsa hesap korunur. Alanın değeri boş olsa da hesap korunur.
+- Kayıt bozuksa iş durur. Örneğin kullanıcı numarası uyuşmazsa hesap silinmez.
+- Bütün koşullar uygunsa iş kaydı silmeden hemen önce yeniden okur.
+- Keycloak koşullu silme sunmaz. Bu yüzden iş hesap kilidi olmadan çalışmaz.
+- Sonra Keycloak hesabı siler. Silme doğrulanınca sonuç `deleted` olur.
+- Silinen kimlikle giriş yapılamaz. Keycloak bu kişinin oturumlarını da kapatır.
+- idpass parolayı görmez ve saklamaz.
+
 ## Oturum açıkken parola değiştirme
 
 Kullanıcı giriş yaptıysa `auth.changePassword()` çağırın.
@@ -895,6 +959,13 @@ Giriş sayfası logoyu kayıtlı istemciden seçer. İstemcinin `idpass.brand` �
 Logo dosyası yalnız temadan gelir. Anahtar `theme/login/theme.properties` içindeki `atBrandLogo.<anahtar>` satırından dosyayı bulur.
 Yeni uygulama için SVG dosyasını `theme/login/resources/img/brands/` klasörüne koyun. Sonra `theme.properties` dosyasına bir satır ekleyin.
 Anahtar tanımsızsa sayfa temel işareti gösterir. İstekteki ya da istemcideki logo adresi kullanılmaz. Bu yüzden dışarıdan logo eklenmez.
+
+## Kuruma göre giriş yardımı
+
+Giriş yardımı bağlantısı yalnız doğrulanmış kayıttan seçilir ve genel destek seçeneği her ekranda korunur.
+Keycloak giriş temasında adresler `theme/login/theme.properties` içindeki `atLoginHelp.default` (genel destek) ve `atLoginHelp.<kurum>` satırlarında `https://` adresi olarak tanımlanır.
+`theme/login/footer.ftl` kurum anahtarını yalnız sunucunun doğruladığı kurum kaydından (`organization.alias` veya kayıtlı istemcinin `idpass.organization` özniteliği) okur; istekten ya da kullanıcıdan gelen yardım adresi ekrana konmaz.
+Arayüz katmanında `@atonota/idpass/login-help` (veya `@atonota/idpass`) yolundaki `LoginHelp` sınıfını `new Idpass(adapter, {returnTo, loginHelp, organization})` ile bağlayın ve `auth.loginHelp()` ya da `view.loginHelp()` ile okuyun.
 
 ## Kurtarma kodları
 
