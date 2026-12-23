@@ -39,6 +39,69 @@
     ]
   },
 
+  "roles": {
+    "realm": [{"name": "idpass-admin", "description": "Yönetici. Girişte parola ve doğrulama uygulaması kodu gerekir."}]
+  },
+  "otpPolicyType": "totp",
+  "otpPolicyAlgorithm": "HmacSHA1",
+  "otpPolicyDigits": 6,
+  "otpPolicyPeriod": 30,
+  "otpPolicyLookAheadWindow": 1,
+  "browserFlow": "idpass browser",
+  "authenticationFlows": [
+    {
+      "alias": "idpass browser",
+      "description": "Normal kullanıcı varsayılan girişi kullanır. Yönetici her girişte ikinci adımı geçer.",
+      "providerId": "basic-flow",
+      "topLevel": true,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {"authenticator": "auth-cookie", "authenticatorFlow": false, "requirement": "ALTERNATIVE", "priority": 10, "userSetupAllowed": false},
+        {"authenticatorFlow": true, "flowAlias": "idpass browser forms", "requirement": "ALTERNATIVE", "priority": 20, "userSetupAllowed": false}
+      ]
+    },
+    {
+      "alias": "idpass browser forms",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {"authenticator": "auth-username-password-form", "authenticatorConfig": "idpass password amr", "authenticatorFlow": false, "requirement": "REQUIRED", "priority": 10, "userSetupAllowed": false},
+        {"authenticatorFlow": true, "flowAlias": "idpass admin second factor", "requirement": "CONDITIONAL", "priority": 20, "userSetupAllowed": false},
+        {"authenticatorFlow": true, "flowAlias": "idpass user conditional otp", "requirement": "CONDITIONAL", "priority": 30, "userSetupAllowed": false}
+      ]
+    },
+    {
+      "alias": "idpass admin second factor",
+      "description": "Yönetici rolü varsa kod zorunludur. Uygulama bağlı değilse önce bağlanır.",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {"authenticator": "conditional-user-role", "authenticatorConfig": "idpass admin role", "authenticatorFlow": false, "requirement": "REQUIRED", "priority": 10, "userSetupAllowed": false},
+        {"authenticator": "auth-otp-form", "authenticatorConfig": "idpass admin otp amr", "authenticatorFlow": false, "requirement": "REQUIRED", "priority": 20, "userSetupAllowed": false}
+      ]
+    },
+    {
+      "alias": "idpass user conditional otp",
+      "description": "Keycloak varsayılanı gibi yalnız uygulama bağlayan normal kullanıcıdan kod ister.",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {"authenticator": "conditional-user-configured", "authenticatorFlow": false, "requirement": "REQUIRED", "priority": 10, "userSetupAllowed": false},
+        {"authenticator": "conditional-user-role", "authenticatorConfig": "idpass not admin", "authenticatorFlow": false, "requirement": "REQUIRED", "priority": 20, "userSetupAllowed": false},
+        {"authenticator": "auth-otp-form", "authenticatorConfig": "idpass user otp amr", "authenticatorFlow": false, "requirement": "REQUIRED", "priority": 30, "userSetupAllowed": false}
+      ]
+    }
+  ],
+  "authenticatorConfig": [
+    {"alias": "idpass admin role", "config": {"condUserRole": "idpass-admin", "negate": "false"}},
+    {"alias": "idpass not admin", "config": {"condUserRole": "idpass-admin", "negate": "true"}},
+    {"alias": "idpass password amr", "config": {"default.reference.value": "pwd"}},
+    {"alias": "idpass admin otp amr", "config": {"default.reference.value": "otp"}},
+    {"alias": "idpass user otp amr", "config": {"default.reference.value": "otp"}}
+  ],
   "ssoSessionIdleTimeout": 300,
   "clients": [{
     "clientId": "idpass-local",
@@ -50,6 +113,7 @@
     "directAccessGrantsEnabled": false,
     "redirectUris": ["http://localhost:5173/"],
     "webOrigins": ["http://localhost:5173"],
-    "attributes": {"pkce.code.challenge.method":"S256","post.logout.redirect.uris":"http://localhost:5173/"}
+    "attributes": {"pkce.code.challenge.method":"S256","post.logout.redirect.uris":"http://localhost:5173/"},
+    "protocolMappers": [{"name": "amr", "protocol": "openid-connect", "protocolMapper": "oidc-amr-mapper", "config": {"access.token.claim": "true", "id.token.claim": "true", "introspection.token.claim": "true"}}]
   }]
 }
