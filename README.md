@@ -21,6 +21,7 @@ const adapter = new Keycloak({url:'http://localhost:8080', realm:'idpass-local',
 const auth = new Idpass(adapter, {returnTo:'http://localhost:5173/'})
 const unsubscribe = auth.subscribe(state => console.log(state.status))
 await auth.start()
+// auth.actions gösterilecek giriş eylemlerini verir. Kayıt kapalıysa "register" yer almaz.
 // auth.login(), auth.register(), auth.resetPassword(), auth.refresh(), auth.logout()
 // Korunan her işlemden önce: await auth.authorize()
 // unsubscribe(), auth.close()

@@ -25,9 +25,11 @@ export class Idpass {
     if (navigate !== undefined && typeof navigate !== 'function') {
       throw new TypeError('Geçersiz yönlendirici')
     }
+    if (typeof registration !== 'boolean') throw new TypeError('Geçersiz kayıt ayarı')
     this.#client = client
     this.#returnTo = url.href
-    this.#registration = registration
+    // Registration is offered only when the app allows it and the provider can start Keycloak's own form.
+    this.#registration = registration && typeof client.register === 'function'
     this.#resetPassword = resetPassword
     this.#navigate = navigate
     if (locale !== undefined) {
@@ -40,6 +42,11 @@ export class Idpass {
   }
 
   get state() { return this.#state }
+
+  // Entry actions the interface may show. Registration stays separate from login.
+  get actions() {
+    return Object.freeze(['login', ...(this.#registration ? ['register'] : []), ...(this.#resetPassword ? ['resetPassword'] : [])])
+  }
 
   // Issuer and subject together identify the person. Never part of the view state.
   get identity() { return this.#identity }
