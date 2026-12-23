@@ -141,3 +141,29 @@ Uygulama kimliği (`clientId`) ve dönüş adresi (`redirectUri`) zorunludur.
 Tanım eksikse işlev hata verir. Bu durumda ağ isteği başlamaz.
 Web uygulaması gizli anahtar taşımaz. Tanımda `clientSecret` varsa işlev hata verir.
 Uygulamanın iş izinlerini ve verilerini bu paket yönetmez.
+## Sunucudan gelen çıkış bildirimi
+
+Keycloak bir oturumu kapatınca uygulamanın sunucusuna çıkış bildirimi gönderir.
+Bu bildirimi `@atonota/idpass/logout` yolundaki `LogoutRelay` sınıfı karşılar.
+Sınıf bildirimi yalnız hedef istemciye iletir.
+
+1. Sunucuda `new LogoutRelay({issuer, verify})` ile aktarıcıyı oluşturun.
+2. `issuer` değerine Keycloak kimlik alanının adresini yazın.
+3. `verify` işlevini sağlayıcı kitaplığıyla kurun. Örneğin `jose` kitaplığını kullanın.
+4. Her istemci için `relay.register(clientId, dinleyici)` çağırın.
+5. Gelen `logout_token` değerini `await relay.receive(token)` ile verin.
+
+Örnek doğrulayıcı şöyledir:
+
+```js
+import {createRemoteJWKSet, jwtVerify} from 'jose'
+const keys = createRemoteJWKSet(new URL(issuer + '/protocol/openid-connect/certs'))
+const relay = new LogoutRelay({issuer, verify: (token, options) => jwtVerify(token, keys, options)})
+```
+
+Kitaplık imzayı, kaynağı (`iss`) ve hedefi (`aud`) denetler. Aktarıcı da bu değerleri yeniden denetler.
+Bildirim başka bir uygulamaya aitse hiçbir dinleyici olay almaz.
+Bu durumda `receive` "Geçersiz çıkış bildirimi" hatası verir. Yanıt olarak 400 dönün.
+Keycloak aynı bildirimi yeniden gönderebilir. Dinleyici yine tek olay alır.
+Olay yalnız `type`, `issuer`, `subject` ve `session` değerlerini taşır. Belirteç olaya girmez.
+Aktarıcı uygulamanın oturum deposuna yazmaz. Oturumu dinleyicide uygulama kendisi kapatır.

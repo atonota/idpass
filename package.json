@@ -15,6 +15,7 @@
     "./frappe": "./frappe.mjs",
     "./notices": "./notices.mjs",
     "./alerts": "./alerts.mjs",
-    "./registration": "./registration.mjs"
+    "./registration": "./registration.mjs",
+    "./logout": "./logout.mjs"
   }
 }
