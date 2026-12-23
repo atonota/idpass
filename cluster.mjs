@@ -1,5 +1,6 @@
 import {TrialResources} from './trial-resources.mjs'
-import {execFile} from 'node:child_process'
+import {DockerRuntime} from './trial-runtime.mjs'
+export {DockerRuntime}
 import {randomBytes} from 'node:crypto'
 import {pathToFileURL} from 'node:url'
 
@@ -59,22 +60,6 @@ export class ClusterCheck {
 }
 
 // Runs Docker commands for the trial. Secrets travel in the child environment, never in arguments.
-export class DockerRuntime {
-  constructor({env = process.env} = {}) {
-    const host = env.DOCKER_HOST
-    if (host && !host.startsWith('unix://')) throw new Error('cluster trial runs only on the local Docker daemon')
-    this.env = env
-  }
-
-  exec(args, {env = {}} = {}) {
-    return new Promise((resolve, reject) => {
-      execFile('docker', args, {env: {...this.env, ...env}, maxBuffer: 16 * 1024 * 1024}, (error, stdout, stderr) => {
-        if (error) reject(new Error(`docker ${args[0]} failed with code ${error.code}`))
-        else resolve({stdout, stderr})
-      })
-    })
-  }
-}
 
 // Starts same-version Keycloak nodes on a dedicated local network and checks their cluster membership.
 export class LocalClusterTrial {

@@ -76,3 +76,19 @@ test('Geçersiz sunucu adresi kabul edilmez', () => {
   assert.throws(() => new ReadyServers([{url: 'http://kc.example.com', health: 'https://kc.example.com/health/ready'}], {fetch: async () => {}}))
   assert.throws(() => new ReadyServers([], {fetch: async () => {}}))
 })
+
+test('Geç sunucu seçimi yeni oturumda giriş başlatmaz', async () => {
+  const ready = Promise.withResolvers(), started = Promise.withResolvers()
+  const {client, reached} = setup()
+  const servers = {pick() { started.resolve(); return ready.promise }}
+  const settings = {returnTo: 'http://localhost:5173/', servers}
+  const old = new Idpass(client, settings)
+  const login = old.login()
+  await started.promise
+  const next = new Idpass(client, settings)
+  ready.resolve(FIRST)
+  await login.catch(() => {})
+  assert.equal(reached.get(FIRST), 0)
+  assert.equal(client.authServerUrl, PUBLIC)
+  next.close()
+})

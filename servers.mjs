@@ -42,7 +42,7 @@ export class ReadyServers {
   async #ready(server) {
     try {
       const signal = typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(this.#timeout) : undefined
-      const response = await this.#fetch(server.health, {method: 'GET', headers: {Accept: 'application/json'}, signal})
+      const response = await this.#fetch(server.health, {method: 'GET', redirect: 'error', cache: 'no-store', headers: {Accept: 'application/json'}, signal})
       if (!response?.ok) return false
       const body = await response.json()
       return body?.status === 'UP'

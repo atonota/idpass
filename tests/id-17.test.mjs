@@ -15,7 +15,7 @@ class LocalDocker {
 
   async exec(args, {env = {}} = {}) {
     const id = (this.#ids.size + 1).toString(16).padStart(64, '0')
-    if (args[0] === 'run') this.#ids.set(id, args[args.indexOf('--name') + 1])
+    if (args[0] === 'create') this.#ids.set(id, args[args.indexOf('--name') + 1])
     if (args[0] === 'network' && args[1] === 'create') this.#ids.set(id, args[2])
     args = args.map(value => this.#ids.get(value) ?? value)
     this.calls.push(args)
@@ -24,7 +24,7 @@ class LocalDocker {
     if (command === 'network' && args[1] === 'create') this.networks.add(args[2])
     if (command === 'network' && args[1] === 'rm') this.networks.delete(args[2])
     if (command === 'rm') for (const name of args.slice(3)) this.containers.delete(name)
-    if (command === 'run') this.#run(args)
+    if (command === 'create') this.#run(args)
     if (command === 'logs') return {stdout: '', stderr: this.#logs(args[1])}
     return {stdout: id, stderr: ''}
   }
@@ -128,7 +128,7 @@ test('Aynı adlı kaynak varsa deneme onu silmez', async () => {
   const id = 'a'.repeat(64)
   const trial = new LocalClusterTrial({async exec(args) {
     calls.push(args)
-    if (args[0] === 'run') throw new Error('name conflict')
+    if (args[0] === 'create') throw new Error('name conflict')
     return {stdout: id}
   }})
   await trial.stop()
@@ -136,4 +136,17 @@ test('Aynı adlı kaynak varsa deneme onu silmez', async () => {
   await assert.rejects(trial.start(), /name conflict/)
   await trial.stop()
   assert.deepEqual(calls.slice(2), [['network', 'rm', id]])
+})
+
+test('Başlatma hatasında yalnız oluşturulan kaynaklar silinir', async () => {
+  const calls = []
+  const network = 'a'.repeat(64), container = 'b'.repeat(64)
+  const trial = new LocalClusterTrial({async exec(args) {
+    calls.push(args)
+    if (args[0] === 'start') throw new Error('port conflict')
+    return {stdout: args[0] === 'create' ? container : network}
+  }})
+  await assert.rejects(trial.start(), /port conflict/)
+  await trial.stop()
+  assert.deepEqual(calls.slice(-2), [['rm', '-f', '-v', container], ['network', 'rm', network]])
 })

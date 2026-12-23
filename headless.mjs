@@ -552,6 +552,7 @@ export class Idpass {
   #errorCode
   #identityProviders
   #servers
+  #restoreServer
 
   constructor(client, {returnTo, servers, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, clock, verificationCooldown = 60, identityProviders, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin'}) {
     if (theme !== undefined || tokens !== undefined) {
@@ -1268,11 +1269,18 @@ export class Idpass {
     const client = this.#client
     const configured = client.authServerUrl
     const node = await this.#servers.pick()
+    if (this.#closed || owners.get(client) !== this) throw new Error('Oturum değişti')
+    const restore = () => {
+      if (this.#restoreServer !== restore) return
+      if (client.authServerUrl === node) client.authServerUrl = configured
+      this.#restoreServer = undefined
+    }
+    this.#restoreServer = restore
     client.authServerUrl = node
     try {
       return await call()
     } finally {
-      if (client.authServerUrl === node) client.authServerUrl = configured
+      restore()
     }
   }
 
@@ -2030,6 +2038,7 @@ export class Idpass {
   isCurrent(ticket) { return ticket !== undefined && this.ticket() === ticket }
   close() {
     if (this.#closed) return
+    this.#restoreServer?.()
     this.#stopWait()
     this.#closed = true
     this.#passkey = Object.freeze({status: 'idle'})

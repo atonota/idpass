@@ -13,11 +13,15 @@ export class TrialResources {
     if (!network && (args[0] !== 'run' || !args.includes('--name') || !this.#network)) {
       throw new Error('Geçersiz deneme komutu')
     }
-    const {stdout} = await this.#runtime.exec(args, options)
+    const command = network ? args : ['create', ...args.slice(2)]
+    const {stdout} = await this.#runtime.exec(command, options)
     const id = stdout.trim()
     if (!/^[0-9a-f]{64}$/.test(id)) throw new Error('Deneme kaynağının kimliği alınamadı')
     if (network) this.#network = id
-    else this.#containers.set(args[args.indexOf('--name') + 1], id)
+    else {
+      this.#containers.set(args[args.indexOf('--name') + 1], id)
+      await this.#runtime.exec(['start', id])
+    }
   }
 
   container(name) {

@@ -1,5 +1,6 @@
 import {TrialResources} from './trial-resources.mjs'
-import {execFile} from 'node:child_process'
+import {DockerRuntime} from './trial-runtime.mjs'
+export {DockerRuntime}
 import {createHash, randomBytes} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import {pathToFileURL} from 'node:url'
@@ -243,22 +244,6 @@ export class SessionFailoverTrial {
 }
 
 // Runs Docker commands. Secrets travel in the child environment, never in arguments.
-export class DockerRuntime {
-  constructor({env = process.env} = {}) {
-    const host = env.DOCKER_HOST
-    if (host && !host.startsWith('unix://')) throw new Error('Deneme yalnız yerel Docker ile çalışır')
-    this.env = env
-  }
-
-  exec(args, {env = {}} = {}) {
-    return new Promise((resolve, reject) => {
-      execFile('docker', args, {env: {...this.env, ...env}, maxBuffer: 16 * 1024 * 1024}, (error, stdout, stderr) => {
-        if (error) reject(new Error(`docker ${args[0]} çalışmadı, kod ${error.code}`))
-        else resolve({stdout, stderr})
-      })
-    })
-  }
-}
 
 // Two nodes of the idpass Keycloak image on a private network, one shared database,
 // one embedded Infinispan cluster. Both nodes use the same public address, like behind a load balancer.
