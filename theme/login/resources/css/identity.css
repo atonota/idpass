@@ -554,6 +554,31 @@
 }
 
 /*
+ * Kayıt formu (ID-64). Her ekran genişliğinde tek sütundur. Alanlar alt alta dizilir.
+ * Uyarı alanın altındaki kapta durur. Kayıt düğmesinin yazısı dar ekranda alt satıra geçer.
+ */
+.at-html .at-register {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--at-space-md);
+}
+
+.at-html .at-register #kc-form-buttons {
+  margin: 0;
+}
+
+.at-html .at-register #kc-form-buttons .at-c-button {
+  block-size: auto;
+  padding-block: var(--at-space-xs);
+}
+
+.at-html .at-register #kc-form-options a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--at-hit-target);
+}
+
+/*
  * Parola alanı ve "Parolayı göster" düğmesi. Taslakta düğme alanın içinde, sağ uçtadır (.pw-wrap).
  * Alanın yazısı düğmenin altına girmez.
  */
