@@ -197,10 +197,11 @@ export class LocalRestoreServer {
     this.node = new ClusterNode({name, url: `http://127.0.0.1:${port}`})
   }
 
-  // Docker arguments in launch order. The port listens only on this machine.
+  #stopForward
+
+  // The container has no published ports. Only the local trial opens a listener.
   plan() {
     const server = ['run', '-d', '--pull=never', '--name', this.node.name, '--hostname', this.node.name, '--network', this.network,
-      '-p', `127.0.0.1:${new URL(this.node.url).port}:8080`,
       '-e', 'KC_BOOTSTRAP_ADMIN_USERNAME=trial-admin', '-e', 'KC_BOOTSTRAP_ADMIN_PASSWORD',
       this.image, 'start-dev', '--import-realm', '--features=update-email,recovery-codes']
     return [['network', 'create', '--internal', this.network], server]
@@ -238,6 +239,9 @@ export class LocalRestoreServer {
         this.#folder = undefined
       },
     })
+    this.#stopForward = await this.#runtime.forwardKeycloak(
+      this.#resources.container(this.node.name), Number(new URL(this.node.url).port),
+    )
     await this.#ready(timeoutMs)
     return this.node
   }
@@ -284,7 +288,10 @@ export class LocalRestoreServer {
   // Removes only what this trial created, including the temporary folder.
   async remove() {
     try {
-      await this.#resources.remove()
+      try { await this.#stopForward?.() } finally {
+        this.#stopForward = undefined
+        await this.#resources.remove()
+      }
     } finally {
       if (this.#folder) await rm(this.#folder, {recursive: true, force: true})
       this.#folder = undefined

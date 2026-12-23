@@ -628,7 +628,7 @@ export class MessageLimit {
 }
 
 // The caller owns a dedicated Keycloak adapter. Secrets never enter the view model.
-export {LogoutReceiver} from './logout.mjs'
+export {AccountClosureNotifier, KeycloakClosedAccountSessions, LogoutReceiver} from './logout.mjs'
 // Server side: verifies identity responses with the provider's current signing keys.
 export {IdentityTokenVerifier} from './keys.mjs'
 
@@ -952,6 +952,7 @@ export class Idpass {
   #cancelled = false
   #secondFactor
   #groupRoles
+  #roles = null
   #app
   #appState
   #extension
@@ -1049,9 +1050,16 @@ export class Idpass {
     if (typeof resolvedNow !== 'function') throw new TypeError('Geçersiz saat kaynağı')
     // Per-organization sign-in rule, for example {'<idp_tenant>': {secondFactor: true}}.
     this.#secondFactor = new SecondFactorPolicy({adminRole, organizations: organizationPolicies})
-    // Optional GroupRoles. Without it the app receives the token's realm roles as Keycloak issued them.
-    if (groupRoles !== undefined && !(groupRoles instanceof GroupRoles)) throw new TypeError('Geçersiz grup rolleri')
-    this.#groupRoles = groupRoles
+    // Approved group-role pairs or live membership filter.
+    if (groupRoles === undefined) {
+      this.#groupRoles = undefined
+    } else if (groupRoles instanceof GroupRoles) {
+      this.#groupRoles = groupRoles
+    } else if (isPlainObject(groupRoles) && Object.keys(groupRoles).length > 0) {
+      this.#groupRoles = new GroupRoles(groupRoles)
+    } else {
+      throw new TypeError('Geçersiz grup rolü eşlemesi')
+    }
     this.#now = resolvedNow
     this.#verificationPolicy = verificationPolicy instanceof VerificationPolicy
       ? verificationPolicy
@@ -1406,6 +1414,8 @@ export class Idpass {
 
   // Issuer and subject together identify the person. Never part of the view state.
   get identity() { return this.#identity }
+  // Only client roles from approved pairs. Never a data permission.
+  get approvedRoles() { return this.state.authenticated ? this.#roles : null }
   // Permitted account profile snapshot or configured display summary, kept separate from session state and tokens.
   get profile() { return this.#profile ? this.#profile.view : this.#userProfile.data }
   get userProfile() { return this.#userProfile }
@@ -1427,6 +1437,7 @@ export class Idpass {
     const identity = this.#identity
     const roles = this.#client.tokenParsed?.realm_access?.roles
     const list = Array.isArray(roles) ? roles.filter(role => typeof role === 'string' && role !== '') : []
+    if (this.#groupRoles && !this.#groupRoles.usesMembership) return this.approvedRoles
     const result = this.#groupRoles ? await this.#groupRoles.filter(identity, list) : Object.freeze([...new Set(list)])
     const now = this.#identity
     if (!this.state.authenticated || !now || now.issuer !== identity.issuer || now.subject !== identity.subject) return null
@@ -1576,13 +1587,14 @@ export class Idpass {
           (this.#sessionId !== null && sid !== null && this.#sessionId !== sid))) {
         this.#publish('guest')
       }
-      const previous = JSON.stringify([this.#identity, this.#shared, verifiedProfiles.get(this)])
+      const previous = JSON.stringify([this.#identity, this.#shared, verifiedProfiles.get(this), this.#roles])
       this.#identity = identity
       this.#sessionId = sid ?? null
       this.#lastIdentity = identity
       this.#shared = this.#captureDisclosure()
+      this.#roles = this.#groupRoles?.resolve(this.#client.tokenParsed) ?? Object.freeze([])
       verifiedProfiles.set(this, this.#extractProfileClaims())
-      const changed = previous !== JSON.stringify([identity, this.#shared, verifiedProfiles.get(this)])
+      const changed = previous !== JSON.stringify([identity, this.#shared, verifiedProfiles.get(this), this.#roles])
       this.#publish('authenticated', undefined, changed)
       return
     }
@@ -1591,6 +1603,7 @@ export class Idpass {
     this.#sessionId = null
     if (fallback !== 'expired' || claimed) this.#lastIdentity = null
     this.#shared = null
+    this.#roles = null
     verifiedProfiles.delete(this)
     if (claimed) this.#dropToken()
     this.#publish(claimed ? 'rejected' : fallback)
@@ -1625,6 +1638,7 @@ export class Idpass {
       this.#sessionId = null
       this.#passkey = Object.freeze({status: 'idle'})
       this.#shared = null
+      this.#roles = null
       verifiedProfiles.delete(this)
       this.#session++
       if (status !== 'login' && status !== 'register') {
@@ -3321,6 +3335,7 @@ export class Idpass {
     this.#lastIdentity = null
     this.#userProfile.close()
     this.#shared = null
+    this.#roles = null
     verifiedProfiles.delete(this)
     this.#state = AuthState.CLOSED
     const listeners = [...this.#listeners]
