@@ -128,6 +128,29 @@ Kiracıya konuk olarak eklenen kişi o kiracının numarasıyla gelir. Microsoft
 Hesap, Keycloak'ın kalıcı kullanıcı numarasıyla eşleşir. Aynı e-postalı başka hesap varsa Keycloak yeni hesap açmaz.
 Kiracı numarası `IDPASS_MICROSOFT_TENANT_ID`, uygulama numarası `IDPASS_MICROSOFT_CLIENT_ID` ortam değişkeninden gelir.
 Uygulama sırrı Keycloak kasasında `idpass_microsoft_client_secret` adıyla durur. Sır depoya yazılmaz.
+## Kurum gruplarına bağlı roller
+
+Keycloak, rolü kullanıcıya grup üyeliğiyle verir.
+Onaylı grup ve rol çiftleri `keycloak.json` dosyasındadır.
+Deneme kurumunda tek çift vardır: `/deneme-kurumu/okuyucular` grubu `okuma` rolünü alır.
+`/deneme-kurumu/genel` grubunun rolü yoktur.
+
+```js
+import {Idpass, GroupRoles} from '@atonota/idpass'
+const auth = new Idpass(adapter, {
+  returnTo:'http://localhost:5173/',
+  groupRoles:new GroupRoles({'/deneme-kurumu/okuyucular':['okuma']}),
+})
+```
+
+Keycloak, erişim jetonuna `idpass_groups` ve `idpass_roles` alanlarını yazar.
+İstemci bir rolü yalnız iki koşulda iletir. Jetonda onaylı grup ve o grubun rolü birlikte bulunmalıdır.
+Uygulama onaylı çiftlerin rollerini `auth.approvedRoles` ile okur.
+`await auth.roles()` çağrısı çiftler tanımlıysa aynı listeyi döndürür.
+Diğer durumlarda bu çağrı mevcut alan rollerini ve varsa üyelik denetimini korur. Girişte rol yoksa değer boş listedir. Giriş yoksa değer `null` olur.
+Yönetici çalışanı gruba ekleyebilir. Bu durumda `auth.refresh()` yeni rolü getirir.
+Rol yalnız kimlik bilgisidir. Uygulama içi veri yetkisini uygulama kendisi verir.
+
 ## Dönüş adresi
 
 Keycloak girişten sonra adrese tek kullanımlık değerler ekler. Örneğin yetki kodu `code` ve `state` değerleriyle gelir.
@@ -502,6 +525,12 @@ Keycloak üzerinde ortak çıkışa katılan uygulamaların arka kanal çıkış
 Her uygulamada `LogoutReceiver.forClient(realm, clientId, {authServerUrl})` veya `new LogoutReceiver({issuer, clientId, logoutUrl})` ile ayrı bir alıcı oluşturun ve `new Idpass(adapter, {returnTo, logoutReceiver})` ile istemciye bağlayın.
 Alıcı Keycloak `certs` uç noktasındaki anahtarlarla `logout_token` imzasını, hedef uygulamayı ve oturum kimliğini doğrular; yalnız aynı oturuma katılan uygulamaların ilgili kullanıcı oturumunu kapatır, başka kullanıcının oturumuna dokunmaz ve oturum anahtarlarını günlüğe yazmaz.
 
+### Kapatılan hesabın oturumlarını uygulamalara bildirme
+
+Bir hesap kapatıldığında (`enabled: false`), `@atonota/idpass/logout` (veya `@atonota/idpass`) yolundan `KeycloakClosedAccountSessions` ve `AccountClosureNotifier` sınıflarını kullanın.
+`KeycloakClosedAccountSessions` kapatılan hesabı ve ona bağlı açık oturumları Keycloak yönetim uç noktasından (`view-users` yetkili hizmet anahtarıyla) okur.
+`AccountClosureNotifier.forRealm(realm, {authServerUrl, sessions, signingKey})` yalnız kapatılan hesabın katıldığı hedef uygulamalara ve kendi kurum sınırına (`idp_tenant`) uyan alıcılara o uygulamanın kendi `logout_token` çıkış bildirimini tek seferde gönderir; başka kurumun uygulamasına bildirim göndermez, başarısız bildirimi yeniden denemez ve belirteç veya oturum anahtarını günlüğe yazmaz.
+
 ## Tüm cihazlardan çıkış
 
 Kullanıcı bütün cihazlarındaki oturumları tek işlemle kapatabilir.
@@ -625,6 +654,18 @@ Bu durumda `receive` "Geçersiz çıkış bildirimi" hatası verir. Yanıt olara
 Keycloak aynı bildirimi yeniden gönderebilir. Dinleyici yine tek olay alır.
 Olay yalnız `type`, `issuer`, `subject` ve `session` değerlerini taşır. Belirteç olaya girmez.
 Aktarıcı uygulamanın oturum deposuna yazmaz. Oturumu dinleyicide uygulama kendisi kapatır.
+
+Aktarıcı her bildirimin sonucunu uygulama ve oturumla birlikte saklar.
+Dinleyici işini bitirince uygulama yanıt vermiş sayılır.
+Aktarıcı her uygulamanın yanıtını en çok `answerTimeout` milisaniye bekler. Varsayılan süre 10000'dir.
+Bir uygulama bu sürede yanıt vermezse `receive` "Çıkış bildirimine yanıt bekleniyor" hatası verir.
+Bu durumda Keycloak'a başarılı yanıt dönmeyin. Çıkış henüz tamamlanmadı.
+Yanıt vermeyen uygulamaları `relay.pending()` listeler.
+Yanıt veren uygulamaları `relay.completed()` listeler.
+Bütün sonuçları `relay.deliveries()` listeler.
+Her kayıt `clientId`, `subject`, `session` ve `status` değerlerini taşır.
+`status` değeri `pending`, `completed` veya `failed` olur.
+Yanıtsız uygulama, yanıt verene kadar tamamlananlar listesine girmez.
 
 Uygulama olayı tarayıcıya iletebilir. Bu durumda olayı `auth.receive(olay)` ile verin.
 İstemci olayı yalnız kendi oturumuna aitse uygular.
