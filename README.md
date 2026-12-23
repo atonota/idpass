@@ -191,6 +191,8 @@ Arapça sağdan sola yazılır. `app.direction` değeri sayfanın yönünü veri
 Hata iletisini `auth.notice` alanından okuyun. Durum `expired` ya da `error` olunca bu alan bir metin taşır. Öteki durumlarda değeri `null` olur. Bilinen Keycloak kodları dil sözlüğüyle eşleşir. Örneğin süresi dolan oturum için "Oturumunuzun süresi doldu. Devam etmek için yeniden giriş yapın." görünür. Bilinmeyen bir kod gelirse genel bir ileti görünür. Sağlayıcının kodu ve teknik ayrıntısı ekrana çıkmaz.
 Giriş ekranındaki tüm alan, düğme ve bağlantılara pozitif `tabindex` kullanılmadan doğal `Tab` sırasıyla ulaşılır. Alan içinden `Enter` veya gönder düğmesinde `Enter`/`Space` ile form gönderilir; boş alan ya da sunucu doğrulama hatasında odak ilgili alanda kalır ve belge başına kaçmaz.
 
+Parola kurtarma e-postası da bu dili kullanır. İstemci kurtarma adresine `kc_locale` değerini ekler. Keycloak bu değeri hesapta kayıtlı eski dilden önce kullanır. E-postadaki bağlantı dile göre değişmez. Bir satırın çevirisi eksikse Keycloak önce Türkçe, sonra İngilizce metni kullanır.
+
 ## Giriş yanıtının doğrulanması
 
 İstemci keycloak-js kitaplığının çözdüğü belirteçleri denetler. Belirteç bu kimlik alanından ve bu istemci için verilmiş olmalıdır. Süresi de geçmemiş olmalıdır. Başka uygulama için verilen yanıt oturum açmaz. Bu durumda istemci belirteçleri siler ve durumu `rejected` yapar.
