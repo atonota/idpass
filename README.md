@@ -128,6 +128,38 @@ Kiracıya konuk olarak eklenen kişi o kiracının numarasıyla gelir. Microsoft
 Hesap, Keycloak'ın kalıcı kullanıcı numarasıyla eşleşir. Aynı e-postalı başka hesap varsa Keycloak yeni hesap açmaz.
 Kiracı numarası `IDPASS_MICROSOFT_TENANT_ID`, uygulama numarası `IDPASS_MICROSOFT_CLIENT_ID` ortam değişkeninden gelir.
 Uygulama sırrı Keycloak kasasında `idpass_microsoft_client_secret` adıyla durur. Sır depoya yazılmaz.
+## Kurumsal kimliği kapatma
+
+Kurum bir kişinin kurumsal kimliğini kapatabilir. Kurum bunu imzalı bir bildirimle haber verir.
+Bildirim bir güvenlik olayı jetonudur (RFC 8417). Kurum jetonu `application/secevent+jwt` türüyle gönderir (RFC 8935).
+Olay türü `account-disabled` ya da `account-purged` olur. Konu biçimi `complex` olur.
+Konu, kişinin `iss_sub` kimliğini ve kurumun `opaque` numarasını taşır.
+
+```js
+import {OrganizationClosures, KeycloakClosureDirectory} from '@atonota/idpass/closures'
+
+const closures = new OrganizationClosures({
+  directory: new KeycloakClosureDirectory({url, realm, token: hizmetJetonu}),
+  sources: [{
+    provider: 'microsoft',
+    organization: '<kiracı numarası>',
+    issuer: 'https://login.microsoftonline.com/<kiracı numarası>/v2.0',
+    audience: '<bildirim adresi>',
+    verify: (token, {issuer, audience, maxTokenAge}) => jwtVerify(token, kurumAnahtarlari, {issuer, audience, maxTokenAge}),
+  }],
+})
+const yanit = await closures.handle(istek)
+```
+
+Alıcı önce bildirimi denetler. İmza, yayıncı, alıcı adresi, süre ve kurum numarası uymalıdır.
+Bildirim denetimden geçmezse alıcı 400 yanıtı verir. Bu durumda alıcı Keycloak'a hiç istek göndermez.
+Bildirim geçerliyse alıcı Keycloak'ta yalnız bir hesabı arar. Bu hesap kurumsal kimliğe bağlıdır ve `idp_tenant` değeri aynı kurumdur.
+Hesabın kendi parolası ya da geçiş anahtarı yoksa alıcı hesabı kapatır. Keycloak hesabın açık oturumlarını da sonlandırır.
+Hesabın kendi giriş yöntemi varsa bu hesap kişinin bağımsız hesabıdır. Alıcı bu durumda yalnız kurum bağlantısını kaldırır.
+Başka kurumların hesapları ve bağımsız hesaplar değişmez. Aynı bildirim ikinci kez gelirse alıcı yeni işlem yapmaz.
+Keycloak yanıt vermezse alıcı 503 yanıtı verir. Kurum bildirimi sonra yeniden gönderir.
+Hizmet hesabı `idpass-closures` istemcisidir. Bu hesap yalnız kullanıcı arama, görme ve yönetme yetkisi taşır.
+İstemci sırrı Keycloak'ta durur ve depoya yazılmaz. Alıcı jetonu, parolayı ve kişisel bilgiyi günlüğe yazmaz.
 ## Kurum gruplarına bağlı roller
 
 Keycloak, rolü kullanıcıya grup üyeliğiyle verir.
@@ -150,7 +182,6 @@ Uygulama onaylı çiftlerin rollerini `auth.approvedRoles` ile okur.
 Diğer durumlarda bu çağrı mevcut alan rollerini ve varsa üyelik denetimini korur. Girişte rol yoksa değer boş listedir. Giriş yoksa değer `null` olur.
 Yönetici çalışanı gruba ekleyebilir. Bu durumda `auth.refresh()` yeni rolü getirir.
 Rol yalnız kimlik bilgisidir. Uygulama içi veri yetkisini uygulama kendisi verir.
-
 ## Dönüş adresi
 
 Keycloak girişten sonra adrese tek kullanımlık değerler ekler. Örneğin yetki kodu `code` ve `state` değerleriyle gelir.
@@ -981,6 +1012,25 @@ Yol verilmezse komut `keycloak.json` dosyasını yedek olarak kullanır.
 11. Komut en sonda açtığı sunucuyu ve ağı siler.
 
 Sonuçta yalnız realm adı, sunucu adı, sağlayıcı adları ve durumlar yazılır. Parola, çerez ve anahtar yazılmaz.
+## Kesintisiz sürüm geçişini sınama
+
+`upgrade.mjs` iki Keycloak sunucusunda tek tek sürüm geçişi yapar ve yeni girişlerin kesilmediğini sınar.
+Her deneme kendi yalıtılmış `id-129` ağında, veritabanında ve kaplarında çalışır. Canlı kullanıcılar ve üretim ayarları değişmez.
+
+Önce uyumlu imajları yerel olarak kurun. Sonra denemeyi çalıştırın:
+
+```sh
+npm run trial:upgrade -- idpass-keycloak:26.8.1 idpass-keycloak:26.8.2 id-129-uyumlu
+```
+
+1. `ReadyServers.drain` yükseltilecek ilk sunucuyu canlı giriş trafiğinden ayırır; yeni `Idpass` girişleri ikinci sunucudan sürer.
+2. Komut önce yalnız ilk sunucuyu hedef imaja yükseltir.
+3. `CompatibilityProbe` yükseltilen ilk sunucunun uygunluğunu `/health/ready`, OIDC keşif yanıtı, `Idpass` yönlendirmeli deneme girişi ve sürümler arası oturum sürekliliği isteğiyle ölçer.
+4. İlk sunucu uyumluysa `ReadyServers.release` ile trafiğe alınır; ardından ikinci sunucu aynı adımlarla yükseltilir ve yeni girişler kesilmez.
+5. İlk sunucu uyumsuzsa geçiş hemen durur, ilk sunucu canlı giriş trafiğine açılmaz ve diğer sunucu yükseltilmez.
+6. Komut en sonda yalnız kendi açtığı kapları ve iç ağı siler.
+
+Sonuçta yalnız sunucu adları, sürüm etiketleri ve giriş sayıları yazılır. Parola, doğrulama kodu, çerez, oturum anahtarı ve kullanıcı numarası yazılmaz.
 ## Giriş süresinin ölçülmesi
 
 İstemci her girişin süresini ölçebilir. Süre girişin başlamasıyla uygulamaya dönüş arasındadır.

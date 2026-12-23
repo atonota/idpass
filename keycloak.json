@@ -341,6 +341,17 @@
       "directAccessGrantsEnabled": false
     },
     {
+      "clientId": "idpass-closures",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false
+    },
+    {
       "clientId": "idpass-local-second",
       "enabled": true,
       "protocol": "openid-connect",
@@ -369,6 +380,18 @@
         "realm-management": [
           "view-events",
           "view-users"
+        ]
+      }
+    },
+    {
+      "username": "service-account-idpass-closures",
+      "enabled": true,
+      "serviceAccountClientId": "idpass-closures",
+      "clientRoles": {
+        "realm-management": [
+          "query-users",
+          "view-users",
+          "manage-users"
         ]
       }
     }
