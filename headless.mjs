@@ -1,5 +1,6 @@
 import {accountOrigin} from './account-origin.mjs'
 // Keycloak's required action that registers a passkey. The private key stays on the user's device.
+const PASSKEY_TYPE = 'webauthn-passwordless'
 const PASSKEY_ACTION = 'webauthn-register-passwordless'
 // Keycloak sets the wait after failed sign-ins. The adapter passes it as error.retryAfter
 // (seconds) or as a Retry-After header. The text never names the account or the provider error.
@@ -867,6 +868,7 @@ export class Idpass {
 
     if (status !== 'authenticated') {
       this.#identity = null
+      this.#passkey = Object.freeze({status: 'idle'})
       this.#shared = null
       verifiedProfiles.delete(this)
       this.#session++
@@ -1050,6 +1052,7 @@ export class Idpass {
   }
 
   login(...args) {
+    this.#dropRemoval()
     const refused = this.#refuseCredentials(args)
     if (refused) return refused
     if (!this.#closed && this.#waiting()) return Promise.reject(new Error('Yeniden denemeden önce bekleyin'))
@@ -1406,6 +1409,7 @@ export class Idpass {
     }
     if (!this.#storage) return Promise.reject(new Error('Saklama alanı bulunamadı'))
     let refused = null
+    const actor = this.#identity
     return this.#run('removePasskey', async () => {
       await this.#client.updateToken(-1)
       const identity = this.#verified()
@@ -1418,8 +1422,10 @@ export class Idpass {
         return
       }
       if (this.#closed) return
+      const latest = this.#verified()
+      if (!actor || latest?.subject !== actor.subject || latest.issuer !== actor.issuer) throw new Error('Oturum değişti')
       const since = Math.floor(Date.now() / 1000)
-      this.#storage.setItem(Idpass.#removalKey, JSON.stringify({...identity, credentialId, since}))
+      this.#storage.setItem(Idpass.#removalKey, JSON.stringify({...identity, credentialId, since, client: this.#client.clientId, prior: this.#client.tokenParsed?.auth_time}))
       try {
         await this.#client.login({...this.#baseOptions(), prompt: 'login', maxAge: 0})
       } catch (error) {
@@ -1435,7 +1441,7 @@ export class Idpass {
   // Step 2, after the redirect back. Deletes only the chosen passkey and only after a fresh sign-in.
   // Resolves to 'removed', 'kept' (no fresh sign-in, nothing deleted), 'last' (only sign-in method left)
   // or 'none' (no removal was started).
-  async completePasskeyRemoval() {
+  async completePasskeyRemoval({confirm} = {}) {
     await this.start()
     const removal = this.#readRemoval()
     if (!removal) return 'none'
@@ -1444,11 +1450,15 @@ export class Idpass {
     const fresh = () => {
       const authTime = this.#client.tokenParsed?.auth_time
       const now = Date.now() / 1000
-      return Number.isFinite(authTime) && authTime <= now && authTime >= removal.since && now - authTime <= Idpass.#reauthWindow
+      return removal.client === this.#client.clientId && now - removal.since <= Idpass.#reauthWindow &&
+        Number.isFinite(removal.prior) && authTime > removal.prior && Number.isFinite(authTime) && authTime <= now && authTime >= removal.since && now - authTime <= Idpass.#reauthWindow
     }
     if (!identity || identity.issuer !== removal.issuer || identity.subject !== removal.subject || !fresh()) return 'kept'
     const ticket = this.ticket()
     let result = 'kept'
+    if (typeof confirm !== 'function' ||
+        await confirm(Object.freeze({subject: identity.subject, credentialId: removal.credentialId})) !== true ||
+        !this.isCurrent(ticket) || !fresh()) return 'kept'
     await this.#run('completePasskeyRemoval', async () => {
       const before = await this.#credentials()
       if (!before.some(credential => credential.id === removal.credentialId)) {
@@ -1529,11 +1539,11 @@ export class Idpass {
   async listPasskeys() {
     if (!this.state.authenticated) throw new Error('Giriş gerekli')
     const ticket = this.ticket()
-    const body = await this.#otpAccount('GET', '?type=' + PASSKEY_ACTION + '&user-credentials=true')
+    const body = await this.#otpAccount('GET', '?type=' + PASSKEY_TYPE + '&user-credentials=true')
     if (!this.isCurrent(ticket)) throw new Error('Oturum değişti')
     const keys = []
     for (const group of Array.isArray(body) ? body : []) {
-      if (group?.type !== PASSKEY_ACTION) continue
+      if (group?.type !== PASSKEY_TYPE) continue
       for (const meta of Array.isArray(group.userCredentialMetadatas) ? group.userCredentialMetadatas : []) {
         const credential = meta?.credential
         const label = typeof credential?.userLabel === 'string' ? credential.userLabel.trim().slice(0, 100) : ''
@@ -1615,6 +1625,7 @@ export class Idpass {
 
   // Ends only this device's Keycloak session via a registered post-logout address.
   logout(requested) {
+    this.#dropRemoval()
     const target = this.#logoutTarget(requested)
     this.#signedOut = true
     if (!this.#closed && this.#pending?.action !== 'logout') this.#publish('logout')
@@ -1719,19 +1730,28 @@ export class Idpass {
   // Ends every Keycloak session of the signed-in person, then this device's session.
   // Keycloak takes the person from the access token, so other accounts stay signed in.
   logoutAll() {
+    this.#dropRemoval()
     if (this.#closed) return Promise.reject(new Error('İstemci kapalı'))
     if (!this.state.authenticated) return Promise.reject(new Error('Giriş gerekli'))
-    return this.#run('logoutAll', async () => {
-      await this.#client.updateToken(-1)
+    const actor = this.#identity
+    const current = () => {
       const identity = this.#verified()
-      if (!identity) throw new Error('Giriş gerekli')
+      return !this.#closed && owners.get(this.#client) === this && this.#pending?.action === 'logoutAll' &&
+        actor && identity && actor.issuer === identity.issuer && actor.subject === identity.subject
+    }
+    return this.#run('logoutAll', async () => {
+      if (!current()) throw new Error('Oturum değişti')
+      await this.#client.updateToken(-1)
+      if (!current()) throw new Error('Oturum değişti')
       await this.#sessions.endOthers()
+      if (!current()) throw new Error('Oturum değişti')
       this.#signedOut = true
       this.#session++
+      const token = this.#client.token
       try {
         await this.#client.logout({redirectUri: this.#returnTo})
       } finally {
-        this.#client.clearToken?.()
+        if (current() && token === this.#client.token) this.#client.clearToken?.()
       }
     })
   }
@@ -1743,6 +1763,7 @@ export class Idpass {
     if (this.#closed) return
     this.#stopWait()
     this.#closed = true
+    this.#passkey = Object.freeze({status: 'idle'})
     this.#navigate = undefined
     this.#appState = undefined
     this.#identity = null

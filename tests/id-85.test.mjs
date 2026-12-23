@@ -40,7 +40,7 @@ class LocalKeycloak {
         userVerification: realm.webAuthnPolicyPasswordlessUserVerificationRequirement,
         residentKey: realm.webAuthnPolicyPasswordlessResidentKey === 'Yes' ? 'required' : 'preferred',
       })
-      this.credentials.push({id: created.id, type: ACTION, userLabel: label,
+      this.credentials.push({id: created.id, type: 'webauthn-passwordless', userLabel: label,
         createdDate: Date.now() + this.credentials.length, credentialData: created.publicKey})
       return 'success'
     } catch (error) {
@@ -100,7 +100,7 @@ test('ID-85-A sanal doğrulayıcı: anahtar hesapta listelenir ve cihaz etiketi 
   assert.equal(keycloak.credentials.length, 1)
   assert.deepEqual((await app.listPasskeys()).map(key => key.label), ['İş telefonu'])
   // The app asks Keycloak for the list. It never receives key material or a password.
-  assert.ok(keycloak.requests.every(r => r.url.includes('/account/credentials?type=' + ACTION)))
+  assert.ok(keycloak.requests.every(r => r.url.includes('/account/credentials?type=webauthn-passwordless')))
   assert.ok(!JSON.stringify(result).includes('BEGIN PUBLIC KEY'))
 })
 

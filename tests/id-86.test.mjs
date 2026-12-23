@@ -80,7 +80,7 @@ test('ID-86-A ikinci doğrulama yolu olan hesapta silinen anahtar yeniden kullan
   // Keycloak'tan dönüşte sayfa yeniden açılır.
   app.close()
   const back = box.open()
-  assert.equal(await back.completePasskeyRemoval(), 'removed')
+  assert.equal(await back.completePasskeyRemoval({confirm: async ({credentialId}) => credentialId === 'lost-1'}), 'removed')
   assert.equal(back.state.authenticated, true)
 
   // Yalnız seçilen anahtar gider. Öteki anahtar ve parola kalır.
@@ -134,8 +134,20 @@ test('ID-86-B yeniden doğrulama sırasında öteki yol kalkarsa son anahtar kor
   box.setPasswordless()
   app.close()
   const back = box.open()
-  assert.equal(await back.completePasskeyRemoval(), 'last')
+  assert.equal(await back.completePasskeyRemoval({confirm: async () => true}), 'last')
   assert.equal(back.state.authenticated, true)
   assert.equal(box.requests.some(r => r.method === 'DELETE'), false)
   assert.equal(box.provider.signInWithPasskey('only-1'), true)
+})
+
+test('Yeni girişten sonra açık onay verilmezse eski talep silme yapmaz', async () => {
+  const box = sandbox([['password-1', 'password'], ['lost-1', 'webauthn-passwordless']])
+  const app = box.open()
+  await app.start()
+  await app.removePasskey('lost-1')
+  app.close()
+  const back = box.open()
+  assert.equal(await back.completePasskeyRemoval(), 'kept')
+  assert.equal(await back.completePasskeyRemoval({confirm: async () => true}), 'none')
+  assert.equal(box.store.has('lost-1'), true)
 })

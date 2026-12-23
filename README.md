@@ -571,7 +571,7 @@ Kullanıcı bir geçiş anahtarını kaybederse anahtarı Keycloak hesabından k
 1. Kullanıcı giriş yapmış olmalıdır.
 2. `await auth.removePasskey(anahtarNumarası)` çağırın. İstemci kullanıcıyı Keycloak'a gönderir.
 3. Keycloak kullanıcıdan yeniden giriş ister. Eski oturum silme için yetmez.
-4. Dönüşte `await auth.completePasskeyRemoval()` çağırın.
+4. Dönüşte `await auth.completePasskeyRemoval({confirm})` çağırın. Onay işlevi kullanıcıya hesabı ve anahtar numarasını göstersin. Kullanıcı silmeyi onaylarsa true döndürsün. Onay yoksa istemci anahtarı korur.
 
 Dönüş değeri şunlardan biridir:
 

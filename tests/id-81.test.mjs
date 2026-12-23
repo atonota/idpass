@@ -148,3 +148,30 @@ test('ID-81 girişsiz istemci toplu çıkış isteği göndermez', async () => {
   await assert.rejects(app.logoutAll(), {message: 'Giriş gerekli'})
   assert.equal(calls, 0)
 })
+
+for (const step of ['refresh', 'request']) {
+  test('Hesap değişince toplu çıkış durur ' + step, async () => {
+    let requests = 0
+    let logouts = 0
+    const adapter = {
+      authServerUrl: origin, realm: realm.realm, clientId, authenticated: true,
+      tokenParsed: {iss: issuer, sub: 'initial', azp: clientId, exp: Math.floor(Date.now() / 1000) + 300, email_verified: true},
+      token: 'first',
+      async init() { return true },
+      async updateToken() { if (step === 'refresh') change() },
+      async logout() { logouts++ },
+      clearToken() { adapter.token = undefined },
+    }
+    function change() { adapter.token = 'second'; adapter.tokenParsed.sub = 'later' }
+    const app = new Idpass(adapter, {returnTo, fetch: async () => {
+      requests++
+      change()
+      return {ok: true}
+    }})
+    await app.start()
+    await assert.rejects(app.logoutAll())
+    assert.equal(requests, step === 'refresh' ? 0 : 1)
+    assert.equal(logouts, 0)
+    assert.equal(adapter.token, 'second')
+  })
+}
