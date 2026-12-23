@@ -28,6 +28,17 @@ await auth.start()
 
 Giriş ve kayıt için sağlayıcıya yönlendirin. Arayüz durumu tek başına sunucu yetkisi vermez.
 
+## Dış sağlayıcıda vazgeçme
+
+Kullanıcı dış sağlayıcının ekranında vazgeçebilir. O zaman Keycloak `access_denied` yanıtı döner.
+İstemci bu yanıtı hata saymaz. Durum `cancelled` olur.
+Durumdaki `options` listesi seçenekleri yeniden verir. Örneğin `['login', 'register', 'resetPassword']` gelir.
+Kapalı kayıt ve kapalı parola sıfırlama listede görünmez.
+Kullanıcı bir seçenek seçince ilgili işlevi çağırın. Örneğin `auth.login()` çağırın.
+Vazgeçmeden sonra istemci kendiliğinden giriş yapmaz. Eski bir dönüş gelse de oturum açılmaz.
+Bu durumda `auth.authorize()` ve `auth.refresh()` "Giriş gerekli" hatası verir.
+Yanıttaki açıklama metni durum bilgisine ve günlüklere yazılmaz.
+
 ## E-posta doğrulaması
 
 Keycloak kayıtta e-posta doğrulamasını zorunlu tutar. Bağlantı yalnız kayıt adresine gider.

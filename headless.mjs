@@ -1,3 +1,7 @@
+// Keycloak answers error=access_denied when the person cancels at the provider screen.
+// keycloak-js hands that answer over as a plain {error} object.
+const isCancellation = reason => reason !== null && typeof reason === 'object' && reason.error === 'access_denied'
+
 // The caller owns a dedicated Keycloak adapter. Secrets never enter the view model.
 export class Idpass {
   #client
@@ -15,6 +19,7 @@ export class Idpass {
   #signedOut = false
   #identity = null
   #session = 0
+  #cancelled = false
 
   constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate}) {
     const url = new URL(returnTo)
@@ -101,8 +106,27 @@ export class Idpass {
     if (status !== 'authenticated') this.#identity = null
 
     if (status !== 'authenticated') this.#session++
-    this.#state = Object.freeze({status, authenticated: status === 'authenticated'})
+    this.#state = status === 'cancelled'
+      ? Object.freeze({status, authenticated: false, options: this.#options()})
+      : Object.freeze({status, authenticated: status === 'authenticated'})
     for (const listener of [...this.#listeners]) listener(this.#state)
+  }
+
+  // The ways in this client offers again after a cancel.
+  #options() {
+    const options = ['login']
+    if (this.#registration) options.push('register')
+    if (this.#resetPassword) options.push('resetPassword')
+    return Object.freeze(options)
+  }
+
+  // A cancel never signs in. Tokens from an older return are dropped.
+  // Only a new login or register chosen by the person can continue.
+  #cancel() {
+    this.#cancelled = true
+    this.#identity = null
+    try { this.#client.clearToken?.() } catch {}
+    this.#publish('cancelled')
   }
 
   start() {
@@ -113,7 +137,11 @@ export class Idpass {
     }).then(() => {
       this.#settle('guest')
       return this.state
-    }).catch(() => {
+    }).catch(reason => {
+      if (isCancellation(reason) && !this.#closed) {
+        this.#cancel()
+        return this.state
+      }
       this.#publish('error')
       throw new Error('Kimlik hizmeti başlatılamadı')
     })
@@ -137,7 +165,10 @@ export class Idpass {
       if (this.#pending?.promise !== promise) throw new Error('Oturum değişti')
       const renewal = action === 'refresh' || action === 'authorize'
       const generation = this.#session
-      if (!renewal) this.#publish(action)
+      if (!renewal) {
+        if (action !== 'logout') this.#cancelled = false
+        this.#publish(action)
+      }
       if (this.#closed) return this.state
       try {
         await call()
@@ -150,8 +181,12 @@ export class Idpass {
           }
         }
         return this.state
-      } catch {
+      } catch (reason) {
         if (this.#pending?.promise !== promise || this.#closed) throw new Error('Oturum değişti')
+        if (!renewal && action !== 'logout' && isCancellation(reason)) {
+          this.#cancel()
+          return this.state
+        }
         if (action === 'refresh' || action === 'authorize') {
           this.#client.clearToken?.()
           this.#expire()
@@ -191,7 +226,7 @@ export class Idpass {
   }
 
   #renew(action, minValidity) {
-    if (this.#signedOut) return Promise.reject(new Error('Giriş gerekli'))
+    if (this.#signedOut || this.#cancelled) return Promise.reject(new Error('Giriş gerekli'))
     if (this.#reauth) return Promise.reject(new Error('Yeniden giriş gerekli'))
     return this.#run(action, () => this.#client.updateToken(minValidity))
   }
