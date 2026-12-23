@@ -64,6 +64,9 @@
     ]
   },
   "ssoSessionIdleTimeout": 300,
+  "attributes": {
+    "acr.loa.map": "{\"1\":1,\"2\":2}"
+  },
   "requiredActions": [
     {"alias":"TERMS_AND_CONDITIONS","name":"Terms and Conditions","providerId":"TERMS_AND_CONDITIONS","enabled":false,"defaultAction":false,"priority":20},
     {"alias":"UPDATE_PROFILE","name":"Update Profile","providerId":"UPDATE_PROFILE","enabled":true,"defaultAction":false,"priority":40},
@@ -106,6 +109,29 @@
           "protocol": "openid-connect",
           "protocolMapper": "oidc-amr-mapper",
           "config": {
+            "access.token.claim": "true",
+            "id.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "acr",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-acr-mapper",
+          "config": {
+            "access.token.claim": "true",
+            "id.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "auth_time",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usersessionmodel-note-mapper",
+          "config": {
+            "user.session.note": "AUTH_TIME",
+            "claim.name": "auth_time",
+            "jsonType.label": "long",
             "access.token.claim": "true",
             "id.token.claim": "true",
             "introspection.token.claim": "true"
