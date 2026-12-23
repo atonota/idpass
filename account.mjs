@@ -1,6 +1,26 @@
-// Sign-in methods of the current account. The view never sees tokens.
+// Sign-in methods and step-up protected device management of the current account. The view never sees tokens or session ids.
+import {SensitiveActionGuard, VerificationLevel, VerificationPolicy} from './headless.mjs'
+
+export {SensitiveActionGuard, VerificationLevel, VerificationPolicy}
 
 const SIGN_IN_CATEGORIES = new Set(['basic-authentication', 'passwordless'])
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/
+
+function cleanLabel(value, fallback = '') {
+  if (typeof value !== 'string') return fallback
+  const cleaned = value.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 128)
+  return cleaned || fallback
+}
+
+function cleanIdentifier(value, message) {
+  if (typeof value !== 'string') throw new TypeError(message)
+  const trimmed = value.trim()
+  if (!trimmed || trimmed === '.' || trimmed === '..' || trimmed.length > 256 ||
+      CONTROL_CHARS.test(trimmed) || /[/?#\\]/.test(trimmed)) {
+    throw new TypeError(message)
+  }
+  return trimmed
+}
 
 // Talks to the Keycloak 26 Account REST API with the user's own access token.
 export class KeycloakAccount {
@@ -34,6 +54,7 @@ export class KeycloakAccount {
       credentials: 'omit',
       cache: 'no-store',
     })
+    if (method === 'DELETE' && response.status === 404 && path.startsWith('/sessions/')) return null
     if (!response.ok) throw new Error('Hesap hizmeti isteği tamamlamadı')
     return method === 'GET' ? response.json() : null
   }
@@ -63,6 +84,57 @@ export class KeycloakAccount {
   // Removes only the Keycloak link. The account at the external provider stays.
   unlink(providerAlias) {
     return this.#request('DELETE', '/linked-accounts/' + encodeURIComponent(providerAlias))
+  }
+
+  // Lists active devices from Keycloak 26 Account REST API. Session ids are kept for endSession/removeDevice only.
+  async devices() {
+    const entries = await this.#request('GET', '/sessions/devices')
+    const result = []
+    const seen = new Set()
+    let seq = 0
+    for (const entry of Array.isArray(entries) ? entries : []) {
+      if (!entry || typeof entry !== 'object') continue
+      const sessions = (Array.isArray(entry.sessions) ? entry.sessions : [])
+        .map(session => {
+          try { return cleanIdentifier(session?.id, 'Geçersiz oturum') } catch { return null }
+        })
+        .filter(Boolean)
+      if (sessions.length === 0) continue
+      let id
+      try {
+        id = entry.id !== undefined ? cleanIdentifier(entry.id, 'Geçersiz cihaz') : `device-${++seq}`
+      } catch {
+        continue
+      }
+      if (seen.has(id)) continue
+      seen.add(id)
+      const os = cleanLabel([cleanLabel(entry.os), cleanLabel(entry.osVersion)].filter(Boolean).join(' '))
+      const browser = cleanLabel(entry.browser ?? entry.sessions?.[0]?.browser)
+      const current = entry.current === true || entry.sessions.some(session => session?.current === true)
+      const lastAccessValues = (Array.isArray(entry.sessions) ? entry.sessions : [])
+        .map(session => session?.lastAccess)
+        .filter(Number.isFinite)
+      const lastAccess = lastAccessValues.length > 0
+        ? Math.max(...lastAccessValues)
+        : (Number.isFinite(entry.lastAccess) ? entry.lastAccess : undefined)
+      result.push(Object.freeze({
+        id,
+        device: cleanLabel(entry.device, 'Cihaz'),
+        os,
+        browser,
+        mobile: entry.mobile === true,
+        current,
+        ...(lastAccess !== undefined ? {lastAccess} : {}),
+        sessions: Object.freeze(sessions),
+      }))
+    }
+    return result
+  }
+
+  // Ends a single Keycloak session of the current account.
+  removeDevice(sessionId) {
+    const id = cleanIdentifier(sessionId, 'Geçersiz cihaz oturumu')
+    return this.#request('DELETE', '/sessions/' + encodeURIComponent(id))
   }
 }
 
@@ -156,5 +228,164 @@ export class SignInMethods {
   #fail() {
     if (this.#auth.state.authenticated) this.#publish('error')
     else this.#publish('idle', [])
+  }
+}
+
+const visibleDevice = item => Object.freeze({
+  id: item.id,
+  device: item.device,
+  os: item.os,
+  browser: item.browser,
+  mobile: item.mobile,
+  current: item.current,
+  ...(item.lastAccess !== undefined ? {lastAccess: item.lastAccess} : {}),
+})
+
+// Headless view for active account devices. Removing a device always verifies the operation's VerificationLevel first.
+export class AccountDevices {
+  #auth
+  #account
+  #guard
+  #operation
+  #listeners = new Set()
+  #state = Object.freeze({status: 'idle', devices: Object.freeze([])})
+  #pending = null
+  #loaded = false
+
+  constructor(auth, account, {operation = 'remove-device', policy, authorize} = {}) {
+    if (!account || typeof account.devices !== 'function' || typeof account.removeDevice !== 'function') {
+      throw new TypeError('Geçersiz hesap bağlantısı')
+    }
+    this.#guard = new SensitiveActionGuard(auth, {policy, authorize})
+    this.#guard.levelFor(operation)
+    this.#auth = auth
+    this.#account = account
+    this.#operation = operation
+    let owner
+    auth.subscribe(state => {
+      if (state.status === 'reauthenticate') return
+      const next = state.authenticated ? JSON.stringify([auth.identity?.issuer, auth.identity?.subject]) : undefined
+      const changed = owner !== undefined && owner !== next
+      owner = next
+      if (!state.authenticated || changed) {
+        this.#loaded = false
+        if (this.#state.status !== 'idle') this.#publish('idle', [])
+      }
+    })
+  }
+
+  get state() { return this.#state }
+
+  subscribe(listener) {
+    this.#listeners.add(listener)
+    listener(this.#state)
+    return () => this.#listeners.delete(listener)
+  }
+
+  verificationLevel() {
+    if (arguments.length > 0) throw new TypeError('Doğrudan parola girişi kapalı')
+    return this.#guard.levelFor(this.#operation)
+  }
+
+  #sessions = new Map()
+
+  #publish(status, devices = null) {
+    if (devices) this.#sessions = new Map(devices.map(item => [item.id, JSON.stringify([...item.sessions].sort())]))
+    const list = devices === null ? this.#state.devices : devices.map(visibleDevice)
+    this.#state = Object.freeze({status, devices: Object.freeze([...list])})
+    for (const listener of [...this.#listeners]) listener(this.#state)
+  }
+
+  #exclusive(task) {
+    if (this.#pending) return Promise.reject(new Error('Başka işlem sürüyor'))
+    const promise = task().finally(() => { this.#pending = null })
+    this.#pending = promise
+    return promise
+  }
+
+  load() {
+    if (arguments.length > 0) return Promise.reject(new TypeError('Doğrudan parola girişi kapalı'))
+    return this.#exclusive(async () => {
+      this.#publish('loading')
+      try {
+        await this.#auth.authorize()
+        const ticket = this.#auth.ticket()
+        const devices = await this.#account.devices()
+        if (!this.#auth.isCurrent(ticket)) throw new Error('Oturum değişti')
+        this.#loaded = true
+        this.#publish('ready', devices)
+        return this.#state
+      } catch (error) {
+        this.#fail()
+        throw error
+      }
+    })
+  }
+
+  remove(deviceId, ...extra) {
+    if (extra.length > 0) return Promise.reject(new TypeError('Doğrudan parola girişi kapalı'))
+    let id
+    try { id = cleanIdentifier(deviceId, 'Geçersiz cihaz') } catch (error) { return Promise.reject(error) }
+    return this.#exclusive(async () => {
+      const level = this.verificationLevel()
+      this.#publish('verifying')
+      try {
+        const {ticket} = await this.#guard.verifySession(this.#operation)
+        if (!this.#auth.isCurrent(ticket)) throw new Error('Oturum değişti')
+        if (!this.#auth.isVerifiedFor(level)) {
+          throw Object.assign(new Error('Doğrulama düzeyi yetersiz'), {code: 'INSUFFICIENT_VERIFICATION'})
+        }
+        this.#publish('removing')
+        if (!this.#auth.isCurrent(ticket)) throw new Error('Oturum değişti')
+        const devices = await this.#account.devices()
+        if (!this.#auth.isCurrent(ticket)) throw new Error('Oturum değişti')
+        this.#loaded = true
+        const target = devices.find(device => device.id === id)
+        if (!target || (this.#sessions.has(id) && this.#sessions.get(id) !== JSON.stringify([...target.sessions].sort())) ||
+            (/^device-\d+$/.test(id) && !this.#sessions.has(id))) {
+          this.#publish('ready', devices)
+          throw Object.assign(new Error('Cihaz bulunamadı'), {code: 'DEVICE_NOT_FOUND'})
+        }
+        if (target.current) {
+          this.#publish('ready', devices)
+          throw Object.assign(new Error('Kullandığınız cihaz için çıkış yapın'), {code: 'CURRENT_DEVICE'})
+        }
+        for (const sessionId of target.sessions) {
+          if (!this.#auth.isCurrent(ticket)) throw new Error('Oturum değişti')
+          await this.#account.removeDevice(sessionId)
+        }
+        const after = await this.#account.devices()
+        if (!this.#auth.isCurrent(ticket)) throw new Error('Oturum değişti')
+        this.#publish('ready', after)
+        return this.#state
+      } catch (error) {
+        if (error?.code === 'REAUTH_CANCELLED' || error?.code === 'FORBIDDEN') {
+          if (this.#auth.state.authenticated) {
+            this.#publish(this.#loaded ? 'ready' : 'idle', this.#loaded ? null : [])
+          } else {
+            this.#loaded = false
+            this.#publish('idle', [])
+          }
+          throw error
+        }
+        if (error?.code === 'AUTH_REQUIRED') {
+          this.#loaded = false
+          this.#publish('idle', [])
+          throw error
+        }
+        if (!['DEVICE_NOT_FOUND', 'CURRENT_DEVICE'].includes(error?.code) || this.#state.status !== 'ready') {
+          this.#fail()
+        }
+        throw error
+      }
+    })
+  }
+
+  #fail() {
+    if (this.#auth.state.authenticated) this.#publish('error')
+    else {
+      this.#loaded = false
+      this.#publish('idle', [])
+    }
   }
 }

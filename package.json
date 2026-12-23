@@ -29,6 +29,8 @@
     "./cluster": "./cluster.mjs",
     "./failover": "./failover.mjs",
     "./timings": "./timings.mjs",
+    "./desktop": "./desktop.mjs",
+    "./outages": "./outages.mjs",
     "./keys": "./keys.mjs"
   }
 }
