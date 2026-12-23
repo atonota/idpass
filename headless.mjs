@@ -318,6 +318,151 @@ export class ThemeCatalog {
   }
 }
 
+const OPERATION_NAME = /^[a-z][a-z0-9-]{0,63}$/
+const ACR_VALUE = /^[A-Za-z0-9._:/-]{1,128}$/
+const AMR_VALUE = /^[A-Za-z0-9._:-]{1,64}$/
+const CREDENTIAL_FIELD = /^(?:password|passcode|secret|clientsecret|token|accesstoken|idtoken|refreshtoken|code|otp|username|email)$/i
+
+function hasCredentialField(value) {
+  if (!value || typeof value !== 'object') return false
+  return Object.keys(value).some(key => CREDENTIAL_FIELD.test(key.replace(/[_-\s]/g, '')))
+}
+
+// Immutable verification requirement for a sensitive operation (fresh auth_time, ACR/LoA and/or AMR).
+export class VerificationLevel {
+  constructor({maxAge, acr, amr} = {}) {
+    if (hasCredentialField(arguments[0])) {
+      throw new TypeError('Doğrudan parola girişi kapalı')
+    }
+    let resolvedMaxAge
+    if (maxAge !== undefined) {
+      if (!Number.isInteger(maxAge) || maxAge < 1 || maxAge > 86400) {
+        throw new TypeError('Geçersiz doğrulama tazelik süresi')
+      }
+      resolvedMaxAge = maxAge
+    }
+
+    let resolvedAcr = []
+    if (acr !== undefined) {
+      const list = typeof acr === 'string' ? [acr] : (Array.isArray(acr) ? acr : null)
+      if (!list || list.length === 0) throw new TypeError('Geçersiz doğrulama düzeyi')
+      const seen = new Set()
+      for (const item of list) {
+        if (typeof item !== 'string' || !ACR_VALUE.test(item.trim())) {
+          throw new TypeError('Geçersiz doğrulama düzeyi')
+        }
+        seen.add(item.trim())
+      }
+      resolvedAcr = [...seen]
+    }
+
+    let resolvedAmr = []
+    if (amr !== undefined) {
+      if (!Array.isArray(amr) || amr.length === 0) throw new TypeError('Geçersiz doğrulama yöntemi')
+      const seen = new Set()
+      for (const item of amr) {
+        if (typeof item !== 'string' || !AMR_VALUE.test(item.trim())) {
+          throw new TypeError('Geçersiz doğrulama yöntemi')
+        }
+        seen.add(item.trim())
+      }
+      resolvedAmr = [...seen]
+    }
+
+    if (resolvedMaxAge === undefined && resolvedAcr.length === 0 && resolvedAmr.length === 0) {
+      throw new TypeError('En az bir doğrulama koşulu gerekli')
+    }
+
+    this.maxAge = resolvedMaxAge
+    this.acr = Object.freeze(resolvedAcr)
+    this.amr = Object.freeze(resolvedAmr)
+    Object.freeze(this)
+  }
+
+  static from(input) {
+    if (input instanceof VerificationLevel) return input
+    if (isPlainObject(input)) return new VerificationLevel(input)
+    throw new TypeError('Geçersiz doğrulama düzeyi')
+  }
+
+  satisfies(claims, nowSeconds = Date.now() / 1000) {
+    if (!claims || typeof claims !== 'object' || !Number.isFinite(nowSeconds)) return false
+    if (this.maxAge !== undefined) {
+      const authTime = claims.auth_time
+      if (!Number.isFinite(authTime) || authTime < 0 || authTime > nowSeconds + 1 || (nowSeconds - authTime) > this.maxAge) {
+        return false
+      }
+    }
+    if (this.acr.length > 0) {
+      const actual = typeof claims.acr === 'string' ? claims.acr.trim() : ''
+      if (!actual) return false
+      const numericActual = /^\d+$/.test(actual) ? Number(actual) : null
+      const matched = this.acr.some(required =>
+        actual === required ||
+        (numericActual !== null && /^\d+$/.test(required) && numericActual >= Number(required)),
+      )
+      if (!matched) return false
+    }
+    if (this.amr.length > 0) {
+      const methods = Array.isArray(claims.amr) ? claims.amr : []
+      if (!this.amr.every(required => methods.includes(required))) return false
+    }
+    return true
+  }
+
+  loginOptions(baseOptions = {}) {
+    const options = {...baseOptions, prompt: 'login'}
+    if (this.maxAge !== undefined) options.maxAge = this.maxAge
+    if (this.acr.length > 0) {
+      options.acr = {values: [...this.acr], essential: true}
+      options.acrValues = this.acr.join(' ')
+    }
+    return options
+  }
+}
+
+// Catalog mapping sensitive operations to their required VerificationLevel.
+export class VerificationPolicy {
+  #levels = new Map()
+  #names
+
+  constructor(definitions) {
+    if (!isPlainObject(definitions)) throw new TypeError('Geçersiz doğrulama politikası')
+    const entries = Object.entries(definitions)
+    if (entries.length === 0) throw new TypeError('Doğrulama politikası boş olamaz')
+    for (const [rawName, definition] of entries) {
+      const name = rawName.trim()
+      if (!OPERATION_NAME.test(name)) throw new TypeError('Geçersiz işlem adı')
+      this.#levels.set(name, VerificationLevel.from(definition))
+    }
+    this.#names = Object.freeze([...this.#levels.keys()])
+    Object.freeze(this)
+  }
+
+  static DEFAULT = new VerificationPolicy({
+    'remove-device': new VerificationLevel({maxAge: 300, acr: '1'}),
+    'unlink-account': new VerificationLevel({maxAge: 300, acr: '1'}),
+    'revoke-consent': new VerificationLevel({maxAge: 300, acr: '1'}),
+  })
+
+  has(operation) {
+    return typeof operation === 'string' && this.#levels.has(operation.trim())
+  }
+
+  levelFor(operation) {
+    if (typeof operation !== 'string' || !OPERATION_NAME.test(operation.trim())) {
+      throw new TypeError('Geçersiz işlem adı')
+    }
+    const level = this.#levels.get(operation.trim())
+    if (!level) throw new RangeError('İşlem doğrulama düzeyi tanımlı değil')
+    return level
+  }
+
+  operations() {
+    return this.#names
+  }
+}
+
 // Session event versions this client understands. Version 1 comes from older clients.
 //   v1: {version: 1, type: 'logout' | 'expired'}
 //   v2: {version: 2, type: 'session', state: 'ended' | 'expired'}
@@ -570,6 +715,7 @@ export class Idpass {
   #sessionId = null
   #logoutSession = null
   #detachReceiver
+  #lastIdentity = null
   #profile
   #session = 0
   #sharedSession
@@ -616,6 +762,8 @@ export class Idpass {
   #shared = null
   #location
   #history
+  #verificationPolicy
+  #now
   #hooks
   #messages
   #errorCode
@@ -631,7 +779,7 @@ export class Idpass {
   #onNetwork
   #offline
 
-  constructor(client, {returnTo, desktop, extension, logoutReceiver, network, timings, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, clock, verificationCooldown = 60, identityProviders, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin'}) {
+  constructor(client, {returnTo, desktop, extension, logoutReceiver, network, timings, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, clock, verificationCooldown = 60, identityProviders, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin', verificationPolicy = VerificationPolicy.DEFAULT, now}) {
     if (theme !== undefined || tokens !== undefined) {
       throw new TypeError('Tema yapılandırması durumdan ayrı verilmelidir')
     }
@@ -689,7 +837,13 @@ export class Idpass {
     this.#verificationCooldown = verificationCooldown
     if (typeof registration !== 'boolean') throw new TypeError('Geçersiz kayıt ayarı')
     if (typeof adminRole !== 'string' || adminRole === '') throw new TypeError('Geçersiz yönetici rolü')
+    const resolvedNow = now ?? clock?.now ?? (() => Date.now())
+    if (typeof resolvedNow !== 'function') throw new TypeError('Geçersiz saat kaynağı')
     this.#adminRole = adminRole
+    this.#now = resolvedNow
+    this.#verificationPolicy = verificationPolicy instanceof VerificationPolicy
+      ? verificationPolicy
+      : new VerificationPolicy(verificationPolicy)
     parseProfilePermissions(profile)
     if (identityProviders !== undefined && typeof identityProviders !== 'function') {
       throw new TypeError('Geçersiz sağlayıcı kaynağı')
@@ -926,6 +1080,7 @@ export class Idpass {
       case 'register':
       case 'resetPassword':
       case 'offline':
+      case 'reauthenticate':
         return Idpass.#PENDING_ACTIONS
       default:
         return Idpass.#NO_ACTIONS
@@ -969,9 +1124,8 @@ export class Idpass {
   }
 
   // Opens Keycloak in the system browser, never in an embedded view that could read the password.
-  async #openMobile(kind) {
+  async #openMobile(kind, options = this.#entryOptions()) {
     if (typeof this.#client.createLoginUrl !== 'function') throw new Error('Mobil giriş desteklenmiyor')
-    const options = this.#entryOptions()
     const url = this.#mobileLoginUrl(await (kind === 'register' && typeof this.#client.createRegisterUrl === 'function'
       ? this.#client.createRegisterUrl(options)
       : this.#client.createLoginUrl(kind === 'register' ? {...options, action: 'register'} : options)))
@@ -1038,7 +1192,7 @@ export class Idpass {
     if (!base || typeof client.realm !== 'string' || !client.realm ||
         typeof client.clientId !== 'string' || !client.clientId) return null
     const issuer = base + '/realms/' + encodeURIComponent(client.realm)
-    const now = Date.now() / 1000
+    const now = this.#now() / 1000
     const fresh = token => token && typeof token === 'object' && token.iss === issuer &&
       typeof token.sub === 'string' && token.sub !== '' && Number.isFinite(token.exp) && token.exp > now
     if (!fresh(access) || access.azp !== client.clientId) return null
@@ -1093,6 +1247,40 @@ export class Idpass {
     return amr.includes('pwd') && amr.includes('otp')
   }
 
+  #verificationClaims() {
+    if (!this.#verified()) return null
+    const access = this.#client.tokenParsed
+    const id = this.#client.idTokenParsed
+
+    const accessAuthTime = access?.auth_time
+    const idAuthTime = id?.auth_time
+    let authTime
+    if (accessAuthTime !== undefined && idAuthTime !== undefined) {
+      authTime = accessAuthTime === idAuthTime && Number.isFinite(accessAuthTime) ? accessAuthTime : undefined
+    } else {
+      const candidate = idAuthTime !== undefined ? idAuthTime : accessAuthTime
+      authTime = Number.isFinite(candidate) ? candidate : undefined
+    }
+
+    const accessAcr = access?.acr
+    const idAcr = id?.acr
+    let acr
+    if (accessAcr !== undefined && idAcr !== undefined) {
+      acr = accessAcr === idAcr && typeof accessAcr === 'string' ? accessAcr : undefined
+    } else {
+      const candidate = idAcr !== undefined ? idAcr : accessAcr
+      acr = typeof candidate === 'string' ? candidate : undefined
+    }
+
+    const accessAmr = Array.isArray(access?.amr) ? access.amr.filter(item => typeof item === 'string') : undefined
+    const idAmr = Array.isArray(id?.amr) ? id.amr.filter(item => typeof item === 'string') : undefined
+    const amr = accessAmr !== undefined && idAmr !== undefined
+      ? accessAmr.filter(item => idAmr.includes(item))
+      : (accessAmr ?? idAmr ?? [])
+
+    return Object.freeze({auth_time: authTime, acr, amr: Object.freeze(amr)})
+  }
+
   #settle(fallback) {
     if (this.#closed) return
     this.#logoutSession = null
@@ -1101,11 +1289,13 @@ export class Idpass {
       this.#reauth = true
       this.#identity = null
       this.#sessionId = null
+      this.#lastIdentity = null
       try { this.#client.clearToken?.() } catch {}
       this.#publish('rejected')
       return
     }
     if (identity && this.#client.tokenParsed.email_verified !== true && !this.#disclosure.emailOptional) {
+      this.#lastIdentity = null
       this.#publish('unverified')
       return
     }
@@ -1119,6 +1309,7 @@ export class Idpass {
       const previous = JSON.stringify([this.#identity, this.#shared, verifiedProfiles.get(this)])
       this.#identity = identity
       this.#sessionId = sid ?? null
+      this.#lastIdentity = identity
       this.#shared = this.#captureDisclosure()
       verifiedProfiles.set(this, this.#extractProfileClaims())
       const changed = previous !== JSON.stringify([identity, this.#shared, verifiedProfiles.get(this)])
@@ -1128,6 +1319,7 @@ export class Idpass {
     const claimed = this.#client.authenticated
     this.#identity = null
     this.#sessionId = null
+    if (fallback !== 'expired' || claimed) this.#lastIdentity = null
     this.#shared = null
     verifiedProfiles.delete(this)
     if (claimed) this.#dropToken()
@@ -2005,6 +2197,120 @@ export class Idpass {
     return result
   }
 
+  // Reads the verification requirement declared for a sensitive operation.
+  verificationLevel(operation) {
+    if (arguments.length > 1 || hasCredentialField(operation)) {
+      throw new TypeError('Doğrudan parola girişi kapalı')
+    }
+    return this.#verificationPolicy.levelFor(operation)
+  }
+
+  // Reports whether the live session already meets the operation's verification level without redirecting.
+  isVerifiedFor(target) {
+    if (arguments.length > 1 || hasCredentialField(target)) {
+      throw new TypeError('Doğrudan parola girişi kapalı')
+    }
+    const level = target instanceof VerificationLevel
+      ? target
+      : (isPlainObject(target) ? VerificationLevel.from(target) : this.verificationLevel(target))
+    if (!this.state.authenticated || !this.#identity || this.#reauth || this.#signedOut) return false
+    const claims = this.#verificationClaims()
+    return claims !== null && level.satisfies(claims, this.#now() / 1000)
+  }
+
+  // Refreshes proof of identity at Keycloak before a sensitive action whenever current proof is stale or insufficient.
+  verifyIdentity(target, ...extra) {
+    if (this.#closed) return Promise.reject(new Error('İstemci kapalı'))
+    if (extra.length > 0 || hasCredentialField(target)) {
+      return Promise.reject(new TypeError('Doğrudan parola girişi kapalı'))
+    }
+    if (this.#pending) return Promise.reject(new Error('Başka işlem sürüyor'))
+    let level
+    try {
+      level = target instanceof VerificationLevel
+        ? target
+        : (isPlainObject(target) ? VerificationLevel.from(target) : this.verificationLevel(target))
+    } catch (error) {
+      return Promise.reject(error)
+    }
+
+    return this.start().then(async () => {
+      if (this.#closed) throw new Error('İstemci kapalı')
+      if (this.#pending) throw new Error('Başka işlem sürüyor')
+      const priorStatus = this.state.status
+      const expectedIdentity = this.#identity ?? (priorStatus === 'expired' ? this.#lastIdentity : null)
+      if (!expectedIdentity || this.#signedOut || ['guest', 'unverified', 'rejected'].includes(priorStatus)) {
+        throw Object.assign(new Error('Giriş gerekli'), {code: 'AUTH_REQUIRED'})
+      }
+
+      if (this.isVerifiedFor(level)) {
+        try {
+          await this.authorize()
+        } catch {
+          // Session became stale on Keycloak; fall through to interactive step-up verification.
+        }
+        if (this.state.authenticated &&
+            this.#identity?.issuer === expectedIdentity.issuer &&
+            this.#identity?.subject === expectedIdentity.subject &&
+            this.isVerifiedFor(level)) {
+          return this.state
+        }
+      }
+
+      const missing = this.#redirect('login')
+      if (missing) return missing
+
+      let cancelled = false
+      const priorToken = this.#client.token
+      const priorAccess = this.#client.tokenParsed
+      const priorId = this.#client.idTokenParsed
+
+      await this.#run('reauthenticate', async () => {
+        const options = level.loginOptions(this.#baseOptions())
+        if (this.#app) {
+          await this.#openMobile('login', options)
+          return
+        }
+        try {
+          await this.#client.login(options)
+        } catch {
+          cancelled = true
+          return
+        }
+        const issued = this.#client.authenticated === true &&
+          (this.#client.token !== priorToken ||
+           this.#client.tokenParsed !== priorAccess ||
+           this.#client.idTokenParsed !== priorId)
+        if (!issued) {
+          cancelled = true
+          return
+        }
+        this.#reauth = false
+      })
+
+      if (this.#app && this.#appState) return this.state
+
+      if (cancelled) {
+        if (priorStatus === 'expired' && !this.state.authenticated) {
+          this.#lastIdentity = expectedIdentity
+          this.#expire()
+        }
+        throw Object.assign(new Error('Ek doğrulama iptal edildi'), {code: 'REAUTH_CANCELLED'})
+      }
+      if (!this.state.authenticated || !this.#identity) {
+        throw Object.assign(new Error('Ek doğrulama tamamlanmadı'), {code: 'REAUTH_FAILED'})
+      }
+      if (this.#identity.issuer !== expectedIdentity.issuer || this.#identity.subject !== expectedIdentity.subject) {
+        throw Object.assign(new Error('Kimlik doğrulama farklı bir hesapla tamamlandı'), {code: 'IDENTITY_MISMATCH'})
+      }
+      if (!this.isVerifiedFor(level)) {
+        throw Object.assign(new Error('Doğrulama düzeyi yetersiz'), {code: 'INSUFFICIENT_VERIFICATION'})
+      }
+      this.#signedOut = false
+      return this.state
+    })
+  }
+
   // Credentials Keycloak holds for this user, as {id, type, removable}. Secrets are not part of the response.
   async #credentials() {
     const list = await this.#otpAccount('GET')
@@ -2253,6 +2559,7 @@ export class Idpass {
     if (this.#pending?.action === 'logout') return
     this.#signedOut = true
     this.#identity = null
+    this.#lastIdentity = null
     try { this.#client.clearToken?.() } catch {}
     if (this.state.status !== 'guest') this.#publish('guest')
   }
@@ -2281,6 +2588,7 @@ export class Idpass {
       this.#logoutSession = {issuer: this.#identity.issuer, subject: this.#identity.subject, sessionId: this.#sessionId}
     }
     this.#signedOut = true
+    this.#lastIdentity = null
     if (!this.#closed && this.#pending?.action !== 'logout') this.#publish('logout')
     return this.#run('logout', async () => {
       this.#session++
@@ -2327,6 +2635,7 @@ export class Idpass {
     if (!decoded) return false
     if (decoded.kind === 'ended') {
       this.#signedOut = true
+      this.#lastIdentity = null
       try { this.#client.clearToken?.() } catch {}
       this.#publish('guest')
     } else {
@@ -2552,6 +2861,7 @@ export class Idpass {
     this.#identity = null
     this.#sessionId = null
     this.#logoutSession = null
+    this.#lastIdentity = null
     this.#shared = null
     verifiedProfiles.delete(this)
     this.#state = AuthState.CLOSED
@@ -3431,11 +3741,95 @@ export class AuthView {
   authorize() { return this.#invoke('authorize', arguments.length) }
   logout() { return this.#invoke('logout', arguments.length) }
 
+  verificationLevel(operation) {
+    if (this.#closed) throw new Error('Görünüm kapalı')
+    if (arguments.length > 1 || hasCredentialField(operation)) {
+      throw new TypeError('Arayüz parola veya kimlik bilgisi almaz')
+    }
+    return this.#auth.verificationLevel(operation)
+  }
+
+  isVerifiedFor(target) {
+    if (this.#closed) throw new Error('Görünüm kapalı')
+    if (arguments.length > 1 || hasCredentialField(target)) {
+      throw new TypeError('Arayüz parola veya kimlik bilgisi almaz')
+    }
+    return this.#auth.isVerifiedFor(target)
+  }
+
+  verifyIdentity(target) {
+    if (this.#closed) return Promise.reject(new Error('Görünüm kapalı'))
+    if (arguments.length > 1 || hasCredentialField(target)) {
+      return Promise.reject(new TypeError('Arayüz parola veya kimlik bilgisi almaz'))
+    }
+    return this.#auth.verifyIdentity(target)
+  }
+
   close() {
     if (this.#closed) return
     this.#closed = true
     this.#unsubscribe?.()
     this.#unsubscribe = undefined
     this.#listeners.clear()
+  }
+}
+
+// Separates Keycloak step-up identity refresh from application-owned authorization checks.
+export class SensitiveActionGuard {
+  #auth
+  #policy
+  #authorizeApp
+
+  constructor(auth, {policy, authorize} = {}) {
+    if (!auth || typeof auth.verifyIdentity !== 'function' || typeof auth.verificationLevel !== 'function' ||
+        typeof auth.ticket !== 'function' || typeof auth.isCurrent !== 'function') {
+      throw new TypeError('Geçersiz kimlik istemcisi')
+    }
+    if (policy !== undefined && !(policy instanceof VerificationPolicy)) {
+      throw new TypeError('Geçersiz doğrulama politikası')
+    }
+    if (authorize !== undefined && typeof authorize !== 'function') {
+      throw new TypeError('Geçersiz uygulama yetki denetimi')
+    }
+    this.#auth = auth
+    this.#policy = policy
+    this.#authorizeApp = authorize
+  }
+
+  levelFor(operation) {
+    if (arguments.length > 1 || hasCredentialField(operation)) {
+      throw new TypeError('Doğrudan parola girişi kapalı')
+    }
+    return this.#policy ? this.#policy.levelFor(operation) : this.#auth.verificationLevel(operation)
+  }
+
+  async verify(operation) {
+    if (arguments.length > 1 || hasCredentialField(operation)) {
+      throw new TypeError('Doğrudan parola girişi kapalı')
+    }
+    const level = operation instanceof VerificationLevel ? operation : this.levelFor(operation)
+    await this.#auth.verifyIdentity(level)
+    const identity = this.#auth.identity
+    if (!identity) throw Object.assign(new Error('Giriş gerekli'), {code: 'AUTH_REQUIRED'})
+    if (this.#authorizeApp) {
+      const allowed = await this.#authorizeApp(identity, operation)
+      if (allowed !== true) {
+        throw Object.assign(new Error('Bu işlem için uygulama yetkisi yok'), {code: 'FORBIDDEN'})
+      }
+    }
+    return identity
+  }
+
+  async run(operation, action) {
+    if (arguments.length > 2 || hasCredentialField(operation)) {
+      throw new TypeError('Doğrudan parola girişi kapalı')
+    }
+    if (typeof action !== 'function') throw new TypeError('Geçersiz işlem eylemi')
+    const identity = await this.verify(operation)
+    const ticket = this.#auth.ticket()
+    if (ticket === undefined || !this.#auth.isCurrent(ticket)) {
+      throw new Error('Oturum değişti')
+    }
+    return action({identity, ticket})
   }
 }

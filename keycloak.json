@@ -68,6 +68,9 @@
     ]
   },
   "ssoSessionIdleTimeout": 300,
+  "attributes": {
+    "acr.loa.map": "{\"1\":1,\"2\":2}"
+  },
   "requiredActions": [
     {
       "alias": "TERMS_AND_CONDITIONS",
@@ -245,6 +248,29 @@
             "jsonType.label": "String",
             "id.token.claim": "true",
             "access.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "acr",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-acr-mapper",
+          "config": {
+            "access.token.claim": "true",
+            "id.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "auth_time",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usersessionmodel-note-mapper",
+          "config": {
+            "user.session.note": "AUTH_TIME",
+            "claim.name": "auth_time",
+            "jsonType.label": "long",
+            "access.token.claim": "true",
+            "id.token.claim": "true",
             "introspection.token.claim": "true"
           }
         }

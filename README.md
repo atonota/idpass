@@ -297,6 +297,23 @@ await methods.unlink('google')  // yalnız Keycloak bağlantısını kaldırır
 5. Bu durumda `methods.state.status` değeri `needsSecondMethod` olur. Ekranda kullanıcıdan ikinci bir yöntem isteyin.
 
 İstemci dış sağlayıcıdaki hesabı silmez. Keycloak da sunucuda son giriş yolunu ayrıca korur.
+## Hassas işlem öncesi kimlik yenileme ve cihaz kaldırma
+
+Cihaz kaldırma gibi hassas işlemlerden önce istemci işlemin doğrulama düzeyini (`VerificationLevel`) okur ve mevcut oturum kanıtı eskiyse ya da düzeyi yetersizse Keycloak üzerinden ek doğrulama başlatır.
+
+```js
+import { KeycloakAccount, AccountDevices } from '@atonota/idpass/account'
+const devices = new AccountDevices(auth, new KeycloakAccount(adapter))
+await devices.load()               // devices.state.devices bağlı cihazları oturum anahtarı taşımadan verir
+const level = devices.verificationLevel() // örn. {maxAge: 300, acr: ['1'], amr: []}
+await devices.remove('cihaz-dizustu')     // gerekirse önce Keycloak doğrulaması başlatır, yeni kanıt sonrası kaldırır
+```
+
+1. `auth.verificationLevel('remove-device')` (veya `devices.verificationLevel()`) işlemin tazelik (`maxAge`) ve doğrulama düzeyi (`acr`, `amr`) kuralını döndürür.
+2. Mevcut oturumdaki `auth_time`, `acr` ve `amr` değerleri düzeyi karşılıyorsa gereksiz yönlendirme yapılmaz.
+3. Oturum eskiyse istemci `prompt: 'login'`, `maxAge` ve `acr` parametreleriyle Keycloak yönlendirmesi başlatır; parola veya kod istemciye girmez.
+4. Kullanıcı ek doğrulamayı iptal ederse çağrı `REAUTH_CANCELLED` koduyla reddedilir ve cihaz kaldırılmaz.
+5. Uygulama kendi paket ve yetki kurallarını `SensitiveActionGuard` üzerindeki `authorize(identity, operation)` seçeneğiyle kimlik doğrulamasından ayrı denetler.
 ## Bağlı uygulamaların onayı
 
 Kullanıcı bir uygulamaya verdiği onayı geri çekebilir. Diğer uygulamaların onayı değişmez.
