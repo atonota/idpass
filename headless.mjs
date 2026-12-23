@@ -590,6 +590,8 @@ export class Idpass {
   #sessions
   #clock
   #waitTimer
+  // Time limit of the running sign-in. close() clears it and ends the wait.
+  #loginLimit
   #callbackFailed = false
   #page
   #onVisible
@@ -1507,10 +1509,12 @@ export class Idpass {
     let timer
     const limit = new Promise((_, reject) => {
       timer = this.#clock.setTimeout(() => {
+        if (this.#loginLimit?.timer === timer) this.#loginLimit = undefined
         timedOutClients.add(this.#client)
         onTimeout()
         reject({error: 'temporarily_unavailable'})
       }, this.#loginTimeout)
+      this.#loginLimit = {timer, stop: () => reject(new Error('İstemci kapalı'))}
     })
     let work
     try { work = Promise.resolve(call()) } catch (reason) { work = Promise.reject(reason) }
@@ -1520,7 +1524,10 @@ export class Idpass {
       timedOutClients.delete(this.#client)
     }
     work.then(discardLate, discardLate)
-    return Promise.race([work, limit]).finally(() => this.#clock.clearTimeout(timer))
+    return Promise.race([work, limit]).finally(() => {
+      this.#clock.clearTimeout(timer)
+      if (this.#loginLimit?.timer === timer) this.#loginLimit = undefined
+    })
   }
 
   // Sign-in finished on this page, for example in a popup or a test adapter.
@@ -2277,6 +2284,13 @@ export class Idpass {
     if (this.#closed) return
     this.#restoreServer?.()
     this.#stopWait()
+    // A sign-in still waiting for Keycloak keeps no timer. Its promise ends as closed.
+    const limit = this.#loginLimit
+    this.#loginLimit = undefined
+    if (limit) {
+      this.#clock.clearTimeout(limit.timer)
+      limit.stop()
+    }
     this.#closed = true
     this.#passkey = Object.freeze({status: 'idle'})
     this.#navigate = undefined
@@ -2304,6 +2318,7 @@ export class Idpass {
       channel.onmessage = null
       try { channel.close() } catch {}
     }
+    this.#profile?.close()
     for (const {listener} of listeners) listener(this.#state)
   }
 }
