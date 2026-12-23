@@ -76,3 +76,19 @@ Giriş ve kayıtta dil seçmek için kurucu seçeneklerine `locale: 'tr-TR'` vey
 Görünüm yalnız `status` ve `authenticated` değerlerini alır. Kişiyi eşleştirmek için `auth.identity` değerini okuyun. Bu değer yalnız sağlayıcı adresini (`issuer`) ve kalıcı kullanıcı numarasını (`subject`) taşır. Uygulama yetkisini sunucuda ayrıca denetleyin.
 
 Çıkış yalnız bu cihazın oturumunu kapatır. `auth.logout()` önce yerel oturumu geçersiz kılar. Sonra Keycloak çıkışını kayıtlı dönüş adresiyle tamamlar. Korunan sayfayı `new ProtectedPage(auth, yukle)` ile açın. Oturum kapanınca sayfa içeriği silinir. Eski oturumla gelen geç yanıt gösterilmez.
+
+## Uygulama kaydının doğrulanması
+
+Uygulama tanımını `connect` işleviyle kullanın. İşlev `@atonota/idpass/registration` yolundadır.
+
+```js
+import Keycloak from 'keycloak-js'
+import { connect } from '@atonota/idpass/registration'
+const auth = connect({url:'http://localhost:8080', realm:'idpass-local', clientId:'idpass-local', redirectUri:'http://localhost:5173/'}, Keycloak)
+```
+
+Uygulama kimliği (`clientId`) ve dönüş adresi (`redirectUri`) zorunludur.
+İstemci tanımı önce denetler. Tanım geçerliyse Keycloak nesnesini oluşturur.
+Tanım eksikse işlev hata verir. Bu durumda ağ isteği başlamaz.
+Web uygulaması gizli anahtar taşımaz. Tanımda `clientSecret` varsa işlev hata verir.
+Uygulamanın iş izinlerini ve verilerini bu paket yönetmez.
