@@ -5,7 +5,7 @@
   "loginTheme": "identity",
   "emailTheme": "identity",
   "internationalizationEnabled": true,
-  "supportedLocales": ["tr","en"],
+  "supportedLocales": ["tr","en","ar"],
   "defaultLocale": "tr",
   "registrationAllowed": true,
   "loginWithEmailAllowed": true,

@@ -1,3 +1,7 @@
+// Languages the login page offers. Arabic is written right to left.
+const LOCALES = /^(tr|en|ar)(-[a-z]{2})?$/i
+const RTL = new Set(['ar'])
+
 // The caller owns a dedicated Keycloak adapter. Secrets never enter the view model.
 export class Idpass {
   #client
@@ -31,7 +35,7 @@ export class Idpass {
     this.#resetPassword = resetPassword
     this.#navigate = navigate
     if (locale !== undefined) {
-      const lang = typeof locale === 'string' && /^(tr|en)(-[a-z]{2})?$/i.test(locale) ? locale.slice(0,2).toLowerCase() : 'tr'
+      const lang = typeof locale === 'string' && LOCALES.test(locale) ? locale.slice(0,2).toLowerCase() : 'tr'
       this.#locale = lang
     }
     client.onAuthLogout = () => this.#publish('guest')
@@ -40,6 +44,12 @@ export class Idpass {
   }
 
   get state() { return this.#state }
+
+  // Text direction of the client's page. It follows the chosen language.
+  get direction() { return RTL.has(this.#locale) ? 'rtl' : 'ltr' }
+
+  // Verification codes keep their digit order in every language.
+  get codeDirection() { return 'ltr' }
 
   // Issuer and subject together identify the person. Never part of the view state.
   get identity() { return this.#identity }

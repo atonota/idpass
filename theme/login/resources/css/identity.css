@@ -393,6 +393,15 @@
   letter-spacing: 0.04em;
 }
 
+/* Kodlar her dilde soldan sağa durur (ID-71). Arapça sayfada da haneler ters çevrilmez.
+   Kural Keycloak'ın kendi kod ekranlarını da kapsar. Örneğin giriş kodu alanı "one-time-code" taşır. */
+.at-html input[autocomplete="one-time-code"],
+.at-html #kc-totp-secret-key,
+.at-html #kc-recovery-codes-list {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
 /* ---------- Girişi başlatan adres ---------- */
 
 .at-attempted {
