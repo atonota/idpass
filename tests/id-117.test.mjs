@@ -117,3 +117,11 @@ test('Temizleme koşulsuz silme sunan depoyla veya geçersiz ayarla başlamaz', 
   assert.throws(() => new TemporarySignupCleanup(accounts, {...options, pageSize: 0}), TypeError)
   assert.throws(() => new TemporarySignupCleanup(accounts, {...options, now: NOW}), TypeError)
 })
+
+test('Depo kısa sayfa döndürse bile sonraki hesaplar taranır', async () => {
+  const accounts = store([signup('a', 30), signup('b', 30)])
+  const list = accounts.listExpired
+  accounts.listExpired = args => list({...args, max: 1})
+  const result = await new TemporarySignupCleanup(accounts, options).run()
+  assert.deepEqual(result.removed, ['a', 'b'])
+})

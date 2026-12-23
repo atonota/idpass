@@ -75,7 +75,7 @@ export class TemporarySignupCleanup {
         seen.add(account.id)
         if (isExpiredTemporarySignup(account, {realm, createdBefore})) candidates.push({id: account.id, createdTimestamp: account.createdTimestamp})
       }
-      if (page.length < this.#pageSize) return candidates
+      if (page.length === 0) return candidates
       after = page.at(-1).id
     }
   }
