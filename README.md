@@ -79,3 +79,23 @@ Giriş ve kayıtta dil seçmek için kurucu seçeneklerine `locale: 'tr-TR'` vey
 Görünüm yalnız `status` ve `authenticated` değerlerini alır. Kişiyi eşleştirmek için `auth.identity` değerini okuyun. Bu değer yalnız sağlayıcı adresini (`issuer`) ve kalıcı kullanıcı numarasını (`subject`) taşır. Uygulama yetkisini sunucuda ayrıca denetleyin.
 
 Çıkış yalnız bu cihazın oturumunu kapatır. `auth.logout()` önce yerel oturumu geçersiz kılar. Sonra Keycloak çıkışını kayıtlı dönüş adresiyle tamamlar. Korunan sayfayı `new ProtectedPage(auth, yukle)` ile açın. Oturum kapanınca sayfa içeriği silinir. Eski oturumla gelen geç yanıt gösterilmez.
+
+## Mobil uygulamadan giriş
+
+Mobil uygulama girişi sistem tarayıcısında başlatır. Gömülü görünüm parolayı görmez.
+Dönüş adresi doğrulanmış bir `https` uygulama bağlantısı olmalıdır. Özel şemalı adresler kabul edilmez.
+Kurucuya `app` seçeneğini verin. `links` her uygulama kimliğini kendi bağlantısıyla eşler.
+
+```js
+const auth = new Idpass(adapter, {returnTo:'https://app.example.com/auth/return', app:{
+  id:'com.example.app',
+  links:{'com.example.app':'https://app.example.com/auth/return'},
+  openBrowser:url => Browser.open({url}),
+  resume:url => location.assign(url),
+}})
+await auth.login()
+// İşletim sistemi bağlantıyı uygulamaya iletince:
+await auth.acceptReturn(gelenAdres)
+```
+
+`acceptReturn` yalnız bu uygulamanın bağlantısını ve bekleyen girişi kabul eder. Başka uygulamanın yolu, farklı durum değeri veya ikinci kullanım "Yanlış uygulama dönüşü" hatası verir. Kabul edilen adres `resume` ile uygulamanın web katmanına yüklenir. Kodun takası keycloak-js içinde PKCE ile yapılır.
