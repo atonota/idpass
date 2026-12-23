@@ -1,0 +1,90 @@
+{
+ "doctype": "DocType",
+ "module": "Idpass Cloud",
+ "name": "Idpass Price Quote",
+ "engine": "InnoDB",
+ "autoname": "prompt",
+ "field_order": [
+  "organization",
+  "currency",
+  "usage_cents",
+  "branding_cents",
+  "connection_cents",
+  "total_cents",
+  "issued_at",
+  "expires_at",
+  "signature"
+ ],
+ "fields": [
+  {
+   "fieldname": "organization",
+   "label": "Organization",
+   "fieldtype": "Link",
+   "reqd": 1,
+   "options": "Idpass Organization"
+  },
+  {
+   "fieldname": "currency",
+   "label": "Currency",
+   "fieldtype": "Data",
+   "reqd": 1
+  },
+  {
+   "fieldname": "usage_cents",
+   "label": "Usage Cents",
+   "fieldtype": "Long Int",
+   "reqd": 1,
+   "non_negative": 1,
+   "default": "0"
+  },
+  {
+   "fieldname": "branding_cents",
+   "label": "Branding Cents",
+   "fieldtype": "Long Int",
+   "reqd": 1,
+   "non_negative": 1,
+   "default": "0"
+  },
+  {
+   "fieldname": "connection_cents",
+   "label": "Connection Cents",
+   "fieldtype": "Long Int",
+   "reqd": 1,
+   "non_negative": 1,
+   "default": "0"
+  },
+  {
+   "fieldname": "total_cents",
+   "label": "Total Cents",
+   "fieldtype": "Long Int",
+   "reqd": 1,
+   "non_negative": 1,
+   "default": "0"
+  },
+  {
+   "fieldname": "issued_at",
+   "label": "Issued At",
+   "fieldtype": "Data",
+   "reqd": 1
+  },
+  {
+   "fieldname": "expires_at",
+   "label": "Expires At",
+   "fieldtype": "Data",
+   "reqd": 1
+  },
+  {
+   "fieldname": "signature",
+   "label": "Signature",
+   "fieldtype": "Data",
+   "reqd": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "create": 1
+  }
+ ]
+}
