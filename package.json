@@ -6,7 +6,8 @@
   "scripts": {
     "test": "node --test tests/*.test.mjs",
     "trial:cluster": "node cluster.mjs",
-    "trial:failover": "node failover.mjs"
+    "trial:failover": "node failover.mjs",
+    "trial:restore": "node restore.mjs"
   },
   "peerDependencies": {
     "keycloak-js": ">=26 <27"
@@ -28,6 +29,7 @@
     "./servers": "./servers.mjs",
     "./cluster": "./cluster.mjs",
     "./failover": "./failover.mjs",
+    "./restore": "./restore.mjs",
     "./timings": "./timings.mjs",
     "./desktop": "./desktop.mjs",
     "./outages": "./outages.mjs",

@@ -7,7 +7,8 @@ export class TrialResources {
 
   constructor(runtime) { this.#runtime = runtime }
 
-  async create(args, options) {
+  // `beforeStart(id)` runs after the container exists and before it starts, for example to copy a file in.
+  async create(args, {beforeStart, ...options} = {}) {
     const network = args[0] === 'network' && args[1] === 'create'
     if (network && this.#network) throw new Error('Deneme ağı zaten açık')
     if (!network && (args[0] !== 'run' || !args.includes('--name') || !this.#network)) {
@@ -20,6 +21,7 @@ export class TrialResources {
     if (network) this.#network = id
     else {
       this.#containers.set(args[args.indexOf('--name') + 1], id)
+      if (beforeStart) await beforeStart(id)
       await this.#runtime.exec(['start', id])
     }
   }
