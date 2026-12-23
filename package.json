@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "test": "node --test tests/*.test.mjs",
-    "trial:cluster": "node cluster.mjs"
+    "trial:cluster": "node cluster.mjs",
+    "trial:failover": "node failover.mjs"
   },
   "peerDependencies": {
     "keycloak-js": ">=26 <27"
@@ -25,6 +26,7 @@
     "./history": "./history.mjs",
     "./devices": "./devices.mjs",
     "./servers": "./servers.mjs",
-    "./cluster": "./cluster.mjs"
+    "./cluster": "./cluster.mjs",
+    "./failover": "./failover.mjs"
   }
 }

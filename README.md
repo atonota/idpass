@@ -752,3 +752,25 @@ npm run trial:cluster
 Küme adları farklıysa iki ayrı küme oluşur. Bu durum başarılı sayılmaz.
 Veritabanı parolası her denemede yeniden üretilir. Parola komut satırına ve kayıtlara yazılmaz.
 Komut yalnız yerel Docker ile çalışır. Canlı sunucu ayarlarını değiştirmez.
+## Sunucu kaybında oturumu sınama
+
+`failover.mjs` iki Keycloak sunucusunu aynı yerel kümeye bağlar. İki sunucu tek veritabanını kullanır.
+İki sunucu aynı genel adresi kullanır. Bu düzen bir yük dengeleyicinin arkasındaki kümeye benzer.
+
+Önce imajı bu depodaki `Dockerfile` ile kurun. Sonra denemeyi çalıştırın:
+
+```sh
+docker build -t idpass-keycloak:trial .
+npm run trial:failover
+```
+
+1. Deneme yalnız bu iş için ayrı bir ağ ve veritabanı açar.
+2. Deneme bir deneme kullanıcısı açar. Parola yalnız bellekte durur.
+3. Deneme ilk sunucuda tek oturum açar. Bu sunucu sonuçta `home` olarak yazılır.
+4. Deneme yalnız bu sunucuyu durdurur.
+5. Aynı tarayıcı korunan sayfayı öteki sunucuda yeniden açar. Sayfa parola sormadan açılmalıdır.
+6. Oturum bilgisi taşımayan yeni bir tarayıcı aynı sayfayı açar. Bu tarayıcıdan giriş istenmelidir.
+7. Deneme en sonda açtığı kapları ve ağı siler.
+
+Sonuçta yalnız sunucu adları ve durumlar yazılır. Parola, çerez ve anahtar yazılmaz.
+Komut yalnız yerel Docker ile çalışır. Canlı sunucuya bağlanmaz.
