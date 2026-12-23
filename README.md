@@ -79,3 +79,23 @@ Giriş ve kayıtta dil seçmek için kurucu seçeneklerine `locale: 'tr-TR'` vey
 Görünüm yalnız `status` ve `authenticated` değerlerini alır. Kişiyi eşleştirmek için `auth.identity` değerini okuyun. Bu değer yalnız sağlayıcı adresini (`issuer`) ve kalıcı kullanıcı numarasını (`subject`) taşır. Uygulama yetkisini sunucuda ayrıca denetleyin.
 
 Çıkış yalnız bu cihazın oturumunu kapatır. `auth.logout()` önce yerel oturumu geçersiz kılar. Sonra Keycloak çıkışını kayıtlı dönüş adresiyle tamamlar. Korunan sayfayı `new ProtectedPage(auth, yukle)` ile açın. Oturum kapanınca sayfa içeriği silinir. Eski oturumla gelen geç yanıt gösterilmez.
+
+## Silme talebini geri alma
+
+Kullanıcı hesap silme talebini süre bitmeden geri alabilir.
+Son iptal anını Keycloak tutar. Bu değer `idpassDeletionCancelBefore` alanındadır.
+Bu alanı yalnız yönetici ya da silme işi yazar. Kullanıcı alanı değiştiremez.
+
+```js
+import { Idpass, AccountDeletion } from './headless.mjs'
+const deletion = new AccountDeletion(auth, adapter)
+await deletion.status()   // bekleyen talep ve son iptal anı, talep yoksa null
+await deletion.cancel()   // { status: 'cancelled', requestedAt, cancelledAt }
+```
+
+İstemci yalnız bekleyen talebi geri alır. Talep yoksa hata verir ve Keycloak'a yazmaz.
+Son iptal anı okunamazsa istemci iptal yapmaz.
+Süre dolduysa istemci "İptal süresi doldu" hatası verir. Talep olduğu gibi kalır.
+İstemci iptalden sonra hesabı Keycloak'tan yeniden okur. Talep silinmişse iptali doğrular.
+Hesap silindiyse oturum yenilenemez. İstemci yeni giriş ya da kayıt başlatmaz. Hesap kendiliğinden geri gelmez.
+Silme işi süre dolunca talebi sunucuda ayrıca denetlemelidir.

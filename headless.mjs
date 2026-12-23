@@ -1,3 +1,5 @@
+export {AccountDeletion} from './deletion.mjs'
+
 // The caller owns a dedicated Keycloak adapter. Secrets never enter the view model.
 export class Idpass {
   #client
