@@ -23,6 +23,7 @@ const auth = new Idpass(adapter, {returnTo:'http://localhost:5173/', navigate: n
 const unsubscribe = auth.subscribe(state => console.log(state.status))
 await auth.start()
 // auth.login(), auth.register(), auth.resetPassword(), auth.account(), auth.refresh(), auth.logout()
+// auth.login(), auth.register(), auth.switchAccount(), auth.resetPassword(), auth.refresh(), auth.logout()
 // Korunan her işlemden önce: await auth.authorize()
 // unsubscribe(), auth.close()
 ```
@@ -89,6 +90,14 @@ Keycloak hatalı girişleri her hesap için ayrı sayar. Eşikler `keycloak.json
 - Bekleme bitince doğru parolayla giriş yapılır.
 - Kısıtlama yalnız o hesabı etkiler. Öteki hesaplar giriş yapar.
 - Hesap kalıcı olarak kapanmaz.
+## Hesap değiştirme
+
+Kullanıcı başka bir hesaba geçmek isterse `auth.switchAccount()` çağırın.
+İstemci kullanıcıyı Keycloak'ın hesap seçme ekranına gönderir.
+Hesabı Keycloak seçtirir. İstemci parola almaz.
+Kullanıcı bir hesap seçerse oturum o hesapla sürer.
+Kullanıcı seçimi iptal ederse çağrı "Hesap seçilmedi" hatası verir.
+Bu durumda eski oturum sürer. Eski hesap yeni seçim sayılmaz.
 
 ## Parola sıfırlama
 
