@@ -1,3 +1,4 @@
+import {accountOrigin} from './account-origin.mjs'
 export {AccountDeletion} from './deletion.mjs'
 // The host gave no way to send the browser to Keycloak.
 export class RedirectUnavailable extends Error {
@@ -1327,8 +1328,9 @@ export class KeycloakUsers {
   }
 
   #url(subject) {
+    if (!subject || subject === "." || subject === "..") throw new Error("Geçersiz kişi")
     const client = this.#client
-    const base = typeof client.authServerUrl === 'string' ? client.authServerUrl.replace(/\/+$/, '') : ''
+    const base = accountOrigin(client)
     if (!base || typeof client.realm !== 'string' || !client.realm ||
         typeof client.token !== 'string' || !client.token) throw new Error('Giriş gerekli')
     return base + '/admin/realms/' + encodeURIComponent(client.realm) + '/users/' + encodeURIComponent(subject)
@@ -1339,7 +1341,7 @@ export class KeycloakUsers {
     const headers = {Authorization: 'Bearer ' + this.#client.token, Accept: 'application/json'}
     if (body !== undefined) headers['Content-Type'] = 'application/json'
     const response = await this.#fetch(this.#url(subject), {
-      method, headers, credentials: 'omit',
+      method, headers, credentials: 'omit', redirect: 'error',
       ...(body === undefined ? {} : {body: JSON.stringify(body)}),
     })
     if (response?.status === 403 || response?.status === 401) throw new Error('Kimlik sağlayıcı izin vermedi')
@@ -1356,10 +1358,10 @@ export class KeycloakUsers {
     return user
   }
 
-  // Sends the full record back so Keycloak keeps every other field. Reads it again to confirm.
+  // Send only the changed flag to avoid overwriting concurrent profile edits. Reads it again to confirm.
   async disable(subject) {
     const user = await this.#read(subject)
-    if (user.enabled) await this.#request(subject, 'PUT', {...user, enabled: false})
+    if (user.enabled) await this.#request(subject, 'PUT', {enabled: false})
     if ((await this.#read(subject)).enabled !== false) throw new Error('Hesap dondurulamadı')
   }
 }
@@ -1383,7 +1385,7 @@ export class KeycloakAccount {
 
   #url() {
     const client = this.#client
-    const base = typeof client.authServerUrl === 'string' ? client.authServerUrl.replace(/\/+$/, '') : ''
+    const base = accountOrigin(client)
     if (!base || typeof client.realm !== 'string' || !client.realm ||
         typeof client.token !== 'string' || !client.token) throw new Error('Giriş gerekli')
     return base + '/realms/' + encodeURIComponent(client.realm) + '/account'
@@ -1394,7 +1396,7 @@ export class KeycloakAccount {
     const headers = {Authorization: 'Bearer ' + this.#client.token, Accept: 'application/json'}
     if (body !== undefined) headers['Content-Type'] = 'application/json'
     const response = await this.#fetch(this.#url(), {
-      method, headers, credentials: 'omit',
+      method, headers, credentials: 'omit', redirect: 'error',
       ...(body === undefined ? {} : {body: JSON.stringify(body)}),
     })
     if (response?.status === 401 || response?.status === 403) throw new Error('Kimlik sağlayıcı izin vermedi')
@@ -1450,7 +1452,7 @@ export class RemoteSessions {
 
   #url(path) {
     const client = this.#client
-    const base = typeof client.authServerUrl === 'string' ? client.authServerUrl.replace(/\/+$/, '') : ''
+    const base = accountOrigin(client)
     if (!base || typeof client.realm !== 'string' || !client.realm ||
         typeof client.token !== 'string' || !client.token) throw new Error('Giriş gerekli')
     return base + '/realms/' + encodeURIComponent(client.realm) + '/account/sessions' + path
@@ -1463,7 +1465,7 @@ export class RemoteSessions {
       const response = await this.#fetch(url, {
         method,
         headers: {Authorization: 'Bearer ' + this.#client.token, Accept: 'application/json'},
-        credentials: 'omit',
+        credentials: 'omit', redirect: 'error',
       })
       if (!response?.ok) throw new Error()
       return method === 'GET' ? await response.json() : undefined
@@ -1537,7 +1539,7 @@ export class AccountSessions {
   async devices() {
     const client = this.#client
     if (!this.#fetch) throw new Error('İstek işlevi bulunamadı')
-    const base = typeof client.authServerUrl === 'string' ? client.authServerUrl.replace(/\/+$/, '') : ''
+    const base = accountOrigin(client)
     if (!base || typeof client.realm !== 'string' || !client.realm ||
         typeof client.token !== 'string' || !client.token) throw new Error('Giriş gerekli')
     let body
@@ -1545,7 +1547,7 @@ export class AccountSessions {
       const response = await this.#fetch(base + '/realms/' + encodeURIComponent(client.realm) + '/account/sessions/devices', {
         method: 'GET',
         headers: {Authorization: 'Bearer ' + client.token, Accept: 'application/json'},
-        credentials: 'omit',
+        credentials: 'omit', redirect: 'error',
       })
       if (!response?.ok) throw new Error()
       body = await response.json()

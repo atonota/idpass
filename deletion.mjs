@@ -1,3 +1,4 @@
+import {accountOrigin} from './account-origin.mjs'
 // Cancels the signed-in person's own account deletion request while Keycloak still allows it.
 // Keycloak owns the account, the request and the cancellation deadline. Nothing here keeps a copy.
 
@@ -82,7 +83,7 @@ export class AccountDeletion {
 
   #url() {
     const client = this.#client
-    const base = typeof client?.authServerUrl === 'string' ? client.authServerUrl.replace(/\/+$/, '') : ''
+    const base = accountOrigin(client)
     if (!base || typeof client.realm !== 'string' || !client.realm ||
         typeof client.token !== 'string' || !client.token) throw new Error('Giriş gerekli')
     return base + '/realms/' + encodeURIComponent(client.realm) + '/account'
@@ -96,7 +97,7 @@ export class AccountDeletion {
     if (body !== undefined) headers['Content-Type'] = 'application/json'
     let response
     try {
-      response = await this.#fetch(url, {method, headers, credentials: 'omit',
+      response = await this.#fetch(url, {method, headers, credentials: 'omit', redirect: 'error',
         ...(body === undefined ? {} : {body: JSON.stringify(body)})})
     } catch {
       throw new Error('Kimlik sağlayıcı yanıt vermedi')

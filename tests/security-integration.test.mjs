@@ -61,3 +61,24 @@ test('A failed notification never advances the cursor past unsent events', async
   await assert.rejects(notifier.drain(source))
   assert.equal(await notifier.drain(source), 101)
 })
+
+test('Device and account requests keep credentials on a trusted origin', async () => {
+  const {KeycloakUsers, AccountSessions} = await import('../headless.mjs')
+  let calls = 0
+  const request = async () => { calls++; throw new Error('network') }
+  for (const url of ['http://id.example.test', 'https://name@id.example.test', 'https://id.example.test/?q']) {
+    const client = {authServerUrl: url, realm: 'r', token: 't'}
+    await assert.rejects(new KeycloakUsers(client, request).disable('subject'))
+    await assert.rejects(new AccountSessions(client, request).devices())
+  }
+  assert.equal(calls, 0)
+  const client = {authServerUrl: 'https://id.example.test', realm: 'r', token: 't'}
+  const seen = []
+  const users = new KeycloakUsers(client, async (url, init) => {
+    seen.push(init)
+    return {ok: true, status: 200, json: async () => ({id: 's', enabled: seen.length === 1, email: 'a@example.test'})}
+  })
+  await users.disable('s')
+  assert.deepEqual(JSON.parse(seen[1].body), {enabled: false})
+  for (const init of seen) assert.equal(init.redirect, 'error')
+})
