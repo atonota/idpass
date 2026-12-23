@@ -787,3 +787,17 @@ npm run trial:failover
 
 Sonuçta yalnız sunucu adları ve durumlar yazılır. Parola, çerez ve anahtar yazılmaz.
 Komut yalnız yerel Docker ile çalışır. Canlı sunucuya bağlanmaz.
+## Giriş süresinin ölçülmesi
+
+İstemci her girişin süresini ölçebilir. Süre girişin başlamasıyla uygulamaya dönüş arasındadır.
+
+1. `const timings = new LoginTimings({target: 500})` ile bir kayıt açın. Hedef süre milisaniyedir.
+2. Kaydı istemciye `timings` seçeneğiyle verin.
+3. Bekleme sınırını `loginTimeout` seçeneğiyle milisaniye olarak verin.
+4. Raporu `timings.report()` ile alın.
+
+Her giriş üç sonuçtan birini alır: `success`, `failure` ya da `timeout`. Keycloak sınırdan sonra yanıt verirse sonuç `timeout` olur. Bu durumda istemci oturum açmaz. Geç gelen oturum anahtarını da siler. Kullanıcı "Giriş hizmeti şu anda yanıt vermiyor" uyarısını görür.
+
+Kullanıcı Keycloak sayfasına gidip dönerse süre yine ölçülür. Başlangıç zamanı giderken saklama alanına yazılır. Dönüşte bu zaman okunur ve silinir. Kayıt yalnız sonucu ve süreyi tutar. Hesap, adres ve oturum anahtarı kayda girmez.
+
+Rapordaki `withinTarget` değeri hedef sürede biten başarılı girişlerin sayısıdır. `targetRate` değeri bu sayının bütün girişlere oranıdır. Örneğin yüz girişin doksan beşi hedefte biterse oran 0.95 olur. Yük denemesini yalnız yerel ortamda yapın. Canlı hizmete yük göndermeyin.

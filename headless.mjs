@@ -1,4 +1,6 @@
 import {accountOrigin} from './account-origin.mjs'
+import {LoginTimings} from './timings.mjs'
+export {LoginTimings}
 // Keycloak's required action that registers a passkey. The private key stays on the user's device.
 const PASSKEY_TYPE = 'webauthn-passwordless'
 const PASSKEY_ACTION = 'webauthn-register-passwordless'
@@ -603,10 +605,15 @@ export class Idpass {
   #messages
   #errorCode
   #identityProviders
+  #timings
+  #loginTimeout
+  #measuredLogin
+  static #loginStartKey = 'idpass:login-started'
+
   #servers
   #restoreServer
 
-  constructor(client, {returnTo, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, clock, verificationCooldown = 60, identityProviders, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin'}) {
+  constructor(client, {returnTo, timings, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, clock, verificationCooldown = 60, identityProviders, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin'}) {
     if (theme !== undefined || tokens !== undefined) {
       throw new TypeError('Tema yapılandırması durumdan ayrı verilmelidir')
     }
@@ -648,6 +655,13 @@ export class Idpass {
     if (identityProviders !== undefined && typeof identityProviders !== 'function') {
       throw new TypeError('Geçersiz sağlayıcı kaynağı')
     }
+    if (timings !== undefined && !(timings instanceof LoginTimings)) throw new TypeError('Geçersiz süre kaydı')
+    // Milliseconds Keycloak has to answer a sign-in. A later answer is a timeout, never a success.
+    if (loginTimeout !== undefined && !(Number.isFinite(loginTimeout) && loginTimeout > 0)) {
+      throw new TypeError('Geçersiz giriş süresi')
+    }
+    this.#timings = timings
+    this.#loginTimeout = loginTimeout
     this.#disclosure = new Disclosure(scopes)
     if (app !== undefined) this.#app = Idpass.#mobileApp(app, home)
     // A new application on the same adapter, for example after a reopen, replaces the old one.
@@ -1166,6 +1180,7 @@ export class Idpass {
       }
       this.#listen()
       this.#settle('guest')
+      this.#timeReturn()
       await this.#finishPasskey()
       this.#resume()
       return this.state
@@ -1419,16 +1434,89 @@ export class Idpass {
     if (!this.#closed && this.#waiting()) return Promise.reject(new Error('Yeniden denemeden önce bekleyin'))
     const missing = this.#redirect('login')
     if (missing) return missing
-    return this.#run('login', async () => {
-      this.#remember(args[0]?.returnPath)
+    let started, timedOut
+    const promise = this.#run('login', async () => {
       this.#expectedProvider = undefined
       this.#brokeredProvider = undefined
       this.#rememberProvider()
-      await this.#onReadyServer(() => this.#app ? this.#openMobile('login') : this.#client.login(this.#entryOptions()))
+      this.#remember(args[0]?.returnPath)
+      await this.#onReadyServer(async () => {
+        if (this.#app) return this.#openMobile('login')
+        started = this.#markLoginStart()
+        await this.#limitLogin(() => this.#client.login(this.#entryOptions()), () => { timedOut = this.#clock.now() })
+      })
       if (this.#client.authenticated) this.#reauth = false
     }, state => {
       if (state.authenticated) this.#resume()
     })
+    // A repeated call joins the running sign-in and gets the same promise. It is measured once.
+    if (this.#measuredLogin?.run === promise) return this.#measuredLogin.result
+    const result = promise.then(state => {
+      this.#timeLogin(started, state.authenticated ? 'success' : 'failure')
+      return state
+    }, reason => {
+      this.#timeLogin(started, timedOut === undefined ? 'failure' : 'timeout', timedOut)
+      throw reason
+    })
+    this.#measuredLogin = {run: promise, result}
+    return result
+  }
+
+  // The start time survives the redirect to Keycloak. Only a number is stored, never account data.
+  #markLoginStart() {
+    const now = this.#clock.now()
+    if (this.#timings) {
+      try { this.#storage?.setItem(Idpass.#loginStartKey, String(now)) } catch {}
+    }
+    return now
+  }
+
+  #takeLoginStart() {
+    try {
+      const value = this.#storage?.getItem(Idpass.#loginStartKey)
+      if (value === null || value === undefined) return undefined
+      this.#storage.removeItem(Idpass.#loginStartKey)
+      const started = Number(value)
+      return Number.isFinite(started) && started <= this.#clock.now() ? started : undefined
+    } catch { return undefined }
+  }
+
+  #limitLogin(call, onTimeout) {
+    if (this.#loginTimeout === undefined) return call()
+    let timer
+    const limit = new Promise((_, reject) => {
+      timer = this.#clock.setTimeout(() => {
+        onTimeout()
+        reject({error: 'temporarily_unavailable'})
+      }, this.#loginTimeout)
+    })
+    let work, late = false
+    try { work = Promise.resolve(call()) } catch (reason) { work = Promise.reject(reason) }
+    limit.catch(() => { late = true })
+    // A late answer must not open a session. The token it brings is dropped.
+    work.then(() => {
+      if (late && !this.#closed && !this.#pending && this.state.status === 'error') this.#dropToken()
+    }, () => {})
+    return Promise.race([work, limit]).finally(() => this.#clock.clearTimeout(timer))
+  }
+
+  // Sign-in finished on this page, for example in a popup or a test adapter.
+  // A timeout is measured at the moment the app gave up, not when a late answer arrives.
+  #timeLogin(started, outcome, ended = this.#clock.now()) {
+    if (!this.#timings || started === undefined) return
+    this.#takeLoginStart()
+    this.#timings.record(outcome, Math.max(0, ended - started))
+  }
+
+  // Sign-in returned through the redirect. The start time was stored before leaving.
+  #timeReturn() {
+    if (!this.#timings) return
+    const started = this.#takeLoginStart()
+    if (started === undefined) return
+    const ms = this.#clock.now() - started
+    const outcome = this.#loginTimeout !== undefined && ms > this.#loginTimeout ? 'timeout'
+      : this.state.authenticated ? 'success' : 'failure'
+    this.#timings.record(outcome, ms)
   }
 
   // Keycloak shows its own account chooser. Only a newly issued token counts as a new choice.

@@ -27,6 +27,7 @@
     "./devices": "./devices.mjs",
     "./servers": "./servers.mjs",
     "./cluster": "./cluster.mjs",
-    "./failover": "./failover.mjs"
+    "./failover": "./failover.mjs",
+    "./timings": "./timings.mjs"
   }
 }
