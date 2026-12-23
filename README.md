@@ -64,6 +64,9 @@ Keycloak hatalı girişleri her hesap için ayrı sayar. Eşikler `keycloak.json
 İstemci e-posta ya da parola almaz; kullanıcıyı Keycloak `forgot-credentials` akışına (`login-reset-password.ftl`) yönlendirir.
 Keycloak kayıtlı ve kayıtsız adres başvurularına aynı yansız yanıtı gösterir.
 Süreli sıfırlama bağlantısı (15 dakika) yalnız kayıtlı adrese gönderilir. E-posta ile parola gönderilmez.
+Bağlantı tek kullanımlıktır. Kullanıcı yeni parolayı kaydedince Keycloak bağlantıyı geçersiz kılar.
+Aynı bağlantı yeniden açılırsa Keycloak `expiredActionMessage` iletisini gösterir. Eski parola da artık çalışmaz.
+E-posta bağlantının yalnız bir kez kullanılabileceğini söyler (`atResetOnce`).
 
 ## Yerel deneme
 
