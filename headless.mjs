@@ -980,6 +980,7 @@ export class Idpass {
   #sessionStore
   #onSessionStore
   #unknownSession = null
+  #outageVersion = 0
   #refreshingDepth = 0
   #refreshHookFired = false
 
@@ -1527,7 +1528,8 @@ export class Idpass {
     this.#unknownSession = null
     const identity = this.#verified()
     if (pendingUnknown && identity &&
-        (identity.issuer !== pendingUnknown.issuer || identity.subject !== pendingUnknown.subject)) {
+        (identity.issuer !== pendingUnknown.issuer || identity.subject !== pendingUnknown.subject ||
+          (pendingUnknown.sessionId !== null && pendingUnknown.sessionId !== this.#client.tokenParsed?.sid))) {
       this.#reauth = true
       this.#identity = null
       this.#sessionId = null
@@ -1869,6 +1871,7 @@ export class Idpass {
   }
 
   #markStoreUnavailable() {
+    this.#outageVersion++
     if (this.#closed || this.#signedOut || this.#reauth) return
     if (this.#state.status === 'offline' || this.#state.status === 'reconnecting') return
     const expected = (this.#state.authenticated ||
@@ -1880,11 +1883,22 @@ export class Idpass {
     this.#pauseForOutage(expected)
   }
 
-  async #callUpdateToken(minValidity) {
+  #recordRefresh(outcome) {
+    // Metrics cannot change a login decision.
+    try { this.#refreshRate?.record(outcome, this.#clock.now()) } catch {}
+  }
+
+  async #callUpdateToken(minValidity, measure = false) {
+    const version = this.#outageVersion
+    let attempted = false
     this.#refreshingDepth++
     this.#refreshHookFired = false
     try {
-      const result = await this.#onReadyServer(() => this.#client.updateToken(minValidity))
+      const result = await this.#onReadyServer(() => {
+        attempted = true
+        return this.#client.updateToken(minValidity)
+      })
+      if (version !== this.#outageVersion || (this.#unknownSession && result !== true)) throw new SessionStoreUnavailable()
       if (result && typeof result === 'object' && (result.status === 'unknown' || result.verified === false)) {
         throw new SessionStoreUnavailable()
       }
@@ -1892,7 +1906,11 @@ export class Idpass {
         this.#refreshHookFired = false
         throw new Error('invalid_grant')
       }
+      if (measure && result === true) this.#recordRefresh('success')
       return result
+    } catch (error) {
+      if (measure && attempted) this.#recordRefresh('failure')
+      throw error
     } finally {
       this.#refreshingDepth--
       this.#refreshHookFired = false
@@ -2018,20 +2036,7 @@ export class Idpass {
     if (['offline', 'reconnecting'].includes(this.#state.status)) return Promise.reject(new Error('Bağlantı bekleniyor'))
     if (this.#reauth) return Promise.reject(new Error('Yeniden giriş gerekli'))
     const requiredValidity = this.#unknownSession !== null ? -1 : minValidity
-    return this.#run(action, () => this.#measureRefresh(action, () => this.#callUpdateToken(requiredValidity)))
-  }
-
-  // Only a request that reached Keycloak is counted. A refused or waiting call is not a refresh.
-  async #measureRefresh(action, call) {
-    if (!this.#refreshRate || !['refresh', 'authorize'].includes(action)) return call()
-    try {
-      const result = await call()
-      this.#refreshRate.record('success', this.#clock.now())
-      return result
-    } catch (reason) {
-      this.#refreshRate.record('failure', this.#clock.now())
-      throw reason
-    }
+    return this.#run(action, () => this.#callUpdateToken(requiredValidity, true))
   }
 
   // Fails before any state change when neither the adapter nor the host can redirect.
