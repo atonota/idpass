@@ -647,6 +647,18 @@ Keycloak aynı bildirimi yeniden gönderebilir. Dinleyici yine tek olay alır.
 Olay yalnız `type`, `issuer`, `subject` ve `session` değerlerini taşır. Belirteç olaya girmez.
 Aktarıcı uygulamanın oturum deposuna yazmaz. Oturumu dinleyicide uygulama kendisi kapatır.
 
+Aktarıcı her bildirimin sonucunu uygulama ve oturumla birlikte saklar.
+Dinleyici işini bitirince uygulama yanıt vermiş sayılır.
+Aktarıcı her uygulamanın yanıtını en çok `answerTimeout` milisaniye bekler. Varsayılan süre 10000'dir.
+Bir uygulama bu sürede yanıt vermezse `receive` "Çıkış bildirimine yanıt bekleniyor" hatası verir.
+Bu durumda Keycloak'a başarılı yanıt dönmeyin. Çıkış henüz tamamlanmadı.
+Yanıt vermeyen uygulamaları `relay.pending()` listeler.
+Yanıt veren uygulamaları `relay.completed()` listeler.
+Bütün sonuçları `relay.deliveries()` listeler.
+Her kayıt `clientId`, `subject`, `session` ve `status` değerlerini taşır.
+`status` değeri `pending`, `completed` veya `failed` olur.
+Yanıtsız uygulama, yanıt verene kadar tamamlananlar listesine girmez.
+
 Uygulama olayı tarayıcıya iletebilir. Bu durumda olayı `auth.receive(olay)` ile verin.
 İstemci olayı yalnız kendi oturumuna aitse uygular.
 Oturumu olaydaki `session` değeri belirler. Bu değer belirteçteki `sid` değeridir.
