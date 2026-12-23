@@ -259,3 +259,16 @@ test('yerel parolası kalan hesapta kurum alanı bağlantıdan önce silinir', a
   const write = calls.findIndex(call => call.startsWith('PUT '))
   assert.ok(write >= 0 && write < calls.findIndex(call => call.startsWith('DELETE ')))
 })
+
+test('bağlantı kaldırılırken değişen son giriş alanını yeniden denetler', async () => {
+  const {users, add, directory} = sandbox()
+  add('u1', {tenant: B, credentials: [{}], links: [{identityProvider: 'kurum-a-saml', userId: 'same'}]})
+  const user = users.get('u1')
+  let links = user.links
+  Object.defineProperty(user, 'links', {
+    get: () => links,
+    set(value) { links = value; user.attributes.idp_tenant = [A] },
+  })
+  await directory.close({provider: 'kurum-a-saml', subject: 'same', organization: A})
+  assert.equal(user.attributes.idp_tenant, undefined)
+})

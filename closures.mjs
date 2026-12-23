@@ -107,6 +107,20 @@ export class KeycloakClosureDirectory {
     return '/users/' + encodeURIComponent(id)
   }
 
+  async #clearTenant(path, user, organization) {
+    const latest = await this.#json(path)
+    if (latest?.id !== user.id) throw new Error('Geçersiz kullanıcı yanıtı')
+    const current = latest.attributes?.idp_tenant
+    if (Array.isArray(current) && current.length === 1 && current[0] === organization) {
+      const {idp_tenant: _, ...attributes} = latest.attributes
+      await this.#call('PUT', path, {body: {attributes}})
+      const saved = await this.#json(path)
+      if (saved?.id !== user.id || saved.attributes?.idp_tenant?.includes(organization)) {
+        throw new Error('Kurum alanı silinemedi')
+      }
+    }
+  }
+
   // Returns 'closed', 'unlinked' or 'not-found'. An account of another organization counts as not found.
   // An account that also has its own sign-in (password, passkey) is the person's independent account:
   // only the organization link is removed, so its own sign-in and sessions stay.
@@ -143,24 +157,13 @@ export class KeycloakClosureDirectory {
       if (!Array.isArray(credentials)) throw new Error('Geçersiz kullanıcı yanıtı')
       if (credentials.length > 0 || others.length > 0) {
         // Keep the fixed link discoverable for retries until its stale tenant is gone.
-        if (fixed !== undefined && named) {
-          const latest = await this.#json(path)
-          if (latest?.id !== user.id) throw new Error('Geçersiz kullanıcı yanıtı')
-          const current = latest.attributes?.idp_tenant
-          if (Array.isArray(current) && current.length === 1 && current[0] === organization) {
-            const {idp_tenant: _, ...attributes} = latest.attributes
-            await this.#call('PUT', path, {body: {attributes}})
-            const saved = await this.#json(path)
-            if (saved?.id !== user.id || saved.attributes?.idp_tenant?.includes(organization)) {
-              throw new Error('Kurum alanı silinemedi')
-            }
-          }
-        }
+        if (fixed !== undefined) await this.#clearTenant(path, user, organization)
         await this.#call('DELETE', path + '/federated-identity/' + encodeURIComponent(provider))
         const after = await this.#json(path + '/federated-identity')
         if (!Array.isArray(after) || after.some(link => link?.identityProvider === provider)) {
           throw new Error('Kurum bağlantısı kaldırılamadı')
         }
+        if (fixed !== undefined) await this.#clearTenant(path, user, organization)
         result = 'unlinked'
         continue
       }
