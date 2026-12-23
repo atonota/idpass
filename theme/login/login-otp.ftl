@@ -3,6 +3,9 @@
   Difference: the code field is written here instead of field.input (ID-65).
   The field keeps type="text", so a leading zero stays. The length comes from otpDigits in theme.properties.
   identity-form.js reads a pasted code as one value and stops a short or empty code before sending.
+  Differences (ID-62):
+  1. Each OTP device choice is a real <button type="button"> reachable in natural Tab order.
+  2. Empty OTP submission keeps focus on the OTP input instead of dropping to document.body.
 -->
 <#import "template.ftl" as layout>
 <#import "field.ftl" as field>
@@ -13,21 +16,24 @@
     <#if section="header">
         ${msg("doLogIn")}
     <#elseif section="form">
-        <form id="kc-otp-login-form" class="${properties.kcFormClass!}" onsubmit="login.disabled = true; return true;" action="${url.loginAction}" method="post" data-at-required="otp" data-at-empty-otp="${msg("missingTotpMessage")}" data-at-short-otp="${msg("atShortOtp", properties.otpDigits)}">
+        <form id="kc-otp-login-form" class="${properties.kcFormClass!}" action="${url.loginAction}" method="post" data-at-required="otp" data-at-empty-otp="${msg("missingTotpMessage")}" data-at-short-otp="${msg("atShortOtp", properties.otpDigits)}">
             <input id="selectedCredentialId" type="hidden" name="selectedCredentialId" value="${otpLogin.selectedCredentialId!''}">
             <#if otpLogin.userOtpCredentials?size gt 1>
                 <div class="${properties.kcFormGroupClass!}">
                     <div class="${properties.kcInputWrapperClass!}">
                         <#list otpLogin.userOtpCredentials as otpCredential>
-                            <div id="kc-otp-credential-${otpCredential?index}" class="${properties.kcLoginOTPListClass!}"
-                                    onclick="toggleOTP(${otpCredential?index}, '${otpCredential.id}')">
+                            <#assign isSelected = (otpCredential.id == (otpLogin.selectedCredentialId!''))>
+                            <button type="button" id="kc-otp-credential-${otpCredential?index}"
+                                    class="${properties.kcLoginOTPListClass!}<#if isSelected> ${properties.kcLoginOTPListSelectedClass!}</#if>"
+                                    data-otp-credential-id="${otpCredential.id}"
+                                    aria-pressed="${isSelected?c}">
                                 <span class="${properties.kcLoginOTPListItemHeaderClass!}">
                                     <span class="${properties.kcLoginOTPListItemIconBodyClass!}">
                                       <i class="${properties.kcLoginOTPListItemIconClass!}" aria-hidden="true"></i>
                                     </span>
                                     <span class="${properties.kcLoginOTPListItemTitleClass!}">${otpCredential.userLabel}</span>
                                 </span>
-                            </div>
+                            </button>
                         </#list>
                     </div>
                 </div>
@@ -43,16 +49,22 @@
 
             <@buttons.loginButton />
         </form>
-        <script>
+        <script type="module">
             <#outputformat "JavaScript">
-            function toggleOTP(index, value) {
-                // select the clicked OTP credential
-                document.getElementById("selectedCredentialId").value = value;
-                // remove selected class from all OTP credentials
-                Array.from(document.getElementsByClassName(${properties.kcLoginOTPListSelectedClass!?c})).map(i => i.classList.remove(${properties.kcLoginOTPListSelectedClass!?c}));
-                // add selected class to the clicked OTP credential
-                document.getElementById("kc-otp-credential-" + index).classList.add(${properties.kcLoginOTPListSelectedClass!?c});
-            }
+            const selectedClass = ${properties.kcLoginOTPListSelectedClass!?c};
+            const hiddenInput = document.getElementById("selectedCredentialId");
+            const tiles = document.querySelectorAll("[data-otp-credential-id]");
+            tiles.forEach((tile) => {
+                tile.addEventListener("click", () => {
+                    if (hiddenInput) hiddenInput.value = tile.dataset.otpCredentialId || "";
+                    tiles.forEach((item) => {
+                        if (selectedClass) item.classList.remove(selectedClass);
+                        item.setAttribute("aria-pressed", "false");
+                    });
+                    if (selectedClass) tile.classList.add(selectedClass);
+                    tile.setAttribute("aria-pressed", "true");
+                });
+            });
             </#outputformat>
         </script>
     </#if>

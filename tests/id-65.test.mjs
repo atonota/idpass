@@ -34,7 +34,7 @@ function attributes(pattern) {
 
 // A small DOM stand-in. It holds only what identity-form.js touches.
 class Node {
-  constructor(tag, attrs = {}) { this.tagName = tag; this.attrs = {...attrs}; this.children = []; this.ownText = ''; this.className = attrs.class ?? ''; this.id = attrs.id ?? '' }
+  constructor(tag, attrs = {}) { this.tagName = tag.toUpperCase(); this.attrs = {...attrs}; this.children = []; this.ownText = ''; this.className = attrs.class ?? ''; this.id = attrs.id ?? '' }
   // As in the DOM, setting textContent replaces the children.
   get textContent() { return this.text() }
   set textContent(value) { this.children = []; this.ownText = String(value) }
@@ -53,7 +53,7 @@ class Node {
   text() { return [this.ownText, ...this.children.map(child => child.text())].join('') }
 }
 
-class HTMLFormElement extends Node {}
+class HTMLFormElement extends Node { querySelectorAll() { return [] } }
 class HTMLInputElement extends Node {}
 
 function loginOtpPage() {
@@ -75,7 +75,7 @@ function loginOtpPage() {
 
   const listeners = {}
   const document = {
-    readyState: 'complete',
+    readyState: 'complete', querySelector: () => null,
     documentElement: new Node('html'),
     addEventListener: (type, fn) => { (listeners[type] ??= []).push(fn) },
     querySelectorAll: selector => (selector === 'form[data-at-required]' && form.hasAttribute('data-at-required') ? [form] : []),
@@ -83,7 +83,7 @@ function loginOtpPage() {
     createElement: tag => new Node(tag),
   }
   class Event { constructor(type, init = {}) { this.type = type; this.bubbles = !!init.bubbles } }
-  const context = vm.createContext({document, HTMLFormElement, HTMLInputElement, Event, requestAnimationFrame: fn => fn()})
+  const context = vm.createContext({document, setTimeout: fn => fn(), HTMLFormElement, HTMLInputElement, Event, requestAnimationFrame: fn => fn()})
   for (const file of theme.scripts.split(/\s+/)) {
     vm.runInContext(read('theme/login/resources/' + file), context, {filename: file})
   }
