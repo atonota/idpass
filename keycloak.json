@@ -25,6 +25,15 @@
   },
   "resetPasswordAllowed": true,
   "bruteForceProtected": true,
+  "bruteForceStrategy": "MULTIPLE",
+  "failureFactor": 5,
+  "waitIncrementSeconds": 300,
+  "maxFailureWaitSeconds": 900,
+  "maxDeltaTimeSeconds": 43200,
+  "quickLoginCheckMilliSeconds": 1000,
+  "minimumQuickLoginWaitSeconds": 60,
+  "permanentLockout": false,
+  "maxTemporaryLockouts": 0,
   "components": {
     "org.keycloak.userprofile.UserProfileProvider": [
       {

@@ -45,6 +45,19 @@ Aynı adresle yeni kayıt gelirse Keycloak hesap açmaz.
 
 Oturum 5 dakika boş kalırsa Keycloak oturumu kapatır. Korunan işlemden önce `auth.authorize()` çağırın. Bu çağrı oturumu sunucuda yeniler ve boş kalma süresini sıfırlar. Süre dolduysa çağrı "Yeniden giriş gerekli" hatası verir. O zaman `auth.login()` çağırın. İstemci yeni girişte kullanıcıdan yeniden doğrulama ister. Toplam oturum süresi Keycloak varsayılanında kalır.
 
+## Hatalı giriş sınırı
+
+Keycloak hatalı girişleri her hesap için ayrı sayar. Eşikler `keycloak.json` dosyasındadır.
+
+- 5 hatalı girişten sonra hesap 5 dakika giriş yapamaz.
+- Hatalar sürerse bekleme süresi uzar. Bekleme en çok 15 dakika olur.
+- Hata sayacı 12 saat sonra sıfırlanır.
+- Bekleme sırasında doğru parola da oturum açmaz.
+- Ekran bu sırada her zaman "E-posta ya da parola yanlış." der.
+- Bekleme bitince doğru parolayla giriş yapılır.
+- Kısıtlama yalnız o hesabı etkiler. Öteki hesaplar giriş yapar.
+- Hesap kalıcı olarak kapanmaz.
+
 ## Parola sıfırlama
 
 “Parolamı unuttum” eylemi için `auth.resetPassword()` çağırın veya Keycloak giriş ekranındaki bağlantıyı kullanın.
