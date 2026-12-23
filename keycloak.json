@@ -137,7 +137,7 @@
   "authenticationFlows": [
     {
       "alias": "idpass browser",
-      "description": "Normal kullanıcı varsayılan girişi kullanır. Yönetici her girişte ikinci adımı geçer.",
+      "description": "Normal kullanıcı varsayılan girişi kullanır. Yönetici her girişte ikinci adımı geçer. İkinci adımda kurtarma kodu da kabul edilir.",
       "providerId": "basic-flow",
       "topLevel": true,
       "builtIn": false,
@@ -181,7 +181,7 @@
         },
         {
           "authenticatorFlow": true,
-          "flowAlias": "idpass user conditional otp",
+          "flowAlias": "idpass browser second step",
           "requirement": "CONDITIONAL",
           "priority": 30,
           "userSetupAllowed": false
@@ -214,8 +214,8 @@
       ]
     },
     {
-      "alias": "idpass user conditional otp",
-      "description": "Keycloak varsayılanı gibi yalnız uygulama bağlayan normal kullanıcıdan kod ister.",
+      "alias": "idpass browser second step",
+      "description": "Doğrulama kodu veya tek kullanımlık kurtarma kodu. Keycloak kullanılan kurtarma kodunu siler.",
       "providerId": "basic-flow",
       "topLevel": false,
       "builtIn": false,
@@ -239,8 +239,15 @@
           "authenticator": "auth-otp-form",
           "authenticatorConfig": "idpass user otp amr",
           "authenticatorFlow": false,
-          "requirement": "REQUIRED",
+          "requirement": "ALTERNATIVE",
           "priority": 30,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "auth-recovery-authn-code-form",
+          "authenticatorFlow": false,
+          "requirement": "ALTERNATIVE",
+          "priority": 40,
           "userSetupAllowed": false
         }
       ]

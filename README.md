@@ -377,3 +377,14 @@ Giriş sayfası logoyu kayıtlı istemciden seçer. İstemcinin `idpass.brand` �
 Logo dosyası yalnız temadan gelir. Anahtar `theme/login/theme.properties` içindeki `atBrandLogo.<anahtar>` satırından dosyayı bulur.
 Yeni uygulama için SVG dosyasını `theme/login/resources/img/brands/` klasörüne koyun. Sonra `theme.properties` dosyasına bir satır ekleyin.
 Anahtar tanımsızsa sayfa temel işareti gösterir. İstekteki ya da istemcideki logo adresi kullanılmaz. Bu yüzden dışarıdan logo eklenmez.
+
+## Kurtarma kodları
+
+Kullanıcı giriş yaptıktan sonra `auth.recoveryCodes()` çağırın. Bu çağrı Keycloak'un kendi kurtarma kodu sayfasını açar.
+Keycloak 12 kodu bu sayfada yalnız bir kez gösterir. Kodlar uygulamaya ve ekran durumuna gelmez.
+Keycloak kodların yalnız özetini saklar.
+`keycloak.json` içindeki `idpass browser` akışı girişte kurtarma kodunu da kabul eder.
+Keycloak her girişte sıradaki kodu ister. Kod doğruysa Keycloak bu kodu girişte siler.
+Aynı kodla ikinci giriş reddedilir.
+Kullanıcı yeni kodlar üretip kaydederse Keycloak eski kodların hepsini iptal eder.
+Kodları destek görevlisine göstermeyin. İstemcide kodları okuyan bir yol yoktur.
