@@ -182,6 +182,26 @@ export class ErrorMessages {
 }
 
 // keycloak-js reports errors as {error, error_description}. Only the code is kept.
+const DIAGNOSTIC_CODES = new Set([
+  'temporarily_unavailable', 'invalid_request', 'invalid_client', 'invalid_grant',
+  'access_denied', 'server_error', 'login_required', 'interaction_required', 'invalid_scope',
+])
+const TRANSACTION_UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+
+// Never pass the original error, callback address, headers or server text to the sink.
+function logFailure(sink, reason) {
+  if (!sink) return
+  try {
+    const code = errorCode(reason)
+    const entry = {code: DIAGNOSTIC_CODES.has(code) ? code : 'unknown_error'}
+    const id = reason?.transactionId
+    if (typeof id === 'string' && TRANSACTION_UUID.test(id)) entry.transactionId = id
+    Promise.resolve(sink(Object.freeze(entry))).catch(() => {})
+  } catch {
+    // An unavailable log sink must not alter the authentication result.
+  }
+}
+
 function errorCode(reason) {
   const code = typeof reason === 'string' ? reason : reason?.error
   return typeof code === 'string' && /^[a-z_]{1,64}$/.test(code) ? code : undefined
@@ -1243,6 +1263,7 @@ export class Idpass {
   #hooks
   #messages
   #errorCode
+  #errorLog
   #identityProviders
   #outages
   #timings
@@ -1272,7 +1293,7 @@ export class Idpass {
   #lastProvider = null
   #staleAuth = false
 
-  constructor(client, {returnTo, desktop, extension, logoutReceiver, network, sessionStore, timings, refreshRate, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, loginLimit, loginHelp, organization, maxAge, clock, verificationCooldown = 60, identityProviders, outages, providers = [], organizations = {}, enterprises = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin', organizationPolicies = {}, groupRoles, directory, verificationPolicy = VerificationPolicy.DEFAULT, riskPolicy = RiskPolicy.DEFAULT, now}) {
+  constructor(client, {returnTo, errorLog, desktop, extension, logoutReceiver, network, sessionStore, timings, refreshRate, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, loginLimit, loginHelp, organization, maxAge, clock, verificationCooldown = 60, identityProviders, outages, providers = [], organizations = {}, enterprises = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin', organizationPolicies = {}, groupRoles, directory, verificationPolicy = VerificationPolicy.DEFAULT, riskPolicy = RiskPolicy.DEFAULT, now}) {
     if (theme !== undefined || tokens !== undefined) {
       throw new TypeError('Tema yapılandırması durumdan ayrı verilmelidir')
     }
@@ -1451,6 +1472,7 @@ export class Idpass {
       setTimeout: clock?.setTimeout ?? ((fn, ms) => globalThis.setTimeout(fn, ms)),
       clearTimeout: clock?.clearTimeout ?? (id => globalThis.clearTimeout(id)),
     }
+    this.#errorLog = errorLog
     this.#location = location
     this.#history = history
     if (app !== undefined) this.#app = Idpass.#mobileApp(app, this.#returnTo)
@@ -2245,6 +2267,7 @@ export class Idpass {
   }
 
   #fail(reason, status = 'error') {
+    if (status === 'error') logFailure(this.#errorLog, reason)
     this.#errorCode = errorCode(reason) ?? this.#errorCode
     this.#publish(status)
   }
