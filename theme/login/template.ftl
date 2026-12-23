@@ -155,6 +155,8 @@
 </head>
 
 <body id="at-page" class="${properties.kcBodyClass!}" data-page-id="login-${pageId}">
+<#-- ID-66: identity-announce.js writes a server error here once. The region is empty when the page loads. -->
+<div id="at-announce" class="at-announce" role="alert" aria-atomic="true"></div>
 <div class="${properties.kcLogin!}">
   <div class="${properties.kcLoginContainer!}">
     <main class="${properties.kcLoginMain!}">
