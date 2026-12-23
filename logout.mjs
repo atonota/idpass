@@ -430,12 +430,14 @@ export class LogoutRelay {
   #issuer
   #verify
   #maxTokenAge
+  #answerTimeout
   #clients = new Map()
   #seen = new Map()
 
   // verify(token, {issuer, audience, maxTokenAge}) comes from the provider library.
   // It must check the signature, the issuer and the audience and return {payload}.
-  constructor({issuer, verify, maxTokenAge = 120}) {
+  // answerTimeout is how long, in milliseconds, receive waits for each application to answer.
+  constructor({issuer, verify, maxTokenAge = 120, answerTimeout = 10000}) {
     const url = new URL(issuer)
     if (url.username || url.password || url.hash || url.search ||
         !/\/realms\/[^/]+$/.test(url.pathname) ||
@@ -444,6 +446,8 @@ export class LogoutRelay {
     }
     if (typeof verify !== 'function') throw new TypeError('Geçersiz doğrulayıcı')
     if (!Number.isFinite(maxTokenAge) || maxTokenAge <= 0) throw new TypeError('Geçersiz bildirim süresi')
+    if (!Number.isFinite(answerTimeout) || answerTimeout <= 0) throw new TypeError('Geçersiz yanıt süresi')
+    this.#answerTimeout = answerTimeout
     this.#issuer = url.href
     this.#verify = verify
     this.#maxTokenAge = maxTokenAge
@@ -483,6 +487,7 @@ export class LogoutRelay {
     if (targets.length === 0) throw new Error(INVALID)
 
     // Keycloak may retry a notice. Each notice ends a session once.
+    // Each delivery is kept with its application and session, so a silent application stays visible.
     const now = Date.now()
     for (const [key, delivery] of this.#seen) {
       if (delivery.until <= now) this.#seen.delete(key)
@@ -491,19 +496,51 @@ export class LogoutRelay {
     const results = await Promise.allSettled([...new Set(targets)].map(clientId => {
       const key = JSON.stringify([claims.jti, clientId])
       const prior = this.#seen.get(key)
-      if (prior) return prior.pending
+      if (prior && prior.status !== 'failed') return this.#answer(prior.pending)
       const listener = this.#clients.get(clientId)
-      const delivery = {until: Infinity}
+      const delivery = {clientId, subject: subject ?? null, session: session ?? null, status: 'pending', until: Infinity}
       delivery.pending = Promise.resolve().then(() => listener(ended)).then(() => {
+        delivery.status = 'completed'
         delivery.until = Date.now() + this.#maxTokenAge * 1000
       }, error => {
-        this.#seen.delete(key)
+        // A failed delivery may be sent again. Until then it is shown as failed, never as completed.
+        delivery.status = 'failed'
+        delivery.until = Date.now() + this.#maxTokenAge * 1000
         throw error
       })
       this.#seen.set(key, delivery)
-      return delivery.pending
+      return this.#answer(delivery.pending)
     }))
     if (results.some(result => result.status === 'rejected')) throw new Error('Çıkış bildirimi iletilemedi')
+    // Without an answer the logout is not reported as done.
+    if (results.some(result => result.value === 'pending')) throw new Error('Çıkış bildirimine yanıt bekleniyor')
     return true
   }
+
+  // Waits for one application's answer, at most answerTimeout milliseconds.
+  #answer(pending) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => resolve('pending'), this.#answerTimeout)
+      timer.unref?.()
+      pending.then(() => { clearTimeout(timer); resolve('completed') }, error => { clearTimeout(timer); reject(error) })
+    })
+  }
+
+  // Every kept delivery: {clientId, subject, session, status}. Status is pending, completed or failed.
+  deliveries() {
+    const now = Date.now()
+    const list = []
+    for (const [key, delivery] of this.#seen) {
+      if (delivery.until <= now) { this.#seen.delete(key); continue }
+      const {clientId, subject, session, status} = delivery
+      list.push(Object.freeze({clientId, subject, session, status}))
+    }
+    return list
+  }
+
+  // Applications that got the notice but have not answered yet.
+  pending() { return this.deliveries().filter(item => item.status === 'pending') }
+
+  // Applications that answered. A silent application never appears here.
+  completed() { return this.deliveries().filter(item => item.status === 'completed') }
 }
