@@ -16,9 +16,10 @@ Uygulamanızda keycloak-js 26 ile her istemci için ayrı bir Keycloak nesnesi o
 
 ```js
 import Keycloak from 'keycloak-js'
-import { Idpass } from './headless.mjs'
+import { Idpass } from '@atonota/idpass'
+import { BrowserNavigator } from '@atonota/idpass/browser'
 const adapter = new Keycloak({url:'http://localhost:8080', realm:'idpass-local', clientId:'idpass-local'})
-const auth = new Idpass(adapter, {returnTo:'http://localhost:5173/'})
+const auth = new Idpass(adapter, {returnTo:'http://localhost:5173/', navigate: new BrowserNavigator().navigate})
 const unsubscribe = auth.subscribe(state => console.log(state.status))
 await auth.start()
 // auth.login(), auth.register(), auth.resetPassword(), auth.refresh(), auth.logout()
@@ -33,6 +34,12 @@ Giriş ve kayıt için sağlayıcıya yönlendirin. Arayüz durumu tek başına 
 Her istemci kendi durumunu ve dinleyicilerini tutar. Bir istemcinin girişi ötekini etkilemez.
 Aynı Keycloak nesnesiyle yeni istemci kurarsanız eski istemci kapanır.
 Kapanmış istemci yeni işlem kabul etmez. Her işlem "İstemci kapalı" hatasıyla reddedilir.
+## Tarayıcısız başlatma
+
+Ana paket `document`, `window` ve `location` nesnelerini okumaz. Bu yüzden paket sunucuda ve testte de yüklenir.
+Tarayıcıyı yönlendirme işini sağlayıcılar yapar. Keycloak bağdaştırıcısı giriş ve kayıt sayfasına yönlendirir.
+Parola sıfırlama sayfası için `navigate` seçeneğini verin. Tarayıcıda `@atonota/idpass/browser` yolundaki `BrowserNavigator` sınıfını kullanın.
+Yönlendirme desteği yoksa işlem durumu değiştirmez. İşlem `IDPASS_NO_REDIRECT` kodlu, açıklamalı bir hata döner.
 
 ## E-posta doğrulaması
 

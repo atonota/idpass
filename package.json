@@ -19,6 +19,7 @@
     "./logout": "./logout.mjs",
     "./account": "./account.mjs",
     "./phone": "./phone.mjs",
-    "./consent": "./consent.mjs"
+    "./consent": "./consent.mjs",
+    "./browser": "./browser.mjs"
   }
 }
