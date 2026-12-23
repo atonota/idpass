@@ -51,6 +51,9 @@ Oturum 5 dakika boş kalırsa Keycloak oturumu kapatır. Korunan işlemden önce
 İstemci e-posta ya da parola almaz; kullanıcıyı Keycloak `forgot-credentials` akışına (`login-reset-password.ftl`) yönlendirir.
 Keycloak kayıtlı ve kayıtsız adres başvurularına aynı yansız yanıtı gösterir.
 Süreli sıfırlama bağlantısı (15 dakika) yalnız kayıtlı adrese gönderilir. E-posta ile parola gönderilmez.
+Bağlantı tek kullanımlıktır. Kullanıcı yeni parolayı kaydedince Keycloak bağlantıyı geçersiz kılar.
+Aynı bağlantı yeniden açılırsa Keycloak `expiredActionMessage` iletisini gösterir. Eski parola da artık çalışmaz.
+E-posta bağlantının yalnız bir kez kullanılabileceğini söyler (`atResetOnce`).
 
 ## Yerel deneme
 
@@ -88,3 +91,14 @@ Son olarak istemci bu cihazın oturumunu normal çıkışla kapatır.
 Diğer cihazlar sonraki `auth.authorize()` çağrısında "Yeniden giriş gerekli" hatası alır.
 Hesap hizmeti hata verirse çağrı "Kimlik işlemi tamamlanamadı" hatası verir. Bu durumda oturumlar açık kalır.
 Erişim anahtarında `account` hizmetinin `manage-account` yetkisi olmalıdır. Keycloak bu yetkiyi varsayılan olarak verir.
+
+## Yönetici için ikinci doğrulama
+
+Keycloak yöneticiden parola ve doğrulama uygulaması kodu ister. Yönetici, `idpass-admin` rolü olan kullanıcıdır.
+`keycloak.json` bu kuralı `idpass browser` giriş akışıyla kurar. Normal kullanıcının giriş yöntemi değişmez.
+Yöneticinin uygulaması bağlı değilse Keycloak önce uygulamayı bağlatır. Bu ilk giriş uygulamayı açmaz.
+Yönetici sonra yeniden giriş yapar. Keycloak bu girişte parolayı ve yeni bir kodu ister.
+Hatalı kod girilirse Keycloak oturum açmaz.
+İstemci de yönetici belirtecini ayrıca denetler. Belirteçteki `amr` değerinde `pwd` ve `otp` birlikte olmalıdır.
+Biri eksikse istemci belirteci siler. Durum `rejected` olur ve sonraki giriş parolayı yeniden ister.
+Rol adı farklıysa kurucuya `adminRole: 'rol-adi'` seçeneğini verin.
