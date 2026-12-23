@@ -62,12 +62,12 @@ test('Bilinen kodlar dil sözlüğüyle eşleşir', () => {
 test('Keycloak dönüşündeki hata kodu başlangıçta çevrilir', async () => {
   const provider = {}
   provider.init = async () => {
-    provider.onAuthError({error: 'access_denied', error_description: 'internal'})
-    throw {error: 'access_denied', error_description: 'internal'}
+    provider.onAuthError({error: 'temporarily_unavailable', error_description: 'internal'})
+    throw {error: 'temporarily_unavailable', error_description: 'internal'}
   }
   const app = new Idpass(provider, {returnTo, locale: 'en'})
   await assert.rejects(app.start(), {message: 'Kimlik hizmeti başlatılamadı'})
-  assert.equal(app.notice, 'Sign-in was not completed. You can try again.')
+  assert.equal(app.notice, 'The sign-in service is not responding. Try again shortly.')
   app.close()
   assert.equal(app.notice, null)
   assert.equal(provider.onAuthError, undefined)

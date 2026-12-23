@@ -38,6 +38,9 @@ export class RetryWait {
     return seconds < 120 ? format(seconds, 's') : format(Math.ceil(seconds / 60), 'm')
   }
 }
+// Keycloak answers error=access_denied when the person cancels at the provider screen.
+// keycloak-js hands that answer over as a plain {error} object.
+const isCancellation = reason => reason !== null && typeof reason === 'object' && reason.error === 'access_denied'
 
 // The host gave no way to send the browser to Keycloak.
 export class RedirectUnavailable extends Error {
@@ -388,6 +391,21 @@ export class MessageLimit {
 
 // The caller owns a dedicated Keycloak adapter. Secrets never enter the view model.
 
+// Maps provider failures to known view states. The provider's raw text never leaves this module.
+const GUEST_ERRORS = new Set(['login_required', 'interaction_required', 'consent_required', 'account_selection_required'])
+
+function isCancelled(error) {
+  return (error?.error === 'access_denied' && !(error instanceof Error)) ||
+    (error instanceof Error && error.message === 'User closed the login window.')
+}
+
+// keycloak-js 26 throws {error, error_description} when the login page returns with an OAuth error.
+function callbackStatus(error) {
+  if (!error || typeof error !== 'object' || error instanceof Error || typeof error.error !== 'string') return undefined
+  if (isCancelled(error)) return 'cancelled'
+  return GUEST_ERRORS.has(error.error) ? 'guest' : 'error'
+}
+
 // Live owner of each adapter. Two live applications must never share one adapter's session.
 const owners = new WeakMap()
 const HOOKS = ['onAuthError', 'onAuthLogout', 'onAuthRefreshError', 'onTokenExpired', 'onActionUpdate']
@@ -466,7 +484,6 @@ function sameProfileView(a, b) {
   return a.name === b.name && a.picture === b.picture &&
     ('name' in a) === ('name' in b) && ('picture' in a) === ('picture' in b)
 }
-
 export class Idpass {
   static #AUTHENTICATED_ACTIONS = Object.freeze(['authorize', 'refresh', 'logout'])
   static #UNVERIFIED_ACTIONS = Object.freeze(['login', 'logout'])
@@ -481,6 +498,7 @@ export class Idpass {
   #closed = false
   #returnTo
   #logoutTargets
+  #registrationAllowed
   #registration
   #resetPassword
   #idleActions
@@ -493,6 +511,8 @@ export class Idpass {
   #identity = null
   #profile
   #session = 0
+  #sharedSession
+  #silentCheck
   #providers
   #organizations
   #expectedProvider
@@ -505,6 +525,7 @@ export class Idpass {
   #channel = null
   #passwordChange = null
 
+  #brokeredProvider
   #verificationCooldown
   #verificationUntil = 0
   #account
@@ -516,6 +537,10 @@ export class Idpass {
   #sessions
   #clock
   #waitTimer
+  #callbackFailed = false
+  #page
+  #onVisible
+  #cancelled = false
   #adminRole
   #app
   #appState
@@ -533,7 +558,7 @@ export class Idpass {
   #measuredLogin
   static #loginStartKey = 'idpass:login-started'
 
-  constructor(client, {returnTo, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, tabs, fetch, storage, recoveryLimit, clock, verificationCooldown = 60, identityProviders, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin', timings, loginTimeout}) {
+  constructor(client, {returnTo, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, clock, verificationCooldown = 60, identityProviders, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin', timings, loginTimeout}) {
     if (theme !== undefined || tokens !== undefined) {
       throw new TypeError('Tema yapılandırması durumdan ayrı verilmelidir')
     }
@@ -568,13 +593,13 @@ export class Idpass {
       throw new TypeError('Geçersiz bekleme süresi')
     }
     this.#verificationCooldown = verificationCooldown
+    if (typeof registration !== 'boolean') throw new TypeError('Geçersiz kayıt ayarı')
     if (typeof adminRole !== 'string' || adminRole === '') throw new TypeError('Geçersiz yönetici rolü')
     this.#adminRole = adminRole
     parseProfilePermissions(profile)
     if (identityProviders !== undefined && typeof identityProviders !== 'function') {
       throw new TypeError('Geçersiz sağlayıcı kaynağı')
     }
-    // A new application on the same adapter, for example after a reopen, replaces the old one.
     if (timings !== undefined && !(timings instanceof LoginTimings)) throw new TypeError('Geçersiz süre kaydı')
     // Milliseconds Keycloak has to answer a sign-in. A later answer is a timeout, never a success.
     if (loginTimeout !== undefined && !(Number.isFinite(loginTimeout) && loginTimeout > 0)) {
@@ -583,11 +608,16 @@ export class Idpass {
     this.#timings = timings
     this.#loginTimeout = loginTimeout
     this.#disclosure = new Disclosure(scopes)
+    if (app !== undefined) this.#app = Idpass.#mobileApp(app, home)
+    // A new application on the same adapter, for example after a reopen, replaces the old one.
     owners.get(client)?.close()
     this.#client = client
     this.#identityProviders = identityProviders
     this.#returnTo = home
-    this.#registration = Boolean(registration)
+    this.#registrationAllowed = registration
+    // Registration is offered only when the app allows it and the provider can start Keycloak's own form.
+    const canRegister = this.#app ? typeof client?.createLoginUrl === 'function' : typeof client?.register === 'function'
+    this.#registration = registration && canRegister
     this.#resetPassword = Boolean(resetPassword)
     this.#idleActions = Object.freeze([
       'start',
@@ -605,6 +635,15 @@ export class Idpass {
       ...(this.#resetPassword ? ['resetPassword'] : []),
       'logout',
     ])
+    if (typeof sharedSession !== 'boolean') throw new TypeError('Geçersiz ortak oturum ayarı')
+    if (silentCheckUri !== undefined) {
+      const silent = new URL(silentCheckUri)
+      if (!sharedSession || silent.origin !== new URL(home).origin || silent.username || silent.password || silent.hash || silent.search) {
+        throw new TypeError('Geçersiz sessiz denetim adresi')
+      }
+      this.#silentCheck = silent.href
+    }
+    this.#sharedSession = sharedSession
     this.#navigate = navigate
     this.#users = new KeycloakUsers(client, fetch)
     this.#account = new AccountSessions(client, fetch)
@@ -633,10 +672,17 @@ export class Idpass {
     }
     // keycloak-js reports the application initiated action result after the redirect back.
     this.#hooks = {
-      onAuthError: reason => { this.#errorCode = errorCode(reason) },
-      onAuthLogout: () => this.#publish('guest'),
-      onAuthRefreshError: () => this.#expire(),
-      onTokenExpired: () => this.#publish('expired'),
+      // keycloak-js reports a failed return from the sign-in page here, before init rejects.
+      // Examples: the form timed out, or old form data brought back a used code.
+      onAuthError: reason => {
+        this.#errorCode = errorCode(reason)
+        if (reason === undefined || SESSION_CODES.includes(this.#errorCode) || reason?.error_description === 'authentication_expired') {
+          this.#callbackFailed = true
+        }
+      },
+      onAuthLogout: () => this.#end('signed-out'),
+      onAuthRefreshError: () => this.#end('session-expired'),
+      onTokenExpired: () => this.#end('token-expired'),
       // keycloak-js reports the application initiated action result after the redirect back.
       onActionUpdate: (status, action) => {
         if (!this.#closed && (action === undefined || action === 'UPDATE_PASSWORD')) {
@@ -652,6 +698,16 @@ export class Idpass {
     owners.set(client, this)
     this.#messages = new ErrorMessages(this.#locale)
     this.#profile = new ProfileSummary(this, profile)
+    // The user may confirm the email in another tab. Coming back only triggers a server read.
+    if (typeof page?.addEventListener === 'function') {
+      this.#page = page
+      this.#onVisible = () => {
+        if (page.visibilityState === 'visible' && this.#state.status === 'unverified') {
+          this.checkEmail().catch(() => {})
+        }
+      }
+      page.addEventListener('visibilitychange', this.#onVisible)
+    }
   }
 
   // Result of the last Keycloak account action, for example {action: 'CONFIGURE_TOTP', status: 'cancelled'}.
@@ -669,6 +725,7 @@ export class Idpass {
   // Text for the current failure in the user's language, or null when nothing failed.
   get notice() {
     if (this.#state.status === 'expired') return this.#messages.describe('session_expired')
+    if (this.#state.status === 'cancelled') return this.#messages.describe('access_denied')
     if (this.#state.status === 'error') return this.#messages.describe(this.#errorCode)
     return null
   }
@@ -679,6 +736,7 @@ export class Idpass {
       case 'idle':
         return this.#idleActions
       case 'guest':
+      case 'cancelled':
       case 'rejected':
       case 'error':
         return this.#guestActions
@@ -819,7 +877,7 @@ export class Idpass {
     const provider = access.identity_provider
     if (this.#expectedProvider !== undefined && provider !== this.#expectedProvider) return null
     if (provider === undefined) return Object.freeze({issuer, subject: access.sub})
-    if (typeof provider !== 'string' || !this.#providers.has(provider)) return null
+    if (typeof provider !== 'string' || (!this.#providers.has(provider) && provider !== this.#brokeredProvider)) return null
     // idp_tenant comes from the Keycloak user record. Keycloak copies it from the provider at each login.
     const allowed = this.#organizations.get(provider)
     if (!allowed) return Object.freeze({issuer, subject: access.sub, provider})
@@ -914,28 +972,126 @@ export class Idpass {
       verifiedProfiles.delete(this)
       this.#session++
     }
-    this.#state = Object.freeze({status, authenticated: status === 'authenticated', ...extra})
+    const reason = typeof extra === 'string' ? extra : undefined
+    const state = {status, authenticated: status === 'authenticated', ...(reason ? {} : extra)}
+    // relogin tells the client that only a new login continues. A token-only expiry can still refresh.
+    if (reason) Object.assign(state, {reason, relogin: reason !== 'token-expired'})
+    if (status === 'cancelled') state.options = this.#options()
+    this.#state = Object.freeze(state)
     for (const listener of [...this.#listeners]) listener(this.#state)
+  }
+
+  // The ways in this client offers again after a cancel.
+  #options() {
+    const options = ['login']
+    if (this.#registration) options.push('register')
+    if (this.#resetPassword) options.push('resetPassword')
+    return Object.freeze(options)
+  }
+
+  // A cancel never signs in. Tokens from an older return are dropped.
+  // Only a new login or register chosen by the person can continue.
+  // Bind the next callback in this tab to the chosen provider. Keycloak validates OAuth state.
+  #providerKey() {
+    const {authServerUrl, realm, clientId} = this.#client
+    return 'idpass:provider:' + JSON.stringify([authServerUrl, realm, clientId, this.#returnTo])
+  }
+
+  #rememberProvider(alias) {
+    if (!this.#storage) return
+    if (!alias) this.#storage.removeItem?.(this.#providerKey())
+    else this.#storage.setItem(this.#providerKey(), JSON.stringify({alias, at: Date.now()}))
+  }
+
+  async #restoreProvider(href) {
+    if (!this.#storage) return
+    const saved = this.#storage.getItem(this.#providerKey())
+    if (!saved) return
+    if (!href) return
+    const url = new URL(href), target = new URL(this.#returnTo)
+    if (url.origin !== target.origin || url.pathname !== target.pathname) return
+    const callback = [url.searchParams, new URLSearchParams(url.hash.slice(1))]
+      .some(params => params.has('state') && params.has('code'))
+    if (!callback) return
+    this.#rememberProvider()
+    const {alias, at} = JSON.parse(saved)
+    if (!Number.isFinite(at) || at > Date.now() || Date.now() - at > 600000 ||
+        typeof alias !== 'string' || !alias) throw new Error('Geçersiz giriş dönüşü')
+    this.#expectedProvider = alias
+    if (this.#providers.has(alias)) return
+    if (!(await this.#visibleProviders()).has(alias)) throw new Error('Sağlayıcı kullanılamıyor')
+    this.#brokeredProvider = alias
+  }
+
+  #cancel() {
+    if (this.#closed || owners.get(this.#client) !== this) return
+    this.#cancelled = true
+    this.#identity = null
+    try { this.#client.clearToken?.() } catch {}
+    this.#publish('cancelled')
   }
 
   start() {
     if (this.#closed) return Promise.reject(new Error('İstemci kapalı'))
+    let callbackHref
     this.#init ??= Promise.resolve().then(() => {
       if (this.#closed) return false
-      return initOnce(this.#client, {flow: 'standard', pkceMethod: 'S256', redirectUri: this.#returnTo})
+      if (this.#storage && (this.#providers.size || this.#identityProviders)) {
+        callbackHref = (this.#location ?? globalThis.location)?.href
+      }
+      return initOnce(this.#client, this.#initOptions())
     }).then(async () => {
+      if (this.#closed) return this.state
       this.#scrubAddress()
+      if (callbackHref) {
+        try {
+          await this.#restoreProvider(callbackHref)
+        } catch (error) {
+          if (!this.#closed && owners.get(this.#client) === this) this.#dropToken()
+          throw error
+        }
+        if (this.#closed) return this.state
+      }
       this.#listen()
       this.#settle('guest')
       this.#timeReturn()
       await this.#finishPasskey()
       return this.state
-    }).catch(reason => {
+    }, error => {
+      if (this.#closed || owners.get(this.#client) !== this) return
+      // Keycloak returned an OAuth error to the redirect address. The adapter is ready for a new login.
+      if (this.#callbackFailed && !this.#closed) {
+        this.#scrubAddress()
+        try { this.#client.clearToken?.() } catch {}
+        this.#expire()
+        return this.state
+      }
+      const status = callbackStatus(error)
+      if (!status || typeof this.#client.login !== 'function') throw error
       this.#scrubAddress()
+      if (status === 'cancelled') this.#cancel()
+      else this.#fail(error, status)
+    }).then(() => this.state).catch(reason => {
+      if (this.#closed || owners.get(this.#client) !== this) return this.state
+      this.#scrubAddress()
+      if (isCancellation(reason) && !this.#closed) {
+        this.#cancel()
+        return this.state
+      }
       this.#fail(reason)
       throw new Error('Kimlik hizmeti başlatılamadı')
     })
     return this.#init.then(() => this.state)
+  }
+
+  // With a shared session, Keycloak checks its own sign-in without showing a page (prompt=none).
+  // Another app of the same realm then opens without asking for the password again.
+  #initOptions() {
+    const options = {flow: 'standard', pkceMethod: 'S256', redirectUri: this.#returnTo}
+    if (!this.#sharedSession) return options
+    options.onLoad = 'check-sso'
+    if (this.#silentCheck) options.silentCheckSsoRedirectUri = this.#silentCheck
+    return options
   }
 
   #stopWait() {
@@ -959,9 +1115,9 @@ export class Idpass {
     return this.state.status === 'throttled' && this.#clock.now() < this.state.retryAt
   }
 
-  #fail(reason) {
+  #fail(reason, status = 'error') {
     this.#errorCode = errorCode(reason) ?? this.#errorCode
-    this.#publish('error')
+    this.#publish(status)
   }
 
   // The login callback leaves one-time values in the address. Remove them from history,
@@ -988,10 +1144,23 @@ export class Idpass {
     } catch {}
   }
 
-  // Keycloak ended the session, for example after the idle limit. Only a new login may continue.
-  #expire() {
-    this.#reauth = true
-    this.#publish('expired')
+  // Turns a Keycloak session event into local state. Each end reaches subscribers once.
+  // Reasons: 'token-expired' (refresh may renew), 'session-expired' (idle limit or failed refresh)
+  // and 'signed-out' (Keycloak reported a logout for a live session).
+  #expire() { this.#end('session-expired') }
+
+  #end(reason) {
+    if (this.#closed) return
+    const state = this.#state
+    if (reason === 'signed-out') {
+      const live = state.authenticated || state.status === 'unverified' ||
+        (state.status === 'expired' && state.reason === 'token-expired')
+      if (live) this.#publish('guest', reason)
+      return
+    }
+    if (reason === 'session-expired') this.#reauth = true
+    if (state.status === 'expired' && (state.reason === reason || state.reason === 'session-expired')) return
+    this.#publish('expired', reason)
   }
 
   #run(action, call) {
@@ -1005,9 +1174,12 @@ export class Idpass {
       if (this.#pending?.promise !== promise) throw new Error('Oturum değişti')
       // These actions keep the current sign-in. Only a changed session moves the state.
       const renewal = action === 'refresh' || action === 'authorize' || action === 'addPasskey' || action === 'registerPasskey' ||
-        action === 'completePasskeyRemoval' || action === 'completeAuthenticatorChange'
+        action === 'completePasskeyRemoval' || action === 'completeAuthenticatorChange' || action === 'checkEmail'
       const generation = this.#session
-      if (!renewal) this.#publish(action)
+      if (!renewal) {
+        if (action !== 'logout') this.#cancelled = false
+        this.#publish(action)
+      }
       if (this.#closed) return this.state
       try {
         await call()
@@ -1022,9 +1194,11 @@ export class Idpass {
         return this.state
       } catch (reason) {
         if (this.#pending?.promise !== promise || this.#closed) throw new Error('Oturum değişti')
+        // The waiting screen stays. The user can try again.
+        if (action === 'checkEmail') throw new Error('E-posta durumu okunamadı')
         if (action === 'refresh' || action === 'authorize') {
           this.#dropToken()
-          this.#expire()
+          this.#end('session-expired')
           throw new Error('Yeniden giriş gerekli')
         }
         if (action === 'registerPasskey') throw new Error('Geçiş anahtarı kaydedilemedi')
@@ -1034,8 +1208,12 @@ export class Idpass {
           this.#throttle(wait)
           throw new Error('Yeniden denemeden önce bekleyin')
         }
-        this.#fail(reason)
-        throw new Error('Kimlik işlemi tamamlanamadı')
+        // Release the lock before publishing so a re-enabled login button can start a new attempt at once.
+        this.#pending = undefined
+        const cancelled = isCancelled(reason)
+        if (cancelled && action === 'login') this.#cancel()
+        else this.#fail(reason, cancelled ? 'cancelled' : 'error')
+        throw new Error(cancelled ? (action === 'login' ? 'Giriş iptal edildi' : 'İşlem iptal edildi') : 'Kimlik işlemi tamamlanamadı')
       }
     }).finally(() => {
       if (this.#pending?.promise === promise) this.#pending = undefined
@@ -1072,7 +1250,7 @@ export class Idpass {
   }
 
   #renew(action, minValidity) {
-    if (this.#signedOut) return Promise.reject(new Error('Giriş gerekli'))
+    if (this.#signedOut || this.#cancelled) return Promise.reject(new Error('Giriş gerekli'))
     if (this.#reauth) return Promise.reject(new Error('Yeniden giriş gerekli'))
     return this.#run(action, () => this.#client.updateToken(minValidity))
   }
@@ -1103,6 +1281,8 @@ export class Idpass {
     let started, timedOut
     const promise = this.#run('login', async () => {
       this.#expectedProvider = undefined
+      this.#brokeredProvider = undefined
+      this.#rememberProvider()
       if (this.#app) return this.#openMobile('login')
       started = this.#markLoginStart()
       await this.#limitLogin(() => this.#client.login(this.#entryOptions()), () => { timedOut = this.#clock.now() })
@@ -1177,6 +1357,7 @@ export class Idpass {
       : this.state.authenticated ? 'success' : 'failure'
     this.#timings.record(outcome, ms)
   }
+
   // Keycloak shows its own account chooser. Only a newly issued token counts as a new choice.
   // A cancelled or failed choice keeps the old session, but the call reports no selection.
   switchAccount() {
@@ -1184,13 +1365,22 @@ export class Idpass {
     return this.#run('switchAccount', async () => {
       const client = this.#client
       const token = client.token, parsed = client.tokenParsed
+      const previousExpected = this.#expectedProvider, previousBrokered = this.#brokeredProvider
+      this.#expectedProvider = undefined
+      this.#brokeredProvider = undefined
       try {
         await client.login({...this.#baseOptions(), prompt: 'select_account'})
       } catch {
+        this.#expectedProvider = previousExpected
+        this.#brokeredProvider = previousBrokered
         return
       }
       selected = client.authenticated === true && (client.token !== token || client.tokenParsed !== parsed)
       if (selected) this.#reauth = false
+      else {
+        this.#expectedProvider = previousExpected
+        this.#brokeredProvider = previousBrokered
+      }
     }).then(state => {
       if (!selected || !state.authenticated) throw new Error('Hesap seçilmedi')
       this.#signedOut = false
@@ -1231,7 +1421,9 @@ export class Idpass {
       const visible = await this.#visibleProviders()
       if (!alias || !visible.has(alias)) throw new Error('Sağlayıcı kullanılamıyor')
       return this.#run('login', async () => {
-        this.#expectedProvider = this.#providers.has(alias) ? alias : undefined
+        this.#brokeredProvider = alias
+        this.#expectedProvider = alias
+        this.#rememberProvider(alias)
         await this.#client.login({...this.#entryOptions(), idpHint: alias})
         if (this.#client.authenticated) this.#reauth = false
       })
@@ -1239,6 +1431,8 @@ export class Idpass {
     if (typeof target === 'string' && this.#providers.has(target)) {
       return this.#run('login', async () => {
         this.#expectedProvider = target
+        this.#rememberProvider(target)
+        this.#brokeredProvider = undefined
         await this.#client.login({...this.#entryOptions(), idpHint: target})
         if (this.#client.authenticated) this.#reauth = false
       })
@@ -1250,7 +1444,14 @@ export class Idpass {
   register(...args) {
     const refused = this.#refuseCredentials(args)
     if (refused) return refused
-    if (!this.#registration) return Promise.reject(new Error('Kayıt kapalı'))
+    if (this.#closed) return Promise.reject(new Error('İstemci kapalı'))
+    if (!this.#registrationAllowed) return Promise.reject(new Error('Kayıt kapalı'))
+    if (!this.#registration) {
+      if (!this.#app && !this.#navigate && typeof this.#client?.login !== 'function') {
+        return Promise.reject(new RedirectUnavailable())
+      }
+      return Promise.reject(new Error('Kayıt kapalı'))
+    }
     const missing = this.#redirect('register')
     if (missing) return missing
     return this.#run('register', () => this.#app ? this.#openMobile('register') : this.#client.register(this.#entryOptions()))
@@ -1698,6 +1899,14 @@ export class Idpass {
   #setPasskey(result) { if (!this.#closed) this.#passkey = Object.freeze(result) }
 
   refresh() { return this.#renew('refresh', 30) }
+  // While the state is "unverified", asks Keycloak for a new token and reads email_verified from it.
+  // The local token is never trusted. Only the server's answer ends the waiting screen.
+  checkEmail() {
+    if (this.#state.status !== 'unverified' && this.#pending?.action !== 'checkEmail') {
+      return Promise.reject(new Error('E-posta doğrulaması beklenmiyor'))
+    }
+    return this.#renew('checkEmail', -1)
+  }
   // Call before every protected action. The forced refresh lets Keycloak check and reset its idle limit.
   authorize() {
     if (!this.#reauth && (!this.#client.authenticated || this.state.status === 'unverified' || this.state.status === 'rejected')) return Promise.reject(new Error('Giriş gerekli'))
@@ -1777,7 +1986,7 @@ export class Idpass {
       try { this.#client.clearToken?.() } catch {}
       this.#publish('guest')
     } else {
-      this.#expire()
+      this.#end('session-expired')
     }
     return true
   }
@@ -1891,7 +2100,11 @@ export class Idpass {
     this.#closed = true
     this.#passkey = Object.freeze({status: 'idle'})
     this.#navigate = undefined
+    this.#page?.removeEventListener('visibilitychange', this.#onVisible)
+    this.#page = undefined
     this.#appState = undefined
+    this.#expectedProvider = undefined
+    this.#brokeredProvider = undefined
     this.#identity = null
     this.#shared = null
     verifiedProfiles.delete(this)
@@ -1903,6 +2116,7 @@ export class Idpass {
     // Release only this instance's callbacks. A later owner of the adapter keeps its own.
     for (const key of HOOKS) if (this.#client[key] === this.#hooks[key]) this.#client[key] = undefined
     if (owners.get(this.#client) === this) owners.delete(this.#client)
+    this.#callbackFailed = false
     this.#errorCode = undefined
     const channel = this.#channel
     this.#channel = null

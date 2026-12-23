@@ -110,7 +110,7 @@ test('id-35.test.mjs#iki: beş yavaş yanıt zaman aşımı olarak kalır', asyn
     assert.equal(app.identity, null)
   }
   const denied = await signIn(clock, timings, 'denied-0', {delay: 80, outcome: 'denied'})
-  assert.equal(denied.app.state.status, 'error')
+  assert.equal(denied.app.state.authenticated, false)
 
   const report = timings.report()
   assert.equal(report.total, 101)
