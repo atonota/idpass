@@ -28,6 +28,12 @@ await auth.start()
 
 Giriş ve kayıt için sağlayıcıya yönlendirin. Arayüz durumu tek başına sunucu yetkisi vermez.
 
+## Aynı sayfadaki istemciler
+
+Her istemci kendi durumunu ve dinleyicilerini tutar. Bir istemcinin girişi ötekini etkilemez.
+Aynı Keycloak nesnesiyle yeni istemci kurarsanız eski istemci kapanır.
+Kapanmış istemci yeni işlem kabul etmez. Her işlem "İstemci kapalı" hatasıyla reddedilir.
+
 ## E-posta doğrulaması
 
 Keycloak kayıtta e-posta doğrulamasını zorunlu tutar. Bağlantı yalnız kayıt adresine gider.
