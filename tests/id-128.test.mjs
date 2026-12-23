@@ -110,6 +110,10 @@ function fakeDocker(keycloak) {
   const id = () => randomBytes(32).toString('hex')
   return {
     calls, copied,
+    async forwardKeycloak(id, port) {
+      calls.push({args: ['forward', id, port]})
+      return async () => { calls.push({args: ['stop-forward', id]}) }
+    },
     async exec(args, options) {
       calls.push({args, env: options?.env})
       if (args[0] === 'network' && args[1] === 'create') return {stdout: `${id()}\n`}
@@ -147,7 +151,11 @@ test('ID-128-A Geçerli yedek izole sunucuda geri yüklenir ve örnek hesap yeni
     assert.deepEqual(commands[0], ['network', 'create', '--internal', 'idpass-restore-trial'])
     const created = commands.find(args => args[0] === 'create')
     assert.ok(created.includes('--network') && created.includes('idpass-restore-trial'))
-    assert.ok(created.includes(`127.0.0.1:${run.keycloak.port}:8080`))
+    assert.equal(created.includes('-p'), false)
+    const target = commands.find(args => args[0] === 'start')[1]
+    assert.deepEqual(commands.find(args => args[0] === 'forward'), ['forward', target, run.keycloak.port])
+    const stopped = commands.findIndex(args => args[0] === 'stop-forward' && args[1] === target)
+    assert.ok(stopped >= 0 && stopped < commands.findIndex(args => args[0] === 'rm'))
     assert.ok(created.includes('--import-realm'))
     assert.ok(!created.some(arg => /PASSWORD=/.test(arg)), 'admin secret travels only in the environment')
     assert.equal(run.docker.copied.length, 1)
