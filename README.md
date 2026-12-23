@@ -909,3 +909,29 @@ Rapordaki `withinTarget` değeri hedef sürede biten başarılı girişlerin say
 `UserProfile` arayüz modelini `KeycloakAccountGateway` üzerinden Keycloak Hesap API'sinden (`/realms/<alan>/account`) ayırır.
 `auth.allowedProfileFields` yalnız izinli hesap alanlarını (`firstName`, `lastName`, `displayName`, `email`), `auth.editableProfileFields` ise düzenlenebilir ad alanlarını (`firstName`, `lastName`, `displayName`) sunar.
 `await auth.loadProfile()` ve `await auth.updateProfile({displayName: 'Yeni Ad'})` (veya `{firstName, lastName}`) çağrıları oturumu `authorize()` ile doğrular, izin dışı alanları (`role`, `roles`, `password` vb.) reddeder ve ad değişikliğini sağlayıcıdan yeniden okuyarak doğrular. Oturum kapanınca `auth.profile` temizlenir.
+## E-posta kuyruğu
+
+Keycloak postayı doğrudan posta sunucusuna gönderir. Posta sunucusu kapalıysa ileti bekler.
+Bekleyen iletideki bağlantının süresi dolabilir. `MailRelay` bu iletiyi kişiye göndermez.
+
+1. Aktarıcıyı Keycloak ile aynı özel ağda çalıştırın.
+2. Keycloak ayarında `smtpServer.host` değerine aktarıcının adını yazın.
+3. Aktarıcıya gerçek posta sunucusunu `SmtpMailer` ile verin.
+
+```js
+import {SmtpMailer} from '@atonota/idpass/alerts'
+import {MailQueue, MailRelay} from '@atonota/idpass/mailqueue'
+const transport = new SmtpMailer({host:'posta.ornek.test', port:465, secure:true, from:'no-reply@ornek.test'})
+const relay = new MailRelay({queue: new MailQueue({transport})})
+await relay.listen(1025, '0.0.0.0')
+```
+
+Aktarıcı her gönderimden hemen önce bağlantı süresini yeniden okur.
+Süre Keycloak bağlantısındaki `key` değerinin `exp` alanından gelir.
+Süre dolmadıysa ileti olduğu gibi gider. Örneğin 15 dakikalık bağlantı 10 dakika bekleyince yine gider.
+Süre dolduysa ileti kuyruktan silinir ve gönderilmez.
+Süresi okunamayan bağlantı da gönderilmez. Bağlantısız iletiler her zaman gider.
+Gönderim başarısız olursa ileti kuyrukta kalır. Aktarıcı 60 saniye sonra yeniden dener.
+Aktarıcı ileti gövdesini, bağlantıyı ve anahtarı kayda yazmaz.
+Keycloak bağlantı açılınca süreyi yine kendisi denetler.
+`MailQueue` iletileri bellekte tutar. Aktarıcı yeniden başlarsa bekleyen iletiler silinir.

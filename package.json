@@ -31,6 +31,7 @@
     "./timings": "./timings.mjs",
     "./desktop": "./desktop.mjs",
     "./outages": "./outages.mjs",
-    "./keys": "./keys.mjs"
+    "./keys": "./keys.mjs",
+    "./mailqueue": "./mailqueue.mjs"
   }
 }
