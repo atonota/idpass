@@ -15,8 +15,9 @@ export class Idpass {
   #signedOut = false
   #identity = null
   #session = 0
+  #providers
 
-  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate}) {
+  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate, providers = []}) {
     const url = new URL(returnTo)
     if (url.username || url.password || url.hash || url.search ||
         !(url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === 'localhost'))) {
@@ -25,6 +26,11 @@ export class Idpass {
     if (navigate !== undefined && typeof navigate !== 'function') {
       throw new TypeError('Geçersiz yönlendirici')
     }
+    // External sign-in providers are Keycloak aliases. Keycloak links them after re-authentication.
+    if (!Array.isArray(providers) || !providers.every(alias => typeof alias === 'string' && /^[a-z0-9][a-z0-9_-]{0,63}$/i.test(alias))) {
+      throw new TypeError('Geçersiz kimlik sağlayıcısı')
+    }
+    this.#providers = Object.freeze([...new Set(providers)])
     this.#client = client
     this.#returnTo = url.href
     this.#registration = registration
@@ -196,9 +202,21 @@ export class Idpass {
     return this.#run(action, () => this.#client.updateToken(minValidity))
   }
 
+  get providers() { return this.#providers }
+
   login() {
     return this.#run('login', async () => {
       await this.#client.login(this.#entryOptions())
+      if (this.#client.authenticated) this.#reauth = false
+    })
+  }
+  // Signs in through an external provider. Keycloak's first broker login flow asks the
+  // local account owner to confirm and re-authenticate before it links the external identity.
+  // The result is the same issuer and subject as a local sign-in.
+  loginWith(alias) {
+    if (!this.#providers.includes(alias)) return Promise.reject(new Error('Bilinmeyen kimlik sağlayıcısı'))
+    return this.#run('login', async () => {
+      await this.#client.login({...this.#entryOptions(), idpHint: alias})
       if (this.#client.authenticated) this.#reauth = false
     })
   }

@@ -40,6 +40,43 @@
   },
 
   "ssoSessionIdleTimeout": 300,
+  "identityProviders": [{
+    "alias": "deneme",
+    "displayName": "Deneme",
+    "providerId": "oidc",
+    "enabled": true,
+    "trustEmail": false,
+    "storeToken": false,
+    "linkOnly": false,
+    "firstBrokerLoginFlowAlias": "idpass-hesap-bagla",
+    "config": {
+      "issuer": "http://idpass-oidc:8081",
+      "authorizationUrl": "http://localhost:8081/authorize",
+      "tokenUrl": "http://idpass-oidc:8081/token",
+      "jwksUrl": "http://idpass-oidc:8081/jwks",
+      "validateSignature": "true",
+      "useJwksUrl": "true",
+      "pkceEnabled": "true",
+      "pkceMethod": "S256",
+      "clientId": "idpass-local",
+      "clientAuthMethod": "client_secret_post",
+      "clientSecret": "${vault.deneme_client_secret}",
+      "defaultScope": "openid email profile",
+      "syncMode": "IMPORT"
+    }
+  }],
+  "authenticationFlows": [{
+    "alias": "idpass-hesap-bagla",
+    "description": "Links an external identity only after the local account owner confirms and signs in again.",
+    "providerId": "basic-flow",
+    "topLevel": true,
+    "builtIn": false,
+    "authenticationExecutions": [
+      {"authenticator": "idp-detect-existing-broker-user", "authenticatorFlow": false, "requirement": "REQUIRED", "priority": 10, "userSetupAllowed": false},
+      {"authenticator": "idp-confirm-link", "authenticatorFlow": false, "requirement": "REQUIRED", "priority": 20, "userSetupAllowed": false},
+      {"authenticator": "idp-username-password-form", "authenticatorFlow": false, "requirement": "REQUIRED", "priority": 30, "userSetupAllowed": false}
+    ]
+  }],
   "clients": [{
     "clientId": "idpass-local",
     "enabled": true,

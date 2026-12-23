@@ -45,6 +45,23 @@ Aynı adresle yeni kayıt gelirse Keycloak hesap açmaz.
 
 Oturum 5 dakika boş kalırsa Keycloak oturumu kapatır. Korunan işlemden önce `auth.authorize()` çağırın. Bu çağrı oturumu sunucuda yeniler ve boş kalma süresini sıfırlar. Süre dolduysa çağrı "Yeniden giriş gerekli" hatası verir. O zaman `auth.login()` çağırın. İstemci yeni girişte kullanıcıdan yeniden doğrulama ister. Toplam oturum süresi Keycloak varsayılanında kalır.
 
+## Dış hesabı bağlama
+
+Dış sağlayıcıyı Keycloak'ta tanımlayın. `keycloak.json` örneğinde sağlayıcının adı `deneme` olur.
+İstemciye izin verilen sağlayıcıları `providers` ayarıyla verin. Örneğin `new Idpass(adapter, {returnTo, providers:['deneme']})` yazın.
+Dış girişi `auth.loginWith('deneme')` başlatır. Listede olmayan sağlayıcıya istemci yönlendirme yapmaz.
+
+Keycloak e-postaya güvenerek hesap açmaz. Hesapları da e-postaya bakarak kendiliğinden bağlamaz.
+Dış hesap ilk kez gelince Keycloak `idpass-hesap-bagla` akışını çalıştırır. Bu akışta üç adım vardır:
+
+1. Keycloak aynı e-postayla kayıtlı yerel hesabı bulur.
+2. Kullanıcı bağlamayı onaylar.
+3. Kullanıcı yerel parolasıyla yeniden giriş yapar.
+
+Yeniden giriş başarılı olursa Keycloak dış kimliği yerel hesaba bağlar. Sonra iki giriş yolu aynı kullanıcı numarasını verir.
+Yeniden giriş başarısız olursa hesaplar ayrı kalır. İstemcinin durumu `error` olur.
+Sağlayıcının istemci sırrını Keycloak kasasına `deneme_client_secret` adıyla koyun. Sırrı dosyaya yazmayın.
+
 ## Parola sıfırlama
 
 “Parolamı unuttum” eylemi için `auth.resetPassword()` çağırın veya Keycloak giriş ekranındaki bağlantıyı kullanın.
