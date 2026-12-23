@@ -45,6 +45,15 @@ Aynı adresle yeni kayıt gelirse Keycloak hesap açmaz.
 
 Oturum 5 dakika boş kalırsa Keycloak oturumu kapatır. Korunan işlemden önce `auth.authorize()` çağırın. Bu çağrı oturumu sunucuda yeniler ve boş kalma süresini sıfırlar. Süre dolduysa çağrı "Yeniden giriş gerekli" hatası verir. O zaman `auth.login()` çağırın. İstemci yeni girişte kullanıcıdan yeniden doğrulama ister. Toplam oturum süresi Keycloak varsayılanında kalır.
 
+## Oturum olayı sürümleri
+
+Başka sekme veya istemci oturum olayı gönderebilir. Bu olayı `auth.receive(olay)` ile iletin.
+İstemci olayı sürümüne göre çözer. Desteklenen sürümler `SESSION_EVENT_VERSIONS` listesindedir.
+Sürüm 1 eski istemcilerin biçimidir. Örnek: `{version: 1, type: 'logout'}`.
+Sürüm 2 güncel biçimdir. Örnek: `{version: 2, type: 'session', state: 'ended'}`.
+Oturum bitti olayı durumu `guest` yapar. Süre doldu olayı durumu `expired` yapar.
+Sürüm bilinmiyorsa istemci durumu değiştirmez. Bu durumda `receive` işlevi `false` döner.
+
 ## Parola sıfırlama
 
 “Parolamı unuttum” eylemi için `auth.resetPassword()` çağırın veya Keycloak giriş ekranındaki bağlantıyı kullanın.
