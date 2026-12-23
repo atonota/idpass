@@ -57,11 +57,12 @@ function event(id, type, userId, minutes, clientId, extra = {}) {
   return {
     id, type, realmId: realm, clientId, userId, time: day + minutes * 60000,
     ipAddress: '198.51.100.' + minutes, sessionId: 'sess-ZZ-' + id,
+    ...extra,
     details: {
+      ...extra.details,
       auth_method: 'openid-connect', code_id: 'kod-ZZ-' + id, username: userId + '@ornek.test',
       password: 'Parola-ZZ-111', otp: '482913', session_key: 'oturum-anahtari-ZZ',
     },
-    ...extra,
   }
 }
 
@@ -72,14 +73,14 @@ test('ID-133-A iki kurumdan giriş olayları: her kurum yalnız kendi özetini a
     pageSize: 2,
     users: [member('calisan-a1', 'kurum-a'), member('calisan-a2', 'kurum-a'), member('calisan-b1', 'kurum-b')],
     events: [
-      event('a-giris-1', 'LOGIN', 'calisan-a1', 5, 'idpass-portal'),
-      event('a-hata-1', 'LOGIN_ERROR', 'calisan-a2', 10, 'idpass-portal', {error: 'invalid_user_credentials'}),
-      event('b-giris-1', 'LOGIN', 'calisan-b1', 15, 'kurum-b-uygulama'),
-      event('b-hata-1', 'LOGIN_ERROR', 'calisan-b1', 20, 'kurum-b-uygulama', {error: 'invalid_user_credentials'}),
-      event('a-yenile', 'REFRESH_TOKEN', 'calisan-a1', 25, 'idpass-portal'),
-      event('a-eposta', 'UPDATE_EMAIL', 'calisan-a1', 30, 'idpass-portal'),
+      event('a-giris-1', 'LOGIN', 'calisan-a1', 5, 'idpass-portal', {details: {idp_tenant: 'kurum-a'}}),
+      event('a-hata-1', 'LOGIN_ERROR', 'calisan-a2', 10, 'idpass-portal', {details: {idp_tenant: 'kurum-a'}, error: 'invalid_user_credentials'}),
+      event('b-giris-1', 'LOGIN', 'calisan-b1', 15, 'kurum-b-uygulama', {details: {idp_tenant: 'kurum-b'}}),
+      event('b-hata-1', 'LOGIN_ERROR', 'calisan-b1', 20, 'kurum-b-uygulama', {details: {idp_tenant: 'kurum-b'}, error: 'invalid_user_credentials'}),
+      event('a-yenile', 'REFRESH_TOKEN', 'calisan-a1', 25, 'idpass-portal', {details: {idp_tenant: 'kurum-a'}}),
+      event('a-eposta', 'UPDATE_EMAIL', 'calisan-a1', 30, 'idpass-portal', {details: {idp_tenant: 'kurum-a'}}),
       // Outside the time range: belongs to the next run.
-      event('a-sonra', 'LOGIN', 'calisan-a1', 61, 'idpass-portal'),
+      event('a-sonra', 'LOGIN', 'calisan-a1', 61, 'idpass-portal', {details: {idp_tenant: 'kurum-a'}}),
     ],
   })
   const exporter = new OrganizationEventExport({
@@ -145,12 +146,12 @@ test('ID-133-B başka kuruma ait bildirim: yanlış hedefe veri gönderilmez', a
       // The event came through kurum-a's fixed enterprise provider, but the member says kurum-b.
       event('saglayici-a', 'LOGIN', 'calisan-b1', 6, 'idpass-portal', {details: {identity_provider: 'kurum-a-saml'}}),
       // kurum-c has no subscription. Its event goes nowhere.
-      event('c-giris', 'LOGIN', 'calisan-c1', 10, 'kurum-c-uygulama'),
+      event('c-giris', 'LOGIN', 'calisan-c1', 10, 'kurum-c-uygulama', {details: {idp_tenant: 'kurum-c'}}),
       // A member without an organization and an unknown user go nowhere.
       event('kurumsuz', 'LOGIN', 'kurumsuz', 12, 'idpass-portal'),
       event('bilinmeyen', 'LOGIN_ERROR', 'yok', 13, 'idpass-portal', {error: 'user_not_found'}),
       // A real event of kurum-b still goes to kurum-b only.
-      event('b-giris', 'LOGIN', 'calisan-b1', 20, 'kurum-b-uygulama'),
+      event('b-giris', 'LOGIN', 'calisan-b1', 20, 'kurum-b-uygulama', {details: {idp_tenant: 'kurum-b'}}),
     ],
   })
   const exporter = new OrganizationEventExport({
@@ -189,4 +190,25 @@ test('ID-133-B başka kuruma ait bildirim: yanlış hedefe veri gönderilmez', a
     assert.throws(() => new OrganizationEventExport({keycloak: area.keycloak, sink: area.sink, subscriptions: {'kurum-a': {types: ['LOGIN'], endpoint}}}), TypeError)
   }
   await assert.rejects(exporter.run({from: window.to, to: window.from}), TypeError)
+})
+
+test('ID-133 kurum değişince eski veya kurumu belirsiz olaylar yeni kuruma gitmez', async () => {
+  const area = trial('id-133-transfer', {
+    users: [member('uye', 'yeni')],
+    events: [
+      event('eski', 'LOGIN', 'uye', 1, 'ortak', {details: {idp_tenant: 'eski'}}),
+      event('belirsiz', 'LOGIN', 'uye', 2, 'ortak'),
+      event('tanimsiz', 'LOGIN', 'uye', 3, 'ortak', {details: {identity_provider: 'belirsiz'}}),
+      event('uyusmaz', 'LOGIN', 'uye', 4, 'ortak', {details: {identity_provider: 'eski-saml', idp_tenant: 'yeni'}}),
+      event('dogrulandi', 'LOGIN', 'uye', 5, 'ortak', {details: {identity_provider: 'yeni-saml'}}),
+    ],
+  })
+  const exporter = new OrganizationEventExport({
+    keycloak: area.keycloak, sink: area.sink,
+    enterprises: new EnterpriseRegistry({eski: 'eski-saml', yeni: 'yeni-saml'}),
+    subscriptions: {yeni: {types: ['LOGIN'], endpoint: area.endpoint('yeni')}},
+  })
+  await exporter.run(window)
+  const [summary] = bodies(area.received, area.endpoint('yeni'))
+  assert.deepEqual(summary.events.map(row => row.id), ['dogrulandi'])
 })

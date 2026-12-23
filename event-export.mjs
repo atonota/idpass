@@ -174,16 +174,14 @@ export class OrganizationEventExport {
     }
   }
 
-  // An event that itself names another organization is not trusted for either organization.
+  // Membership can change. Require evidence from the time of the event as well.
   #agrees(event, organization) {
-    const details = event.details && typeof event.details === 'object' ? event.details : {}
+    const details = event.details
+    if (!details || typeof details !== 'object' || Array.isArray(details)) return false
     const claimed = details.idp_tenant
     if (claimed !== undefined && claimed !== organization) return false
     const provider = details.identity_provider
-    if (this.#enterprises && nonEmpty(provider)) {
-      const fixed = this.#enterprises.organizationOf(provider)
-      if (fixed !== undefined && fixed !== organization) return false
-    }
-    return true
+    if (provider === undefined) return claimed === organization
+    return nonEmpty(provider) && this.#enterprises?.organizationOf(provider) === organization
   }
 }
