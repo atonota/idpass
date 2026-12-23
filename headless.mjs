@@ -407,6 +407,9 @@ export class Idpass {
   #identity = null
   #profile
   #session = 0
+  #actionStatus = null
+  #passkey = Object.freeze({status: 'idle'})
+
   #users
   #tabs
   #channel = null
@@ -515,7 +518,7 @@ export class Idpass {
         }
         if (this.#closed) return
         if (typeof action !== 'string' || !['success', 'cancelled', 'error'].includes(status)) return
-        if (action === PASSKEY_ACTION) this.#passkeyResult = status
+        if (action === PASSKEY_ACTION) this.#passkeyResult = this.#actionStatus = status
         this.#action = Object.freeze({action, status})
       },
     }
@@ -529,6 +532,8 @@ export class Idpass {
   get lastAction() { return this.#action }
 
   get passwordChange() { return this.#passwordChange }
+
+  get passkey() { return this.#passkey }
 
   get state() { return this.#state }
 
@@ -778,10 +783,11 @@ export class Idpass {
     this.#init ??= Promise.resolve().then(() => {
       if (this.#closed) return false
       return initOnce(this.#client, {flow: 'standard', pkceMethod: 'S256', redirectUri: this.#returnTo})
-    }).then(() => {
+    }).then(async () => {
       this.#scrubAddress()
       this.#listen()
       this.#settle('guest')
+      await this.#finishPasskey()
       return this.state
     }).catch(reason => {
       this.#scrubAddress()
@@ -836,7 +842,7 @@ export class Idpass {
       if (this.#closed) return this.state
       if (this.#pending?.promise !== promise) throw new Error('Oturum değişti')
       // These actions keep the current sign-in. Only a changed session moves the state.
-      const renewal = action === 'refresh' || action === 'authorize' || action === 'addPasskey'
+      const renewal = action === 'refresh' || action === 'authorize' || action === 'addPasskey' || action === 'registerPasskey'
       const generation = this.#session
       if (!renewal) this.#publish(action)
       if (this.#closed) return this.state
@@ -858,6 +864,7 @@ export class Idpass {
           this.#expire()
           throw new Error('Yeniden giriş gerekli')
         }
+        if (action === 'registerPasskey') throw new Error('Geçiş anahtarı kaydedilemedi')
         if (action === 'addPasskey') throw new Error('Geçiş anahtarı eklenemedi')
         this.#fail(reason)
         throw new Error('Kimlik işlemi tamamlanamadı')
@@ -1257,6 +1264,60 @@ export class Idpass {
       return this.#passkeyResult
     })
   }
+  // Keycloak runs the registration for the signed-in account. The app never sees key material.
+  registerPasskey() {
+    if (!this.state.authenticated || this.#reauth || this.#signedOut) return Promise.reject(new Error('Giriş gerekli'))
+    return this.#run('registerPasskey', async () => {
+      this.#actionStatus = null
+      await this.#client.login({...this.#baseOptions(), action: PASSKEY_ACTION})
+    }).then(async () => {
+      await this.#finishPasskey()
+      return this.#passkey
+    })
+  }
+
+  // The account's passkeys as Keycloak lists them: device label and creation time only.
+  async listPasskeys() {
+    if (!this.state.authenticated) throw new Error('Giriş gerekli')
+    const client = this.#client
+    const base = typeof client.authServerUrl === 'string' ? client.authServerUrl.replace(/\/+$/, '') : ''
+    const fetcher = this.#fetch ?? globalThis.fetch
+    if (!base || typeof fetcher !== 'function' || typeof client.token !== 'string') throw new Error('Anahtar listesi alınamadı')
+    const url = base + '/realms/' + encodeURIComponent(client.realm) +
+      '/account/credentials?type=' + PASSKEY_ACTION + '&user-credentials=true'
+    const response = await fetcher(url, {headers: {Authorization: 'Bearer ' + client.token, Accept: 'application/json'}})
+    if (!response?.ok) throw new Error('Anahtar listesi alınamadı')
+    const body = await response.json()
+    const keys = []
+    for (const group of Array.isArray(body) ? body : []) {
+      if (group?.type !== PASSKEY_ACTION) continue
+      for (const meta of Array.isArray(group.userCredentialMetadatas) ? group.userCredentialMetadatas : []) {
+        const credential = meta?.credential
+        const label = typeof credential?.userLabel === 'string' ? credential.userLabel.trim().slice(0, 100) : ''
+        if (!label) continue
+        keys.push(Object.freeze({label, created: Number.isFinite(credential.createdDate) ? credential.createdDate : 0}))
+      }
+    }
+    return Object.freeze(keys.sort((a, b) => a.created - b.created))
+  }
+
+  // Reads the action result once. A success without a listed, labelled key counts as an error.
+  async #finishPasskey() {
+    const status = this.#actionStatus
+    this.#actionStatus = null
+    if (!status || this.#closed) return
+    if (status === 'cancelled') return this.#setPasskey({status: 'cancelled'})
+    if (status !== 'success' || !this.state.authenticated) return this.#setPasskey({status: 'error'})
+    try {
+      const newest = (await this.listPasskeys()).at(-1)
+      this.#setPasskey(newest ? {status: 'registered', label: newest.label} : {status: 'error'})
+    } catch {
+      this.#setPasskey({status: 'error'})
+    }
+  }
+
+  #setPasskey(result) { if (!this.#closed) this.#passkey = Object.freeze(result) }
+
   refresh() { return this.#renew('refresh', 30) }
   // Call before every protected action. The forced refresh lets Keycloak check and reset its idle limit.
   authorize() {
