@@ -6,7 +6,7 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 
-from control.idpass_cloud.snippet import (  # noqa: E402
+from control.idpass_cloud.snippet import (
     InvalidRequest,
     NotSignedIn,
     PermissionDenied,

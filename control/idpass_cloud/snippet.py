@@ -27,6 +27,11 @@ try:  # Frappe is only present on a real site. The core logic runs without it.
 except ImportError:  # pragma: no cover - depends on the environment
     _frappe = None
 
+if _frappe is None:
+    BACKEND_ERRORS = (LookupError, OSError, RuntimeError, TypeError, ValueError)
+else:
+    from .records import BACKEND_ERRORS
+
 APPLICATION_DOCTYPE = "Idpass Application"
 REDIRECT_DOCTYPE = "Idpass Redirect URI"
 ENVIRONMENTS = ("test", "live")
@@ -155,7 +160,7 @@ def setup_snippet(body: object, *, session, access, applications, realms) -> dic
         user = session.current_user()
     except NotSignedIn:
         raise
-    except Exception:
+    except BACKEND_ERRORS:
         raise NotSignedIn("Oturum doğrulanamadı") from None
     if not isinstance(user, str) or user.strip() in ("", "Guest"):
         raise NotSignedIn("Oturum doğrulanamadı")
@@ -164,14 +169,14 @@ def setup_snippet(body: object, *, session, access, applications, realms) -> dic
     denied = PermissionDenied("Bu uygulamanın örneğini göremezsiniz")
     try:
         allowed = access.can_view_application(user, client_id) is True
-    except Exception:
+    except BACKEND_ERRORS:
         allowed = False
     if not allowed:
         raise denied
 
     try:
         record = applications.public_fields(client_id)
-    except Exception:
+    except BACKEND_ERRORS:
         raise ReadFailed("Uygulama bilgisi okunamadı") from None
     if not isinstance(record, Mapping) or record.get("client_id") != client_id:
         raise denied
