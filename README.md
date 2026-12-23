@@ -851,6 +851,13 @@ Logo dosyası yalnız temadan gelir. Anahtar `theme/login/theme.properties` içi
 Yeni uygulama için SVG dosyasını `theme/login/resources/img/brands/` klasörüne koyun. Sonra `theme.properties` dosyasına bir satır ekleyin.
 Anahtar tanımsızsa sayfa temel işareti gösterir. İstekteki ya da istemcideki logo adresi kullanılmaz. Bu yüzden dışarıdan logo eklenmez.
 
+## Kuruma göre giriş yardımı
+
+Giriş yardımı bağlantısı yalnız doğrulanmış kayıttan seçilir ve genel destek seçeneği her ekranda korunur.
+Keycloak giriş temasında adresler `theme/login/theme.properties` içindeki `atLoginHelp.default` (genel destek) ve `atLoginHelp.<kurum>` satırlarında `https://` adresi olarak tanımlanır.
+`theme/login/footer.ftl` kurum anahtarını yalnız sunucunun doğruladığı kurum kaydından (`organization.alias` veya kayıtlı istemcinin `idpass.organization` özniteliği) okur; istekten ya da kullanıcıdan gelen yardım adresi ekrana konmaz.
+Arayüz katmanında `@atonota/idpass/login-help` (veya `@atonota/idpass`) yolundaki `LoginHelp` sınıfını `new Idpass(adapter, {returnTo, loginHelp, organization})` ile bağlayın ve `auth.loginHelp()` ya da `view.loginHelp()` ile okuyun.
+
 ## Kurtarma kodları
 
 Kullanıcı giriş yaptıktan sonra `auth.recoveryCodes()` çağırın. Bu çağrı Keycloak'un kendi kurtarma kodu sayfasını açar.

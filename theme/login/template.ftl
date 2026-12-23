@@ -10,6 +10,7 @@
      start with "at-". The body id is "at-page". The import map loads its module from this theme.
      The rename list is in login-style/build.sh.
   6. Logo uygulamaya göre seçilir. Kayıtlı istemcinin "idpass.brand" değeri temadaki logoyu seçer (ID-70).
+  7. Giriş yardımı doğrulanmış kurum kaydından seçilir; genel destek seçeneği korunur (ID-73).
   Keycloak sürümü değişince bu dosyayı yeni temel şablonla karşılaştırın.
 -->
 <#import "field.ftl" as field>

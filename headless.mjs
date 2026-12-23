@@ -5,7 +5,8 @@ import {LoginLimit} from './login-limit.mjs'
 import {RefreshRate} from './refresh-rate.mjs'
 import {SecondFactorPolicy} from './second-factor.mjs'
 import {GroupRoles} from './group-roles.mjs'
-export {LoginTimings, LoginLimit, RefreshRate, SecondFactorPolicy, GroupRoles}
+import {LoginHelp} from './login-help.mjs'
+export {LoginTimings, LoginLimit, RefreshRate, SecondFactorPolicy, GroupRoles, LoginHelp}
 // Keycloak's required action that registers a passkey. The private key stays on the user's device.
 const PASSKEY_TYPE = 'webauthn-passwordless'
 const PASSKEY_ACTION = 'webauthn-register-passwordless'
@@ -989,8 +990,10 @@ export class Idpass {
   #outageVersion = 0
   #refreshingDepth = 0
   #refreshHookFired = false
+  #loginHelp
+  #organization
 
-  constructor(client, {returnTo, desktop, extension, logoutReceiver, network, sessionStore, timings, refreshRate, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, loginLimit, clock, verificationCooldown = 60, identityProviders, outages, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin', organizationPolicies = {}, groupRoles, verificationPolicy = VerificationPolicy.DEFAULT, now}) {
+  constructor(client, {returnTo, desktop, extension, logoutReceiver, network, sessionStore, timings, refreshRate, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, loginLimit, loginHelp, organization, clock, verificationCooldown = 60, identityProviders, outages, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin', organizationPolicies = {}, groupRoles, verificationPolicy = VerificationPolicy.DEFAULT, now}) {
     if (theme !== undefined || tokens !== undefined) {
       throw new TypeError('Tema yapılandırması durumdan ayrı verilmelidir')
     }
@@ -1083,6 +1086,10 @@ export class Idpass {
     if (refreshRate !== undefined && !(refreshRate instanceof RefreshRate)) throw new TypeError('Geçersiz yenileme kaydı')
     this.#refreshRate = refreshRate
     this.#loginTimeout = loginTimeout
+    this.#loginHelp = loginHelp === undefined
+      ? LoginHelp.DEFAULT
+      : (loginHelp instanceof LoginHelp ? loginHelp : new LoginHelp(loginHelp))
+    this.#organization = organization === undefined ? null : LoginHelp.parseKey(organization)
     this.#disclosure = new Disclosure(scopes)
     if (app !== undefined) this.#app = Idpass.#mobileApp(app, home)
     // A new application on the same adapter, for example after a reopen, replaces the old one.
@@ -1426,6 +1433,26 @@ export class Idpass {
 
   // What the app asks for, split into required and optional fields with their purpose.
   disclosure() { return this.#disclosure.describe(this.#locale) }
+
+  // Sign-in help selected strictly from verified records, preserving general support.
+  loginHelp(context) {
+    if (this.#closed) throw new Error('İstemci kapalı')
+    if (arguments.length > 1) throw new TypeError('Geçersiz yardım bağlamı')
+    const verifiedOrg = this.#identity?.organization ?? this.#organization ?? undefined
+    if (context === undefined) {
+      return this.#loginHelp.resolve({organization: verifiedOrg, locale: this.#locale})
+    }
+    if (typeof context === 'string') {
+      return this.#loginHelp.resolve({organization: context, locale: this.#locale})
+    }
+    if (!isPlainObject(context)) throw new TypeError('Geçersiz yardım bağlamı')
+    const hasOrg = Object.hasOwn(context, 'organization')
+    return this.#loginHelp.resolve({
+      ...context,
+      organization: hasOrg ? context.organization : verifiedOrg,
+      locale: context.locale ?? this.#locale,
+    })
+  }
 
   // The data the app may use now. An unverified email is never included.
   sharedData() {
@@ -4481,6 +4508,12 @@ export class AuthView {
   authorize() { return this.#invoke('authorize', arguments.length) }
   recheckSession() { return this.#invoke('authorize', arguments.length) }
   logout() { return this.#invoke('logout', arguments.length) }
+
+  loginHelp(context) {
+    if (this.#closed) throw new Error('Görünüm kapalı')
+    if (arguments.length > 1) throw new TypeError('Geçersiz yardım bağlamı')
+    return this.#auth.loginHelp(context)
+  }
 
   verificationLevel(operation) {
     if (this.#closed) throw new Error('Görünüm kapalı')
