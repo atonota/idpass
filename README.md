@@ -76,3 +76,18 @@ Giriş ve kayıtta dil seçmek için kurucu seçeneklerine `locale: 'tr-TR'` vey
 Görünüm yalnız `status` ve `authenticated` değerlerini alır. Kişiyi eşleştirmek için `auth.identity` değerini okuyun. Bu değer yalnız sağlayıcı adresini (`issuer`) ve kalıcı kullanıcı numarasını (`subject`) taşır. Uygulama yetkisini sunucuda ayrıca denetleyin.
 
 Çıkış yalnız bu cihazın oturumunu kapatır. `auth.logout()` önce yerel oturumu geçersiz kılar. Sonra Keycloak çıkışını kayıtlı dönüş adresiyle tamamlar. Korunan sayfayı `new ProtectedPage(auth, yukle)` ile açın. Oturum kapanınca sayfa içeriği silinir. Eski oturumla gelen geç yanıt gösterilmez.
+
+## Kurtarma kodlarını yenileme
+
+Üye giriş yaptıktan sonra `auth.regenerateRecoveryCodes()` çağırın.
+Bu çağrı Keycloak'un kurtarma kodu sayfasını açar.
+Keycloak önce üyeden yeniden kimlik doğrulaması ister.
+Sonra Keycloak yeni bir kod grubu üretir.
+Üye yeni grubu kaydedince Keycloak eski grubu iptal eder.
+Eski gruptaki kullanılmamış kodlar artık çalışmaz.
+Yeni gruptaki her kod yalnız bir kez çalışır.
+Üye "İptal" düğmesine basarsa eski grup geçerli kalır.
+Dönüşte `auth.lastAction` değeri sonucu gösterir.
+Örneğin `{action: 'CONFIGURE_RECOVERY_AUTHN_CODES', status: 'success'}` döner.
+Kodlar uygulamaya ve ekran durumuna gelmez.
+Yerel imaj `recovery-codes` özelliğini açık başlatır.
