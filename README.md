@@ -22,8 +22,7 @@ const adapter = new Keycloak({url:'http://localhost:8080', realm:'idpass-local',
 const auth = new Idpass(adapter, {returnTo:'http://localhost:5173/', navigate: new BrowserNavigator().navigate})
 const unsubscribe = auth.subscribe(state => console.log(state.status))
 await auth.start()
-// auth.login(), auth.register(), auth.resetPassword(), auth.account(), auth.refresh(), auth.logout()
-// auth.login(), auth.register(), auth.switchAccount(), auth.resetPassword(), auth.refresh(), auth.logout()
+// auth.login(), auth.register(), auth.switchAccount(), auth.resetPassword(), auth.changeEmail(), auth.account(), auth.refresh(), auth.logout()
 // Korunan her işlemden önce: await auth.authorize()
 // unsubscribe(), auth.close()
 ```
@@ -129,6 +128,8 @@ Oturum bitti olayı durumu `guest` yapar. Süre doldu olayı durumu `expired` ya
 Sürüm bilinmiyorsa istemci durumu değiştirmez. Bu durumda `receive` işlevi `false` döner.
 
 ## Parola sıfırlama
+
+E-posta adresini değiştirmek için `auth.changeEmail()` çağırın. Keycloak önce parolayı yeniden sorar. Sonra yeni adrese bir bağlantı gönderir. Bağlantı açılana kadar eski adres geçerli kalır. Hesap numarası değişmez. `auth.email` yalnız doğrulanmış adresi verir. Arayüz kitaplığı adresi ve parolayı kendisi almaz.
 
 “Parolamı unuttum” eylemi için `auth.resetPassword()` çağırın veya Keycloak giriş ekranındaki bağlantıyı kullanın.
 İstemci e-posta ya da parola almaz; kullanıcıyı Keycloak `forgot-credentials` akışına (`login-reset-password.ftl`) yönlendirir.
