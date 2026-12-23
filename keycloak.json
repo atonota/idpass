@@ -500,6 +500,23 @@
         "defaultScope": "openid profile email",
         "syncMode": "IMPORT"
       }
+    },
+    {
+      "alias": "google",
+      "displayName": "Google",
+      "providerId": "google",
+      "enabled": true,
+      "trustEmail": true,
+      "storeToken": false,
+      "linkOnly": false,
+      "hideOnLogin": false,
+      "firstBrokerLoginFlowAlias": "idpass first broker login",
+      "config": {
+        "clientId": "${IDPASS_GOOGLE_CLIENT_ID:idpass-local-google}",
+        "clientSecret": "${vault.idpass_google_client_secret}",
+        "syncMode": "IMPORT",
+        "defaultScope": "openid email profile"
+      }
     }
   ],
   "identityProviderMappers": [

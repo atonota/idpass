@@ -1221,6 +1221,7 @@ export class Idpass {
       if (this.#client.authenticated) this.#reauth = false
     })
   }
+
   // Keycloak shows its own account chooser. Only a newly issued token counts as a new choice.
   // A cancelled or failed choice keeps the old session, but the call reports no selection.
   switchAccount() {
