@@ -15,6 +15,7 @@ export class Idpass {
   #signedOut = false
   #identity = null
   #session = 0
+  #callbackFailed = false
 
   constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate}) {
     const url = new URL(returnTo)
@@ -37,6 +38,9 @@ export class Idpass {
     client.onAuthLogout = () => this.#publish('guest')
     client.onAuthRefreshError = () => this.#expire()
     client.onTokenExpired = () => this.#publish('expired')
+    // keycloak-js reports a failed return from the sign-in page here, before init rejects.
+    // Examples: the form timed out, or old form data brought back a used code.
+    client.onAuthError = () => { this.#callbackFailed = true }
   }
 
   get state() { return this.#state }
@@ -112,6 +116,12 @@ export class Idpass {
       return this.#client.init({flow: 'standard', pkceMethod: 'S256', redirectUri: this.#returnTo})
     }).then(() => {
       this.#settle('guest')
+      return this.state
+    }, reason => {
+      if (!this.#callbackFailed || this.#closed) throw reason
+      // The old request is not sent again. The user starts a new sign-in.
+      try { this.#client.clearToken?.() } catch {}
+      this.#expire()
       return this.state
     }).catch(() => {
       this.#publish('error')
@@ -261,7 +271,7 @@ export class Idpass {
     this.#state = Object.freeze({status: 'closed', authenticated: false})
     const listeners = [...this.#listeners]
     this.#listeners.clear()
-    for (const key of ['onAuthLogout','onAuthRefreshError','onTokenExpired']) this.#client[key] = undefined
+    for (const key of ['onAuthLogout','onAuthRefreshError','onTokenExpired','onAuthError']) this.#client[key] = undefined
     for (const listener of listeners) listener(this.#state)
   }
 }
