@@ -1270,7 +1270,7 @@ export class Idpass {
   // Issuer and subject together identify the person. Never part of the view state.
   get identity() { return this.#identity }
   // Permitted account profile snapshot or configured display summary, kept separate from session state and tokens.
-  get profile() { return this.#userProfile.data ?? this.#profile?.view ?? null }
+  get profile() { return this.#profile ? this.#profile.view : this.#userProfile.data }
   get userProfile() { return this.#userProfile }
   get allowedProfileFields() { return this.#userProfile.allowedFields }
   get editableProfileFields() { return this.#userProfile.editableFields }
@@ -3573,6 +3573,7 @@ export class UserProfile {
   }
 
   async #callProvider(ticket, before, operation) {
+    this.#guardSession(ticket, before)
     let result
     try {
       result = await operation()
@@ -3585,26 +3586,27 @@ export class UserProfile {
   }
 
   load() {
+    const ticket = this.#auth.ticket()
+    const before = this.#auth.identity
     return this.#serialize(async () => {
       await this.#auth.authorize()
       if (this.#closed) throw new Error('Profil kapalı')
-      const ticket = this.#auth.ticket()
-      const before = this.#auth.identity
       if (ticket === undefined || !before) throw new Error('Giriş gerekli')
       const raw = await this.#callProvider(ticket, before, () => this.#gateway.read(before))
       const projected = projectAllowedProfile(raw)
+      this.#guardSession(ticket, before)
       this.#publish(projected)
       return projected
     })
   }
 
   update(changes) {
+    const ticket = this.#auth.ticket()
+    const before = this.#auth.identity
     return this.#serialize(async () => {
       await this.#auth.authorize()
       if (this.#closed) throw new Error('Profil kapalı')
       const shape = validateUpdateShape(changes)
-      const ticket = this.#auth.ticket()
-      const before = this.#auth.identity
       if (ticket === undefined || !before) throw new Error('Giriş gerekli')
 
       const current = await this.#callProvider(ticket, before, () => this.#gateway.read(before))
@@ -3624,6 +3626,7 @@ export class UserProfile {
         throw new Error('Profil adı doğrulanamadı')
       }
       const projected = projectAllowedProfile(verified)
+      this.#guardSession(ticket, before)
       this.#publish(projected)
       return projected
     })

@@ -506,3 +506,23 @@ test('Oturum süresi dolduğunda veya çıkış sırasında bekleyen profil yan�
   assert.equal(idleTrial.auth.profile, null)
   idleTrial.auth.close()
 })
+
+test('Ad değişirken alan izinleri korunur ve hesap değişirse yazma durur', async () => {
+  const {auth, keycloak} = openTrial('alan-koruma', {
+    subject: 'user-fields', email: 'test@example.test', firstName: 'Ada', lastName: 'Kaya',
+  }, {profile: {name: true}})
+  await auth.login()
+  await auth.loadProfile()
+  assert.equal(auth.profile.email, undefined)
+  await auth.updateProfile({firstName: 'Can'})
+  assert.equal(auth.profile.email, undefined)
+  assert.equal(auth.userProfile.data.firstName, 'Can')
+  const before = keycloak.requests.length
+  auth.authorize = async () => {
+    await auth.logout()
+    await auth.login()
+  }
+  await assert.rejects(auth.updateProfile({firstName: 'Ece'}), /Oturum değişti/)
+  assert.equal(keycloak.requests.slice(before).some(req => req.method === 'POST'), false)
+  auth.close()
+})
