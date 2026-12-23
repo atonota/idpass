@@ -4,7 +4,8 @@ import {ProviderOutages} from './outages.mjs'
 import {LoginLimit} from './login-limit.mjs'
 import {RefreshRate} from './refresh-rate.mjs'
 import {SecondFactorPolicy} from './second-factor.mjs'
-export {LoginTimings, LoginLimit, RefreshRate, SecondFactorPolicy}
+import {GroupRoles} from './group-roles.mjs'
+export {LoginTimings, LoginLimit, RefreshRate, SecondFactorPolicy, GroupRoles}
 // Keycloak's required action that registers a passkey. The private key stays on the user's device.
 const PASSKEY_TYPE = 'webauthn-passwordless'
 const PASSKEY_ACTION = 'webauthn-register-passwordless'
@@ -950,6 +951,7 @@ export class Idpass {
   #onVisible
   #cancelled = false
   #secondFactor
+  #groupRoles
   #app
   #appState
   #extension
@@ -985,7 +987,7 @@ export class Idpass {
   #refreshingDepth = 0
   #refreshHookFired = false
 
-  constructor(client, {returnTo, desktop, extension, logoutReceiver, network, sessionStore, timings, refreshRate, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, loginLimit, clock, verificationCooldown = 60, identityProviders, outages, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin', organizationPolicies = {}, verificationPolicy = VerificationPolicy.DEFAULT, now}) {
+  constructor(client, {returnTo, desktop, extension, logoutReceiver, network, sessionStore, timings, refreshRate, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, loginLimit, clock, verificationCooldown = 60, identityProviders, outages, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin', organizationPolicies = {}, groupRoles, verificationPolicy = VerificationPolicy.DEFAULT, now}) {
     if (theme !== undefined || tokens !== undefined) {
       throw new TypeError('Tema yapılandırması durumdan ayrı verilmelidir')
     }
@@ -1047,6 +1049,9 @@ export class Idpass {
     if (typeof resolvedNow !== 'function') throw new TypeError('Geçersiz saat kaynağı')
     // Per-organization sign-in rule, for example {'<idp_tenant>': {secondFactor: true}}.
     this.#secondFactor = new SecondFactorPolicy({adminRole, organizations: organizationPolicies})
+    // Optional GroupRoles. Without it the app receives the token's realm roles as Keycloak issued them.
+    if (groupRoles !== undefined && !(groupRoles instanceof GroupRoles)) throw new TypeError('Geçersiz grup rolleri')
+    this.#groupRoles = groupRoles
     this.#now = resolvedNow
     this.#verificationPolicy = verificationPolicy instanceof VerificationPolicy
       ? verificationPolicy
@@ -1413,6 +1418,19 @@ export class Idpass {
   // The data the app may use now. An unverified email is never included.
   sharedData() {
     return this.state.authenticated ? this.#shared : null
+  }
+
+  // Realm roles this sign-in forwards to the app. Group roles are checked against the membership source.
+  // Returns null when nobody is signed in or the person changed while the source answered.
+  async roles() {
+    if (!this.state.authenticated || !this.#identity) return null
+    const identity = this.#identity
+    const roles = this.#client.tokenParsed?.realm_access?.roles
+    const list = Array.isArray(roles) ? roles.filter(role => typeof role === 'string' && role !== '') : []
+    const result = this.#groupRoles ? await this.#groupRoles.filter(identity, list) : Object.freeze([...new Set(list)])
+    const now = this.#identity
+    if (!this.state.authenticated || !now || now.issuer !== identity.issuer || now.subject !== identity.subject) return null
+    return result
   }
 
   #captureDisclosure() {
