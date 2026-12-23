@@ -25,6 +25,10 @@
   },
   "resetPasswordAllowed": true,
   "bruteForceProtected": true,
+  "eventsEnabled": true,
+  "eventsExpiration": 604800,
+  "enabledEventTypes": ["UPDATE_EMAIL", "SEND_VERIFY_EMAIL"],
+  "eventsListeners": ["jboss-logging"],
   "components": {
     "org.keycloak.userprofile.UserProfileProvider": [
       {

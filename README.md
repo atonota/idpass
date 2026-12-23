@@ -79,3 +79,18 @@ Giriş ve kayıtta dil seçmek için kurucu seçeneklerine `locale: 'tr-TR'` vey
 Görünüm yalnız `status` ve `authenticated` değerlerini alır. Kişiyi eşleştirmek için `auth.identity` değerini okuyun. Bu değer yalnız sağlayıcı adresini (`issuer`) ve kalıcı kullanıcı numarasını (`subject`) taşır. Uygulama yetkisini sunucuda ayrıca denetleyin.
 
 Çıkış yalnız bu cihazın oturumunu kapatır. `auth.logout()` önce yerel oturumu geçersiz kılar. Sonra Keycloak çıkışını kayıtlı dönüş adresiyle tamamlar. Korunan sayfayı `new ProtectedPage(auth, yukle)` ile açın. Oturum kapanınca sayfa içeriği silinir. Eski oturumla gelen geç yanıt gösterilmez.
+
+## Adres değişikliği uyarısı
+
+Keycloak yeni adresi onaylayınca `UPDATE_EMAIL` olayını kaydeder. Bu olay yalnız yeni kutudaki bağlantı açılınca oluşur.
+`@atonota/idpass/notices` yolundan `EmailChangeNotifier` ve `KeycloakEventSource` sınıflarını alın.
+`KeycloakEventSource` olayları Keycloak yönetim adresinden okur. Erişim anahtarını `view-events` yetkili hizmet hesabı verir.
+`EmailChangeNotifier` eski adrese tek bir güvenlik uyarısı gönderir. Posta göndermek için `send({to, subject, text})` işlevini siz verin.
+Uyarıda yeni adres, bağlantı ve kod yoktur. Bekleyen istek için uyarı gitmez. Modül hesap bilgisini değiştirmez.
+
+```js
+import {EmailChangeNotifier, KeycloakEventSource} from '@atonota/idpass/notices'
+const source = new KeycloakEventSource({url: 'http://localhost:8080', realm: 'idpass-local', token: adminToken})
+const notifier = new EmailChangeNotifier({send: mail})
+await notifier.drain(source)
+```
