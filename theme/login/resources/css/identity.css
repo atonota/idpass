@@ -1,0 +1,1060 @@
+/*
+ * Atonota giriş teması.
+ * Atonota bir kimlik ve güven markasıdır. Görsel dil sakin bir kâğıt zemine,
+ * koyu mürekkep rengine ve küçük bir mühür noktasına dayanır.
+ *
+ * Bu dosya temel temanın (keycloak.v2, PatternFly 5) üzerine yüklenir.
+ * White label (AJA-5436): the stock style comes from css/base.css with the "at-" prefix.
+ * Bütün renk, yazı, boşluk, köşe ve hareket değerleri aşağıdaki --at-* değişkenlerindedir.
+ * Kuralların içinde sabit değer yazılmaz.
+ */
+
+/* ---------- Yazı tipi: Outfit kendi sunucumuzdan gelir (SIL OFL 1.1, fonts/OFL.txt) ---------- */
+
+@font-face {
+  font-family: "Outfit Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("../fonts/outfit-latin-ext-wght-normal.woff2") format("woff2-variations");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
+    U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Outfit Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("../fonts/outfit-latin-wght-normal.woff2") format("woff2-variations");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* tokens:start */
+/* Generated section. Do not edit by hand. design/shared/build-css.mjs writes it from design/shared/tokens.json, a copy of the panel file (atonota/corecore-web). */
+:root {
+  --at-border-width: 1px;
+  --at-card-padding: 24px;
+  --at-card-radius: 10px;
+  --at-color-bg-button: #eef0f3;
+  --at-color-bg-button-hover: #e2e5ea;
+  --at-color-bg-elevated: #ffffff;
+  --at-color-bg-input: #ffffff;
+  --at-color-bg-layout: #f4f5f7;
+  --at-color-bg-panel: #ffffff;
+  --at-color-bg-panel-alt: #eef0f3;
+  --at-color-error: #ab3335;
+  --at-color-error-tint: rgba(185, 28, 28, 0.1);
+  --at-color-ink: #006f86;
+  --at-color-line: #cfd4dc;
+  --at-color-link: #006f86;
+  --at-color-link-active: #006e8e;
+  --at-color-link-hover: #006e89;
+  --at-color-ok: #166534;
+  --at-color-ok-tint: rgba(21, 128, 61, 0.12);
+  --at-color-primary: #00aacc;
+  --at-color-primary-active: #00baee;
+  --at-color-primary-hover: #00b2dd;
+  --at-color-text: #1b1f24;
+  --at-color-text-quiet: #4b5563;
+  --at-color-tint: rgba(0,170,204,0.12);
+  --at-color-warn: #92400e;
+  --at-color-warn-tint: rgba(180, 83, 9, 0.12);
+  --at-control-h-lg: 48px;
+  --at-control-h-md: 42px;
+  --at-control-h-sm: 36px;
+  --at-focus-indicator-color: #006f86;
+  --at-focus-indicator-size: 2px;
+  --at-font-body: 1rem;
+  --at-font-code: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --at-font-h1: 1.625rem;
+  --at-font-h2: 1.25rem;
+  --at-font-h3: 1.125rem;
+  --at-font-min: 0.875rem;
+  --at-font-ui: 'Outfit Variable', Outfit, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --at-font-weight-lg: 600;
+  --at-font-weight-md: 500;
+  --at-font-weight-sm: 400;
+  --at-form-max-width: 420px;
+  --at-hit-target: 44px;
+  --at-icon-size: 20px;
+  --at-line-height: 1.5;
+  --at-line-height-tight: 1.25;
+  --at-motion-duration-fast: 100ms;
+  --at-motion-duration-instant: 0ms;
+  --at-motion-duration-mid: 200ms;
+  --at-motion-easing-standard: cubic-bezier(.65, 0, .35, 1);
+  --at-primary-bg: #00aacc;
+  --at-primary-bg-active: #00baee;
+  --at-primary-bg-hover: #00b2dd;
+  --at-primary-text: rgba(0,0,0,0.85);
+  --at-primary-text-hover: rgba(0,0,0,1);
+  --at-radius: 5px;
+  --at-shadow-card: 0.13px 0.13px 0.19px 0 rgba(11,18,32,0.01), 0.27px 0.27px 0.38px 0 rgba(11,18,32,0.01), 0.53px 0.53px 0.75px 0 rgba(11,18,32,0.01), 1.06px 1.06px 1.5px 0 rgba(11,18,32,0.01), 2.12px 2.12px 3px 0 rgba(11,18,32,0.01), 4.24px 4.24px 6px 0 rgba(11,18,32,0.01), 8.49px 8.49px 12px 0 rgba(11,18,32,0.01);
+  --at-shadow-dropdown: 0px 0.06px 0.14px 0 rgba(11,18,32,0.02), 0px 0.13px 0.28px 0 rgba(11,18,32,0.02), 0px 0.25px 0.56px 0 rgba(11,18,32,0.02), 0px 0.5px 1.13px 0 rgba(11,18,32,0.02), 0px 1px 2.25px 0 rgba(11,18,32,0.02), 0px 2px 4.5px 0 rgba(11,18,32,0.02), 0px 4px 9px 0 rgba(11,18,32,0.02), 0px 8px 18px 0 rgba(11,18,32,0.02), 0px 16px 36px 0 rgba(11,18,32,0.02);
+  --at-space-lg: 24px;
+  --at-space-md: 16px;
+  --at-space-sm: 12px;
+  --at-space-xl: 32px;
+  --at-space-xs: 8px;
+  --at-space-xxl: 48px;
+  --at-space-xxs: 4px;
+}
+
+:root.at-theme-dark {
+  --at-color-bg-button: #34343B;
+  --at-color-bg-button-hover: #3F3F47;
+  --at-color-bg-elevated: #2A2A30;
+  --at-color-bg-input: #141418;
+  --at-color-bg-layout: #17171A;
+  --at-color-bg-panel: #1F1F23;
+  --at-color-bg-panel-alt: #2A2A30;
+  --at-color-error: #e88182;
+  --at-color-error-tint: rgba(248, 113, 113, 0.12);
+  --at-color-ink: #16b1d0;
+  --at-color-line: #3a3a42;
+  --at-color-link: #16b1d0;
+  --at-color-link-active: #00baee;
+  --at-color-link-hover: #00b2dd;
+  --at-color-ok: #4ade80;
+  --at-color-ok-tint: rgba(74, 222, 128, 0.12);
+  --at-color-text: #ececf0;
+  --at-color-text-quiet: #a8a8b3;
+  --at-color-tint: rgba(0,170,204,0.14);
+  --at-color-warn: #fbbf24;
+  --at-color-warn-tint: rgba(251, 191, 36, 0.12);
+  --at-focus-indicator-color: #16b1d0;
+  --at-primary-bg: #142c33;
+  --at-primary-bg-active: #123943;
+  --at-primary-bg-hover: #123741;
+  --at-primary-text: rgba(0,170,204,0.89);
+  --at-primary-text-hover: rgba(0,170,204,1);
+  --at-shadow-card: 0.13px 0.13px 0.19px 0 rgba(0,0,0,0.03), 0.27px 0.27px 0.38px 0 rgba(0,0,0,0.03), 0.53px 0.53px 0.75px 0 rgba(0,0,0,0.03), 1.06px 1.06px 1.5px 0 rgba(0,0,0,0.03), 2.12px 2.12px 3px 0 rgba(0,0,0,0.03), 4.24px 4.24px 6px 0 rgba(0,0,0,0.03), 8.49px 8.49px 12px 0 rgba(0,0,0,0.03);
+  --at-shadow-dropdown: 0px 0.06px 0.14px 0 rgba(0,0,0,0.05), 0px 0.13px 0.28px 0 rgba(0,0,0,0.05), 0px 0.25px 0.56px 0 rgba(0,0,0,0.05), 0px 0.5px 1.13px 0 rgba(0,0,0,0.05), 0px 1px 2.25px 0 rgba(0,0,0,0.05), 0px 2px 4.5px 0 rgba(0,0,0,0.05), 0px 4px 9px 0 rgba(0,0,0,0.05), 0px 8px 18px 0 rgba(0,0,0,0.05), 0px 16px 36px 0 rgba(0,0,0,0.05);
+}
+
+@media (any-pointer: coarse) {
+  :root {
+    --at-hit-target: 48px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --at-motion-duration-fast: 0ms;
+    --at-motion-duration-mid: 0ms;
+  }
+}
+/* tokens:end */
+
+/*
+ * Yalnız giriş temasının tokenları. Ortak bölümde yoktur, çünkü hesap teması bunları kullanmaz.
+ * Değerler ortak tokenlardan türer ya da taslaktan gelir (AJA-880, 3. sürüm, "Giriş" bölümü).
+ */
+:root {
+  --at-recovery-code-column: 16ch;
+  --at-checkbox-box: 1.25rem;
+  /* Taslak: .login-card iç boşluğu. Dikeyde 32px, yatayda 24px. Dar ekranda 24px ve 16px. */
+  --at-card-padding-block: var(--at-space-xl);
+  --at-card-padding-inline: var(--at-card-padding);
+  /* Taslak: .login-brand .mark 2.25rem kare. */
+  --at-brand-mark-size: 2.25rem;
+  /* Bağlantı alt çizgisi ve odak çizgisi metinden bu kadar aşağıdadır. */
+  --at-link-underline-offset: 0.2em;
+  --at-focus-underline-offset: 0.2em;
+  /* Odak çizgisi ile öğe arasındaki boşluk. Çizgi köşelere değmez, öğeyi çevrelemez. */
+  --at-focus-gap: 2px;
+  --at-focus-bar:
+    0 calc(var(--at-radius) + var(--at-focus-gap)) 0 calc(-1 * var(--at-radius)) var(--at-color-bg-panel),
+    0 calc(var(--at-radius) + var(--at-focus-gap) + var(--at-focus-indicator-size)) 0 calc(-1 * var(--at-radius)) var(--at-focus-indicator-color);
+}
+
+@media (max-width: 30rem) {
+  :root {
+    --at-card-padding-block: var(--at-space-lg);
+    --at-card-padding-inline: var(--at-space-md);
+  }
+}
+
+/* PatternFly değişkenleri Atonota tokenlarına bağlanır. Böylece temel bileşenler de aynı kimliği taşır. */
+:root,
+:root.at-theme-dark {
+  --at-global--FontFamily--text: var(--at-font-ui);
+  --at-global--FontFamily--heading: var(--at-font-ui);
+  --at-global--FontFamily--text--vf: var(--at-font-ui);
+  --at-global--FontFamily--heading--vf: var(--at-font-ui);
+  --at-global--FontFamily--monospace: var(--at-font-code);
+  --at-global--FontFamily--monospace--vf: var(--at-font-code);
+  --at-global--FontSize--xs: var(--at-font-min);
+  --at-global--FontSize--sm: var(--at-font-min);
+  --at-global--FontSize--md: var(--at-font-body);
+  --at-global--Color--100: var(--at-color-text);
+  --at-global--Color--200: var(--at-color-text-quiet);
+  --at-global--BackgroundColor--100: var(--at-color-bg-panel);
+  --at-global--BackgroundColor--200: var(--at-color-bg-panel-alt);
+  --at-global--BorderColor--100: var(--at-color-line);
+  --at-global--BorderColor--200: var(--at-color-line);
+  --at-global--BorderColor--300: var(--at-color-line);
+  --at-global--primary-color--100: var(--at-primary-bg);
+  --at-global--primary-color--200: var(--at-primary-bg-hover);
+  --at-global--link--Color: var(--at-color-link);
+  --at-global--link--Color--hover: var(--at-color-link-hover);
+  --at-global--danger-color--100: var(--at-color-error);
+  --at-global--danger-color--200: var(--at-color-error);
+  --at-global--BorderRadius--sm: var(--at-radius);
+  /* Temel temanın "transition: all" ve 250 ms değeri merkezi tokenlara bağlanır. */
+  --at-global--TransitionDuration: var(--at-motion-duration-mid);
+  --at-global--TimingFunction: var(--at-motion-easing-standard);
+  --at-global--Transition: background-color var(--at-motion-duration-mid) var(--at-motion-easing-standard);
+}
+
+/* ---------- Sayfa ve kart ---------- */
+
+.at-html body {
+  background: var(--at-color-bg-layout);
+  color: var(--at-color-text);
+  font-family: var(--at-font-ui);
+  font-size: var(--at-font-body);
+  line-height: var(--at-line-height);
+  min-height: 100dvh;
+  height: auto;
+  overflow-wrap: break-word;
+}
+
+.at-c-login {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  min-height: 100dvh;
+  padding: var(--at-space-lg) var(--at-space-md);
+  padding-inline: max(var(--at-space-md), env(safe-area-inset-left)) max(var(--at-space-md), env(safe-area-inset-right));
+}
+
+.at-c-login__container {
+  display: block;
+  width: 100%;
+  max-width: var(--at-form-max-width);
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+}
+
+@media (min-width: 30rem) and (min-height: 40rem) {
+  .at-c-login {
+    align-items: center;
+  }
+}
+
+.at-brand,
+#at-header-wrapper.at-brand {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--at-space-xs);
+  padding: 0;
+  margin: 0 0 var(--at-space-lg);
+  /* !important: without it the base theme colours the brand name and the contrast test fails. */
+  color: var(--at-color-text) !important;
+  font-size: var(--at-font-h2);
+  font-weight: var(--at-font-weight-lg);
+  letter-spacing: 0;
+  line-height: var(--at-line-height-tight);
+  text-align: start;
+  text-transform: none;
+}
+
+.at-brand__mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  inline-size: var(--at-brand-mark-size);
+  block-size: var(--at-brand-mark-size);
+  border-radius: var(--at-radius);
+  background: var(--at-primary-bg);
+  color: var(--at-primary-text);
+}
+
+.at-brand__name {
+  min-inline-size: 0;
+}
+
+.at-c-login__main {
+  background: var(--at-color-bg-panel);
+  border-radius: var(--at-radius);
+  box-shadow: var(--at-shadow-card);
+  margin: 0;
+}
+
+.at-c-login__main {
+  padding: var(--at-card-padding-block) var(--at-card-padding-inline);
+}
+
+.at-c-login__main-header {
+  display: block;
+  border: 0;
+  padding: 0 0 var(--at-space-md);
+}
+
+.at-c-login__main-header .at-c-title {
+  color: var(--at-color-text);
+  font-size: var(--at-font-h1);
+  font-weight: var(--at-font-weight-lg);
+  line-height: var(--at-line-height-tight);
+}
+
+.at-c-login__main-body {
+  padding: 0;
+}
+
+.at-c-login__main-footer {
+  padding: 0;
+  margin: 0;
+}
+
+.at-c-login__main-footer-band {
+  background: transparent;
+  border: 0;
+  padding: var(--at-space-md) 0 0;
+  text-align: start;
+}
+
+.at-c-login__main-footer-band:first-child {
+  margin-block-start: var(--at-space-xs);
+}
+
+.at-c-login__main-footer-band-item {
+  padding: 0;
+}
+
+/* ---------- Metin ve bağlantı ---------- */
+
+.at-html .at-u-font-size-sm,
+.at-html .at-c-helper-text__item-text {
+  font-size: var(--at-font-min);
+}
+
+/* Taslak: alan etiketi gövde boyutunda ve orta kalınlıktadır (.field > label). */
+.at-html .at-c-form__label {
+  font-size: var(--at-font-body);
+}
+
+.at-html .at-u-color-200 {
+  /* !important: the base theme sets this with a utility class that uses !important. */
+  color: var(--at-color-text-quiet) !important;
+}
+
+.at-html .at-c-form__label-text {
+  color: var(--at-color-text);
+  font-weight: var(--at-font-weight-md);
+}
+
+.at-html a:not([class*="c-button"]) {
+  color: var(--at-color-link);
+  font-weight: var(--at-font-weight-md);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: var(--at-link-underline-offset);
+  transition: color var(--at-motion-duration-mid) var(--at-motion-easing-standard);
+}
+
+.at-html a:not([class*="c-button"]):hover {
+  color: var(--at-color-link-hover);
+}
+
+/* Tek başına duran bağlantılar dokunma alanını doldurur. Dokunmatik ekranda bu alan 48px olur. */
+.at-html .at-forgot {
+  margin: 0;
+}
+
+.at-html .at-forgot a,
+.at-html .at-c-helper-text a,
+.at-html #at-registration a,
+/* Stock screens such as the passkey sign-in still write the old id of this block (AJA-5436). */
+.at-html #kc-registration a,
+.at-locale__link {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--at-hit-target);
+}
+
+.at-html #at-registration,
+.at-html #kc-registration {
+  color: var(--at-color-text-quiet);
+}
+
+.at-html .at-c-list {
+  padding-inline-start: var(--at-space-lg);
+}
+
+#kc-totp-secret-key {
+  font-family: var(--at-font-code);
+  font-size: var(--at-font-body);
+  letter-spacing: 0.04em;
+}
+
+/* ---------- Girişi başlatan adres ---------- */
+
+.at-attempted {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 var(--at-space-md);
+  background: var(--at-color-bg-panel-alt);
+  border-radius: var(--at-radius);
+  padding: var(--at-space-xs) var(--at-space-sm);
+}
+
+.at-attempted__text {
+  display: grid;
+  min-inline-size: 0;
+}
+
+.at-attempted__label {
+  color: var(--at-color-text-quiet);
+  font-size: var(--at-font-min);
+}
+
+.at-attempted__value {
+  color: var(--at-color-text);
+  font-weight: var(--at-font-weight-md);
+  min-inline-size: 0;
+}
+
+.at-html a.at-attempted__restart {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--at-hit-target);
+  font-size: var(--at-font-min);
+}
+
+/* Temel tema bu boşluğu yalnız geniş ekranda verir. Dar ekranda da bölümler ayrı durur. */
+.at-html .at-u-mb-md-on-md {
+  /* !important: the base theme sets this with a utility class that uses !important. */
+  margin-block-end: var(--at-space-md) !important;
+}
+
+/* Parola sıfırlamada açıklama formun üstünde görünür. Açıklamada odaklanan öğe yoktur. */
+[data-page-id="login-login-reset-password"] .at-c-login__main-body {
+  display: flex;
+  flex-direction: column;
+}
+
+[data-page-id="login-login-reset-password"] .at-c-login__main-body > .at-c-login__main-footer {
+  order: -1;
+  margin-block-end: var(--at-space-md);
+}
+
+[data-page-id="login-login-reset-password"] .at-c-login__main-footer-band {
+  margin: 0;
+  padding: 0;
+}
+
+.at-html .at-intro {
+  color: var(--at-color-text-quiet);
+  margin-block-end: var(--at-space-md);
+}
+
+/* Bazı temel şablonlarda etiket alanına değer. Etiket ile alan arasına boşluk konur. */
+.at-html .at-c-form__group > .at-c-form__label {
+  display: block;
+  margin-block-end: var(--at-space-xxs);
+}
+
+/* ---------- Form alanı ---------- */
+
+.at-html .at-c-form {
+  gap: var(--at-space-md);
+}
+
+/* Izgara ve esnek kutu öğeleri içeriğinden dar olabilir. Böylece büyük yazıda sayfa taşmaz. */
+.at-html .at-c-form > *,
+.at-html .at-c-form__group > *,
+.at-html .at-c-check__label,
+.at-html .at-c-list > li,
+.at-html .kc-qr-code > * {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.at-html .at-c-form-control {
+  --at-c-form-control--FontSize: var(--at-font-body);
+  background: var(--at-color-bg-input);
+  border: var(--at-border-width) solid var(--at-color-line);
+  border-radius: var(--at-radius);
+  color: var(--at-color-text);
+  min-block-size: var(--at-hit-target);
+  transition: border-color var(--at-motion-duration-mid) var(--at-motion-easing-standard);
+}
+
+/* Temel tema kenarlığı sözde öğelerle çizer ve odakta alt çizgiyi kalınlaştırır. Bu çizim kapatılır. */
+.at-html .at-c-form-control::before,
+.at-html .at-c-form-control::after {
+  content: none;
+}
+
+.at-html .at-c-form-control:hover {
+  border-color: var(--at-color-text-quiet);
+}
+
+/* Hata sınırı dört kenardadır. Kayıt formundaki alanlar hatayı yalnız aria-invalid ile bildirir. */
+.at-html .at-c-form-control.at-m-error,
+.at-html .at-c-form-control:has(> input[aria-invalid="true"]) {
+  border-color: var(--at-color-error);
+}
+
+/* Kayıt formunda giriş alanı da aynı sınıfı taşır. İç alan ikinci bir çerçeve çizmez. */
+.at-html .at-c-form-control > input.at-c-form-control {
+  background: transparent;
+  border: 0;
+}
+
+.at-html .at-c-form-control.at-m-readonly {
+  background: var(--at-color-bg-panel-alt);
+}
+
+.at-html .at-c-form-control > input {
+  border-radius: var(--at-radius);
+  font-family: var(--at-font-ui);
+  font-size: var(--at-font-body);
+  min-block-size: var(--at-hit-target);
+  padding-inline: var(--at-space-sm);
+}
+
+.at-html .at-c-form-control__icon.at-m-status {
+  color: var(--at-color-error);
+}
+
+.at-html .at-c-helper-text__item.at-m-error .at-c-helper-text__item-text,
+.at-html .at-feedback-text.at-m-error {
+  color: var(--at-color-error);
+  font-weight: var(--at-font-weight-md);
+}
+
+.at-html label.at-c-check {
+  align-content: center;
+  align-items: center;
+  min-block-size: var(--at-hit-target);
+}
+
+.at-html .at-c-check__input {
+  accent-color: var(--at-primary-bg);
+  inline-size: var(--at-checkbox-box);
+  block-size: var(--at-checkbox-box);
+}
+
+/*
+ * Parola alanı ve "Parolayı göster" düğmesi. Taslakta düğme alanın içinde, sağ uçtadır (.pw-wrap).
+ * Alanın yazısı düğmenin altına girmez.
+ */
+.at-html .at-c-input-group {
+  position: relative;
+  gap: 0;
+}
+
+/* Yazı düğmenin altına girmez. Hata simgesi de düğmenin solunda kalır. */
+.at-html .at-c-input-group:has(> .at-c-input-group__item > [data-password-toggle]) .at-c-form-control > input {
+  padding-inline-end: calc(var(--at-hit-target) + var(--at-space-xs));
+}
+
+.at-html .at-c-input-group:has(> .at-c-input-group__item > [data-password-toggle]) .at-c-form-control__utilities {
+  margin-inline-end: var(--at-hit-target);
+}
+
+.at-html .at-c-input-group__item:has(> [data-password-toggle]) {
+  /* Temel temanın koyu kipi bu öğeye sol kenarlık çizer. Düğme alanın içinde olduğu için çizgi kalkar. */
+  border: 0;
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  display: flex;
+  align-items: center;
+}
+
+.at-html .at-c-button.at-m-control[data-password-toggle] {
+  background: transparent;
+  color: var(--at-color-text-quiet);
+}
+
+.at-html .at-c-button.at-m-control[data-password-toggle]:hover {
+  background: var(--at-color-bg-button);
+  color: var(--at-color-text);
+}
+
+/* ---------- Düğme ---------- */
+
+.at-html .at-c-button {
+  border: var(--at-border-width) solid transparent;
+  border-radius: var(--at-radius);
+  font-family: var(--at-font-ui);
+  font-size: var(--at-font-body);
+  font-weight: var(--at-font-weight-md);
+  line-height: var(--at-line-height-tight);
+  min-block-size: var(--at-hit-target);
+  min-inline-size: var(--at-hit-target);
+  max-inline-size: 100%;
+  padding-inline: var(--at-space-sm);
+  white-space: normal;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  text-decoration: none;
+  transition:
+    background-color var(--at-motion-duration-mid) var(--at-motion-easing-standard),
+    border-color var(--at-motion-duration-mid) var(--at-motion-easing-standard),
+    color var(--at-motion-duration-mid) var(--at-motion-easing-standard);
+}
+
+.at-html .at-c-button.at-m-block {
+  display: flex;
+  inline-size: 100%;
+}
+
+/* Temel tema düğme kenarlığını sözde öğeyle çizer ve odakta kalınlaştırır. Bu çizim kapatılır. */
+.at-html .at-c-button::after {
+  content: none;
+}
+
+.at-html .at-c-button.at-m-primary {
+  --at-c-button--m-primary--BackgroundColor: var(--at-primary-bg);
+  --at-c-button--m-primary--hover--BackgroundColor: var(--at-primary-bg-hover);
+  --at-c-button--m-primary--focus--BackgroundColor: var(--at-primary-bg);
+  --at-c-button--m-primary--active--BackgroundColor: var(--at-primary-bg-active);
+  --at-c-button--m-primary--Color: var(--at-primary-text);
+  --at-c-button--m-primary--hover--Color: var(--at-primary-text-hover);
+  --at-c-button--m-primary--focus--Color: var(--at-primary-text);
+  --at-c-button--m-primary--active--Color: var(--at-primary-text-hover);
+}
+
+.at-html .at-c-button.at-m-primary:focus:hover {
+  --at-c-button--m-primary--BackgroundColor: var(--at-primary-bg-hover);
+}
+
+/* Taslak: ikincil düğme dolgulu bir yüzeydir, kenarlığı yoktur (.btn). */
+.at-html .at-c-button.at-m-secondary,
+.at-html .at-c-button.at-m-tertiary {
+  background: var(--at-color-bg-button);
+  border-color: transparent;
+  color: var(--at-color-text);
+}
+
+.at-html .at-c-button.at-m-secondary:hover,
+.at-html .at-c-button.at-m-tertiary:hover {
+  background: var(--at-color-bg-button-hover);
+  border-color: transparent;
+  color: var(--at-color-text);
+}
+
+/* Make room for an entire recovery code before adding another column. */
+.at-html #kc-recovery-codes-list {
+  column-count: auto;
+  column-width: var(--at-recovery-code-column);
+  column-gap: var(--at-space-lg);
+}
+
+.at-html #kc-recovery-codes-list > li {
+  break-inside: avoid;
+}
+
+/*
+ * Sign-out scope (G-163). The three choices are a plain list. Space and a heading separate them.
+ * No card or border is drawn around a choice.
+ */
+.at-html .at-logout-scopes {
+  display: grid;
+  gap: var(--at-space-xl);
+  margin: var(--at-space-lg) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.at-html .at-logout-scope {
+  display: grid;
+  gap: var(--at-space-xs);
+  margin: 0;
+}
+
+.at-html .at-logout-scope-title {
+  margin: 0;
+  font-size: var(--at-font-h3);
+  font-weight: var(--at-font-weight-lg);
+  color: var(--at-color-text);
+}
+
+.at-html .at-logout-scope-text {
+  margin: 0;
+  font-size: var(--at-font-body);
+}
+
+.at-html .at-logout-scope .form-actions,
+.at-html .at-logout-scope #at-form-buttons {
+  margin: 0;
+}
+
+.at-html .at-logout-scope .at-c-button {
+  margin-block-start: var(--at-space-xs);
+  white-space: normal;
+}
+
+/*
+ * Link-style button, for example the print, download and copy actions of the recovery codes screen.
+ * The base theme gives it its own blue and changes colour and background on plain focus.
+ * Here it uses the link tokens. Focus alone changes nothing. The shared focus line shows keyboard focus.
+ */
+.at-html .at-c-button.at-m-link {
+  --at-c-button--m-link--Color: var(--at-color-link);
+  --at-c-button--m-link--BackgroundColor: transparent;
+  --at-c-button--m-link--focus--Color: var(--at-color-link);
+  --at-c-button--m-link--focus--BackgroundColor: transparent;
+  --at-c-button--m-link--hover--Color: var(--at-color-link-hover);
+  --at-c-button--m-link--hover--BackgroundColor: var(--at-color-bg-panel-alt);
+  --at-c-button--m-link--active--Color: var(--at-color-link-hover);
+  --at-c-button--m-link--active--BackgroundColor: var(--at-color-bg-button-hover);
+}
+
+.at-html .at-c-button.at-m-control {
+  background: var(--at-color-bg-panel-alt);
+  color: var(--at-color-text);
+}
+
+.at-html .at-c-button.at-m-control:hover {
+  background: var(--at-color-bg-button-hover);
+}
+
+.at-html .at-c-button:disabled,
+.at-html .at-c-button.at-m-aria-disabled {
+  background: var(--at-color-bg-panel-alt);
+  border-color: transparent;
+  color: var(--at-color-text-quiet);
+}
+
+.at-html .at-c-form__actions {
+  gap: var(--at-space-sm);
+  margin: 0;
+}
+
+.at-html .at-c-form__actions > * {
+  margin: 0;
+}
+
+/* ---------- İleti kutusu ---------- */
+
+.at-html .at-c-alert {
+  --at-c-alert--BoxShadow: none;
+  background: var(--at-color-tint);
+  border: 0;
+  border-radius: var(--at-radius);
+  box-shadow: none;
+  color: var(--at-color-text);
+  padding: var(--at-space-sm) var(--at-space-md);
+}
+
+.at-html .at-c-alert.at-m-danger {
+  background: var(--at-color-error-tint);
+}
+
+.at-html .at-c-alert.at-m-warning {
+  background: var(--at-color-warn-tint);
+}
+
+.at-html .at-c-alert.at-m-success {
+  background: var(--at-color-ok-tint);
+}
+
+.at-html .at-c-alert__icon,
+.at-html .at-c-alert__title {
+  color: var(--at-color-text);
+  font-size: var(--at-font-body);
+  font-weight: var(--at-font-weight-md);
+}
+
+.at-html .at-c-alert.at-m-danger .at-c-alert__icon {
+  color: var(--at-color-error);
+}
+
+/* ---------- Giriş yolu seçenekleri ve bağlantı listesi ---------- */
+
+.at-choice-list,
+.at-link-list {
+  display: grid;
+  gap: var(--at-space-sm);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.at-choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--at-space-sm);
+  inline-size: 100%;
+  min-block-size: var(--at-hit-target);
+  padding: var(--at-space-sm);
+  background: var(--at-color-bg-panel-alt);
+  border: 0;
+  border-radius: var(--at-radius);
+  color: var(--at-color-text);
+  cursor: pointer;
+  font-family: var(--at-font-ui);
+  font-size: var(--at-font-body);
+  text-align: start;
+  transition: background-color var(--at-motion-duration-mid) var(--at-motion-easing-standard);
+}
+
+.at-choice:hover {
+  background: var(--at-color-bg-button-hover);
+}
+
+.at-choice__text {
+  display: grid;
+  gap: var(--at-space-xxs);
+}
+
+.at-choice__title {
+  font-weight: var(--at-font-weight-lg);
+}
+
+.at-choice__help {
+  color: var(--at-color-text-quiet);
+  font-size: var(--at-font-min);
+}
+
+.at-choice__icon {
+  display: grid;
+  place-items: center;
+  inline-size: 2rem;
+  font-size: var(--at-font-h3);
+}
+
+.at-link-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--at-space-xs);
+}
+
+.at-html .at-link-line a,
+.at-html .at-link-list a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--at-hit-target);
+}
+
+/* ---------- Kayıtlı geçiş anahtarı listesi ---------- */
+
+.at-html .at-c-data-list {
+  /* Temel tema üstüne gelinen satırın komşusuna tek kenar çizgisi ekler. Bu çizgi kapatılır. */
+  --at-c-data-list__item--BorderBottomWidth: 0;
+  --at-c-data-list__item--m-clickable--hover--item--BorderTopWidth: 0;
+  --at-c-data-list__item--before--BackgroundColor: transparent;
+  border: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--at-space-xs);
+}
+
+.at-html .at-c-data-list__item {
+  background: var(--at-color-bg-panel-alt);
+  border: 0;
+  border-radius: var(--at-radius);
+  box-shadow: none;
+}
+
+.at-html .at-c-data-list__item::before {
+  content: none;
+}
+
+.at-html .at-c-data-list__item-row {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--at-space-sm);
+  inline-size: 100%;
+  padding: var(--at-space-xs) var(--at-space-sm);
+}
+
+.at-html .at-c-data-list__cell {
+  margin: 0;
+  padding: 0;
+}
+
+.at-html .at-c-data-list__cell.at-m-no-fill {
+  flex: 1 1 8rem;
+  min-inline-size: 0;
+  padding-block: var(--at-space-xs);
+}
+
+.at-html .at-c-data-list__item-action:empty {
+  display: none;
+}
+
+.at-html .at-c-data-list__cell.at-m-icon .at-c-icon {
+  color: var(--at-color-text);
+}
+
+.at-html .select-auth-box-headline {
+  font-weight: var(--at-font-weight-lg);
+}
+
+/* ---------- Ayırıcı, QR kodu, ipucu ---------- */
+
+.at-login-divider {
+  color: var(--at-color-text-quiet);
+  font-size: var(--at-font-min);
+}
+
+.kc-qr-code img {
+  border: var(--at-border-width) solid var(--at-color-line);
+  border-radius: var(--at-radius);
+  box-shadow: none;
+  max-inline-size: 100%;
+  block-size: auto;
+}
+
+/* İpucu düğmenin üstünde açılır. Böylece sayfayı yana taşırmaz. */
+.kc-login-tooltip .kc-tooltip-text {
+  inset: auto 0 calc(100% + var(--at-space-xxs)) auto;
+  border-radius: var(--at-radius);
+  font-size: var(--at-font-min);
+  padding: var(--at-space-xxs) var(--at-space-xs);
+  transition: opacity var(--at-motion-duration-mid) var(--at-motion-easing-standard);
+}
+
+.kc-login-tooltip .kc-tooltip-text::after {
+  content: none;
+}
+
+/* ---------- Dil seçimi ---------- */
+
+.at-html .at-c-login__main > .at-locale {
+  padding: var(--at-space-lg) 0 0;
+}
+
+/* Boş alt bölüm yer tutmaz. */
+.at-c-login__main-footer:empty,
+.at-c-login__main-footer:not(:has(*)) {
+  display: none;
+}
+
+.at-html .at-u-mt-md-on-md,
+.at-html #authenticateWebAuthnButton {
+  /* !important: the base theme sets this with a utility class that uses !important. */
+  margin-block-start: var(--at-space-sm) !important;
+}
+
+.at-locale__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--at-space-xxs) var(--at-space-lg);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.at-html a.at-locale__link {
+  color: var(--at-color-text-quiet);
+  font-size: var(--at-font-min);
+  text-decoration: none;
+}
+
+/* Seçili dil renkle değil, kalın yazı ve onay işaretiyle ayrılır. */
+.at-html a.at-locale__link[aria-current="true"] {
+  color: var(--at-color-text);
+  font-weight: var(--at-font-weight-lg);
+}
+
+.at-locale__link[aria-current="true"]::before {
+  content: "✓";
+  margin-inline-end: var(--at-space-xxs);
+}
+
+/* ---------- Odak ---------- */
+
+/*
+ * Çevreleyen odak halkası yoktur. Tarayıcının ve temel temanın halkası kapatılır.
+ * Yerine tek bir gösterge gelir: öğenin altında, köşelere değmeyen düz bir çizgi.
+ * Gösterge yalnız klavye kipi açıkken ve :focus-visible iken görünür.
+ * Betik yüklenmezse (data-at-js yoksa) gösterge :focus-visible ile yine görünür.
+ */
+.at-html :is(a, button, input, select, textarea, summary, [tabindex]):focus,
+.at-html :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 0;
+}
+
+/* Kutu biçimli kontroller: düğme, seçenek ve kendi başına duran alan */
+:is(html[data-at-focus="keyboard"], html:not([data-at-js])).at-html
+  :is(button, [class*="c-button"], [role="button"], summary, [tabindex]:not(a, input, select, textarea)):focus-visible,
+:is(html[data-at-focus="keyboard"], html:not([data-at-js])).at-html
+  :is(input:not([type="checkbox"], [type="radio"]), select, textarea):not(.at-c-form-control > *):focus-visible {
+  box-shadow: var(--at-focus-bar);
+}
+
+/* Sarmalayıcı içindeki alan: çizgi sarmalayıcının altına gelir. Kural ayrıdır, çünkü :has() her tarayıcıda yoktur. */
+:is(html[data-at-focus="keyboard"], html:not([data-at-js])).at-html
+  .at-c-form-control:has(> :is(input, select, textarea):focus-visible) {
+  box-shadow: var(--at-focus-bar);
+}
+
+/*
+ * Onay kutusu ve seçenek düğmesi: etiket metninin altında kalın çizgi.
+ * WebKit yerel onay kutusuna gölge çizmez. Bu yüzden gösterge etikettedir.
+ * İlk kural kutuyu saran etiketi, ikinci kural kutudan sonra gelen etiketi kapsar.
+ */
+:is(html[data-at-focus="keyboard"], html:not([data-at-js])).at-html
+  label:has(input:is([type="checkbox"], [type="radio"]):focus-visible),
+:is(html[data-at-focus="keyboard"], html:not([data-at-js])).at-html
+  input:is([type="checkbox"], [type="radio"]):focus-visible + label {
+  text-decoration-line: underline;
+  text-decoration-thickness: var(--at-focus-indicator-size);
+  text-decoration-color: var(--at-focus-indicator-color);
+  text-underline-offset: var(--at-focus-underline-offset);
+}
+
+/* Metin bağlantıları: kalın alt çizgi */
+:is(html[data-at-focus="keyboard"], html:not([data-at-js])).at-html a:not([class*="c-button"]):focus-visible {
+  text-decoration-line: underline;
+  text-decoration-thickness: var(--at-focus-indicator-size);
+  text-decoration-color: var(--at-focus-indicator-color);
+  text-underline-offset: var(--at-focus-underline-offset);
+}
+
+@media (forced-colors: active) {
+  :is(html[data-at-focus="keyboard"], html:not([data-at-js])).at-html
+    :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid CanvasText;
+  }
+}
+
+/* ---------- Hareket ---------- */
+
+/* Temel temadan gelen bütün geçişler de onaylı eğriyi kullanır. */
+.at-html *,
+.at-html *::before,
+.at-html *::after {
+  transition-timing-function: var(--at-motion-easing-standard);
+  animation-timing-function: var(--at-motion-easing-standard);
+}
+
+/*
+ * Açılışta renk geçişi çalışmaz (AJA-1293). Koyu tema sınıfı sayfa çizildikten sonra gelebilir.
+ * identity-focus.js açılış bitince html öğesine data-at-motion işaretini koyar. Ondan önce süre sıfırdır.
+ * JavaScript kapalıysa işaret gelmez. O zaman renkler geçişsiz değişir, hover ve odak yine görünür.
+ */
+:root:not([data-at-motion]) *,
+:root:not([data-at-motion]) *::before,
+:root:not([data-at-motion]) *::after {
+  /* !important: temel temanın satır içi ve bileşen geçişleri de açılışta durmalıdır. */
+  transition-duration: var(--at-motion-duration-instant) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .at-html *,
+  .at-html *::before,
+  .at-html *::after {
+    /* !important: reduced motion must win over every transition in the base theme. */
+    transition-duration: var(--at-motion-duration-instant) !important;
+    animation-duration: var(--at-motion-duration-instant) !important;
+  }
+}

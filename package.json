@@ -1,0 +1,10 @@
+{
+  "name": "@atonota/idpass",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": "./headless.mjs",
+  "scripts": {"test": "node --test tests/*.test.mjs"},
+  "peerDependencies": {"keycloak-js": ">=26 <27"},
+  "license": "MIT"
+}

@@ -1,0 +1,28 @@
+{
+  "realm": "idpass-local",
+  "enabled": true,
+  "sslRequired": "external",
+  "loginTheme": "identity",
+  "emailTheme": "identity",
+  "internationalizationEnabled": true,
+  "supportedLocales": ["tr","en"],
+  "defaultLocale": "tr",
+  "registrationAllowed": true,
+  "registrationEmailAsUsername": true,
+  "duplicateEmailsAllowed": false,
+  "verifyEmail": true,
+  "resetPasswordAllowed": true,
+  "bruteForceProtected": true,
+  "clients": [{
+    "clientId": "idpass-local",
+    "enabled": true,
+    "protocol": "openid-connect",
+    "publicClient": true,
+    "standardFlowEnabled": true,
+    "implicitFlowEnabled": false,
+    "directAccessGrantsEnabled": false,
+    "redirectUris": ["http://localhost:5173/"],
+    "webOrigins": ["http://localhost:5173"],
+    "attributes": {"pkce.code.challenge.method":"S256","post.logout.redirect.uris":"http://localhost:5173/"}
+  }]
+}

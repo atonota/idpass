@@ -1,0 +1,33 @@
+# idpass
+
+Keycloak tabanlı bağımsız giriş, kayıt ve hesap kurtarma paketi. Sunumdan bağımsız kullanıcı arayüzü (Headless UI) parola veya oturum anahtarını ekran durumuna taşımaz.
+
+## Kullanım
+
+Uygulamanızda keycloak-js 26 ile her istemci için ayrı bir Keycloak nesnesi oluşturun. Dönüş adresini uygulama ayarından okuyun. Kullanıcı girdisinden almayın.
+
+```js
+import Keycloak from 'keycloak-js'
+import { Idpass } from './headless.mjs'
+const adapter = new Keycloak({url:'http://localhost:8080', realm:'idpass-local', clientId:'idpass-local'})
+const auth = new Idpass(adapter, {returnTo:'http://localhost:5173/'})
+const unsubscribe = auth.subscribe(state => console.log(state.status))
+await auth.start()
+// auth.login(), auth.register(), auth.refresh(), auth.logout()
+// unsubscribe(), auth.close()
+```
+
+Giriş ve kayıt için sağlayıcıya yönlendirin. Arayüz durumu tek başına sunucu yetkisi vermez.
+Başlatma başarısız olursa yeni bir sağlayıcı ve istemci oluşturun.
+
+## Yerel deneme
+
+- Node.js 24 ile `npm test` çalıştırın. Testler bellekteki örnek sağlayıcıyı kullanır.
+- Colima üzerinde `docker build -t idpass-local .` komutunu çalıştırın.
+- `docker run --rm -p 127.0.0.1:8080:8080 idpass-local` ile deneme alanını başlatın.
+- Doğrulama e-postası ve parola kurtarma için yerel posta hizmetini Keycloak yönetiminden bağlayın.
+- Adresler yalnız yerel deneme içindir. Üretimde kullanılmaz.
+
+Türkçe ve İngilizce giriş ve e-posta temaları aynı kuruluşun corecore deposundaki identity/keycloak/themes/identity dizininden alındı. Temel stil derleme sırasında ilgili Keycloak sürümünden üretilir. Kimlik sunucusu ve onun bileşenleri kendi lisanslarını korur.
+
+[Beş aşamadaki bağımsız işler](https://karacaismail.github.io/frappesetup/idpass/)
