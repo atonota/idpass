@@ -3,10 +3,16 @@
 // The admin and the managed organization always come from Keycloak, never from the request.
 // The organization is the idp_tenant attribute of the admin's Keycloak user record.
 // The EnterpriseRegistry says which identity provider belongs to which organization.
+// The admin right has an end that Keycloak keeps. Every management call checks it.
 // The answer never carries a secret, a certificate, a password, a code or a token.
 import {EnterpriseRegistry} from './enterprise.mjs'
 
 export const ORG_ADMIN_ROLE = 'idpass-org-admin'
+// End of the admin right. Keycloak keeps it on the admin's user record.
+// Only a realm administrator or a service account may view or change it. A login never writes it.
+export const ORG_ADMIN_UNTIL = 'idpassOrgAdminUntil'
+// Strict UTC instant. A time without a zone would be read as local time.
+const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/
 
 const ORGANIZATION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 const ALIAS = /^[a-z0-9][a-z0-9_-]*$/i
@@ -21,6 +27,17 @@ const tenantOf = user => {
   if (Array.isArray(value) && value.length !== 1) return null
   const tenant = Array.isArray(value) ? value[0] : value
   return typeof tenant === 'string' && ORGANIZATION_ID.test(tenant) ? tenant : null
+}
+
+// Returns the end of the admin right in milliseconds, or undefined when it is missing or unclear.
+const untilOf = user => {
+  const raw = user?.attributes?.[ORG_ADMIN_UNTIL]
+  const list = raw === undefined || raw === null ? [] : [raw].flat()
+  if (list.length !== 1 || typeof list[0] !== 'string' || !INSTANT.test(list[0])) return undefined
+  const ms = Date.parse(list[0])
+  // A day that does not exist, such as 30 February, must not roll over to another day.
+  if (!Number.isFinite(ms) || new Date(ms).toISOString().slice(0, 19) !== list[0].slice(0, 19)) return undefined
+  return ms
 }
 
 function plain(value) {
@@ -78,14 +95,17 @@ export class OrganizationConnections {
   #keycloak
   #registry
   #role
+  #now
 
-  constructor({keycloak, registry, role = ORG_ADMIN_ROLE}) {
+  constructor({keycloak, registry, role = ORG_ADMIN_ROLE, now = Date.now}) {
     for (const method of ['accountOf', 'realmRoles', 'user', 'identityProvider', 'identityProviderMappers', 'updateIdentityProvider']) {
       if (typeof keycloak?.[method] !== 'function') throw new TypeError('Eksik Keycloak bağlantısı')
     }
     if (!(registry instanceof EnterpriseRegistry)) throw new TypeError('Eksik kurum kaydı')
     if (typeof role !== 'string' || !role) throw new TypeError('Geçersiz yönetici rolü')
+    if (typeof now !== 'function') throw new TypeError('Geçersiz saat')
     this.#keycloak = keycloak
+    this.#now = now
     this.#registry = registry
     this.#role = role
   }
@@ -96,11 +116,17 @@ export class OrganizationConnections {
     if (!account) return {status: 401}
     const roles = await this.#keycloak.realmRoles(account)
     if (!Array.isArray(roles) || !roles.includes(this.#role)) return {status: 403}
-    const organization = tenantOf(await this.#keycloak.user(account))
+    const user = await this.#keycloak.user(account)
+    const organization = tenantOf(user)
     // The managed organization must be a registered one. A typo or an empty value manages nothing.
     if (!organization || this.#registry.providerFor(organization) === undefined) return {status: 403}
     // A login can change idp_tenant. Only a separate realm role grants administration.
     if (!roles.includes(this.#role + ':' + organization)) return {status: 403}
+    // The right ends at the stored instant. Every call reads it again, so an old token stops working too.
+    // A missing or unclear end means no right.
+    const until = untilOf(user)
+    const now = this.#now()
+    if (until === undefined || !Number.isFinite(now) || now >= until) return {status: 403, expired: true}
     return {status: 200, organization}
   }
 
@@ -156,6 +182,8 @@ const ERRORS = {
   403: 'Bu bağlantıyı yalnız kendi kurumunun yöneticisi yönetir',
   404: 'Bağlantı bulunamadı',
 }
+const EXPIRED = 'Yönetici yetkisinin süresi doldu'
+const errorOf = answer => answer.expired ? EXPIRED : ERRORS[answer.status]
 
 // Web standard request handler.
 // GET /organization/connections lists the admin's connections.
@@ -177,14 +205,14 @@ export function organizationConnectionsHandler(connections, {base = '/organizati
     try {
       if (alias === null) {
         const answer = await connections.list(match[1])
-        if (answer.status !== 200) return json(answer.status, {error: ERRORS[answer.status]})
+        if (answer.status !== 200) return json(answer.status, {error: errorOf(answer)})
         return json(200, {organization: answer.organization, connections: answer.connections})
       }
       let body
       try { body = await request.json() } catch { return json(400, {error: 'Geçersiz bağlantı ayarı'}) }
       const answer = await connections.update(match[1], alias, body)
       if (answer.status === 400) return json(400, {error: answer.error})
-      if (answer.status !== 200) return json(answer.status, {error: ERRORS[answer.status]})
+      if (answer.status !== 200) return json(answer.status, {error: errorOf(answer)})
       return json(200, {organization: answer.organization, connection: answer.connection})
     } catch {
       return json(502, {error: 'Kurum bağlantıları şu anda yönetilemiyor'})

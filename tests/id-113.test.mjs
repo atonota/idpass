@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {EnterpriseRegistry} from '@atonota/idpass'
 import {KeycloakAdmin} from '@atonota/idpass/alerts'
-import {OrganizationConnections, organizationConnectionsHandler, ORG_ADMIN_ROLE} from '@atonota/idpass/org-admin'
+import {OrganizationConnections, organizationConnectionsHandler, ORG_ADMIN_ROLE, ORG_ADMIN_UNTIL} from '@atonota/idpass/org-admin'
 
 const origin = 'http://localhost:8080'
 const realmConfig = JSON.parse(readFileSync(new URL('../keycloak.json', import.meta.url), 'utf8'))
@@ -25,13 +25,15 @@ function sandbox() {
     config: {...mapper.config, 'attribute.value': 'kurum-b'}})
   const registry = EnterpriseRegistry.fromRealm(copy)
 
+  // The admin right of these examples ends one hour after the test starts.
+  const until = [new Date(Date.now() + 3600_000).toISOString()]
   const keycloak = new LocalKeycloak({
     providers: copy.identityProviders,
     users: [
-      {id: 'yonetici-a', attributes: {idp_tenant: ['kurum-a']}, roles: [ORG_ADMIN_ROLE, 'idpass-org-admin:kurum-a']},
-      {id: 'yonetici-b', attributes: {idp_tenant: ['kurum-b']}, roles: [ORG_ADMIN_ROLE, 'idpass-org-admin:kurum-b']},
+      {id: 'yonetici-a', attributes: {idp_tenant: ['kurum-a'], [ORG_ADMIN_UNTIL]: until}, roles: [ORG_ADMIN_ROLE, 'idpass-org-admin:kurum-a']},
+      {id: 'yonetici-b', attributes: {idp_tenant: ['kurum-b'], [ORG_ADMIN_UNTIL]: until}, roles: [ORG_ADMIN_ROLE, 'idpass-org-admin:kurum-b']},
       {id: 'calisan-a', attributes: {idp_tenant: ['kurum-a']}, roles: []},
-      {id: 'yonetici-bilinmeyen', attributes: {idp_tenant: ['kurum-z']}, roles: [ORG_ADMIN_ROLE]},
+      {id: 'yonetici-bilinmeyen', attributes: {idp_tenant: ['kurum-z'], [ORG_ADMIN_UNTIL]: until}, roles: [ORG_ADMIN_ROLE]},
     ],
   })
   keycloak.providers.get('kurum-saml').config.idpEntityId = 'https://kurum-a.invalid/saml'
