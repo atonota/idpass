@@ -15,8 +15,10 @@ export class Idpass {
   #signedOut = false
   #identity = null
   #session = 0
+  #fetch
+  #storage
 
-  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate}) {
+  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate, fetch, storage}) {
     const url = new URL(returnTo)
     if (url.username || url.password || url.hash || url.search ||
         !(url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === 'localhost'))) {
@@ -30,6 +32,12 @@ export class Idpass {
     this.#registration = registration
     this.#resetPassword = resetPassword
     this.#navigate = navigate
+    if (fetch !== undefined && typeof fetch !== 'function') throw new TypeError('Geçersiz istek işlevi')
+    this.#fetch = fetch ?? (typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : undefined)
+    if (storage !== undefined && !(storage && ['getItem', 'setItem', 'removeItem'].every(key => typeof storage[key] === 'function'))) {
+      throw new TypeError('Geçersiz saklama alanı')
+    }
+    this.#storage = storage ?? (() => { try { return globalThis.sessionStorage } catch { return undefined } })()
     if (locale !== undefined) {
       const lang = typeof locale === 'string' && /^(tr|en)(-[a-z]{2})?$/i.test(locale) ? locale.slice(0,2).toLowerCase() : 'tr'
       this.#locale = lang
@@ -226,6 +234,127 @@ export class Idpass {
       await navigate(target)
     })
   }
+  // Keycloak Account REST API with the current access token. The token never leaves this call.
+  async #account(method, path = '') {
+    const client = this.#client
+    if (!this.#fetch) throw new Error('İstek işlevi bulunamadı')
+    const base = typeof client.authServerUrl === 'string' ? client.authServerUrl.replace(/\/+$/, '') : ''
+    if (!base || typeof client.token !== 'string' || !client.token) throw new Error('Giriş gerekli')
+    const url = base + '/realms/' + encodeURIComponent(client.realm) + '/account/credentials' + path
+    const response = await this.#fetch(url, {method, headers: {Authorization: 'Bearer ' + client.token, Accept: 'application/json'}})
+    if (!response?.ok) throw new Error('Hesap hizmeti yanıt vermedi')
+    return method === 'GET' ? response.json() : undefined
+  }
+
+  // Credentials Keycloak holds for this user, as {id, type, removable}. Secrets are not part of the response.
+  async #credentials() {
+    const list = await this.#account('GET')
+    if (!Array.isArray(list)) throw new Error('Hesap hizmeti yanıt vermedi')
+    return list.flatMap(item => {
+      if (!item || typeof item.type !== 'string') return []
+      const metas = Array.isArray(item.userCredentialMetadatas) ? item.userCredentialMetadatas : []
+      return metas.map(meta => meta?.credential)
+        .filter(credential => credential && typeof credential.id === 'string' && credential.id !== '')
+        .map(credential => ({id: credential.id, type: credential.type ?? item.type, removable: item.removeable !== false}))
+    })
+  }
+
+  // A passkey may go only when another credential can still sign the user in on its own.
+  static #signIn = new Set(['password', 'webauthn-passwordless'])
+
+  #checkRemoval(credentials, credentialId) {
+    const target = credentials.find(credential => credential.id === credentialId)
+    if (!target || target.type !== 'webauthn-passwordless') throw new Error('Geçiş anahtarı bulunamadı')
+    if (!target.removable) throw new Error('Geçiş anahtarı silinemez')
+    if (!credentials.some(credential => credential.id !== credentialId && Idpass.#signIn.has(credential.type))) {
+      throw new Error('Son giriş yolu silinemez')
+    }
+  }
+
+  static #removalKey = 'idpass:passkey-removal'
+  static #reauthWindow = 300
+
+  #readRemoval() {
+    try {
+      const value = JSON.parse(this.#storage?.getItem(Idpass.#removalKey) ?? 'null')
+      return value && typeof value.credentialId === 'string' && Number.isFinite(value.since) ? value : null
+    } catch { return null }
+  }
+
+  #dropRemoval() { try { this.#storage?.removeItem(Idpass.#removalKey) } catch {} }
+
+  // Step 1 of removing a lost passkey. Keycloak asks the user to sign in again (prompt=login, max_age=0).
+  // Nothing is deleted before that new sign-in. The last sign-in method is never offered for removal.
+  removePasskey(credentialId) {
+    if (!this.state.authenticated) return Promise.reject(new Error('Giriş gerekli'))
+    if (typeof credentialId !== 'string' || !/^[A-Za-z0-9-]{1,64}$/.test(credentialId)) {
+      return Promise.reject(new TypeError('Geçersiz geçiş anahtarı'))
+    }
+    if (!this.#storage) return Promise.reject(new Error('Saklama alanı bulunamadı'))
+    let refused = null
+    return this.#run('removePasskey', async () => {
+      await this.#client.updateToken(-1)
+      const identity = this.#verified()
+      if (!identity) throw new Error('Giriş gerekli')
+      try {
+        this.#checkRemoval(await this.#credentials(), credentialId)
+      } catch (error) {
+        // A refused removal keeps the session open. Only the reason reaches the caller.
+        refused = error
+        return
+      }
+      if (this.#closed) return
+      const since = Math.floor(Date.now() / 1000)
+      this.#storage.setItem(Idpass.#removalKey, JSON.stringify({...identity, credentialId, since}))
+      try {
+        await this.#client.login({...this.#baseOptions(), prompt: 'login', maxAge: 0})
+      } catch (error) {
+        this.#dropRemoval()
+        throw error
+      }
+    }).then(state => {
+      if (refused) throw new Error(refused.message)
+      return state
+    })
+  }
+
+  // Step 2, after the redirect back. Deletes only the chosen passkey and only after a fresh sign-in.
+  // Resolves to 'removed', 'kept' (no fresh sign-in, nothing deleted), 'last' (only sign-in method left)
+  // or 'none' (no removal was started).
+  async completePasskeyRemoval() {
+    await this.start()
+    const removal = this.#readRemoval()
+    if (!removal) return 'none'
+    this.#dropRemoval()
+    const identity = this.state.authenticated ? this.#identity : null
+    const fresh = () => {
+      const authTime = this.#client.tokenParsed?.auth_time
+      const now = Date.now() / 1000
+      return Number.isFinite(authTime) && authTime >= removal.since && now - authTime <= Idpass.#reauthWindow
+    }
+    if (!identity || identity.issuer !== removal.issuer || identity.subject !== removal.subject || !fresh()) return 'kept'
+    let result = 'kept'
+    await this.#run('completePasskeyRemoval', async () => {
+      const before = await this.#credentials()
+      if (!before.some(credential => credential.id === removal.credentialId)) {
+        result = 'removed'
+        return
+      }
+      try {
+        this.#checkRemoval(before, removal.credentialId)
+      } catch (error) {
+        if (error.message === 'Son giriş yolu silinemez') { result = 'last'; return }
+        throw error
+      }
+      if (!fresh()) return
+      await this.#account('DELETE', '/' + encodeURIComponent(removal.credentialId))
+      const after = await this.#credentials()
+      if (after.some(credential => credential.id === removal.credentialId)) throw new Error('Geçiş anahtarı silinemedi')
+      result = 'removed'
+    })
+    return result
+  }
+
   refresh() { return this.#renew('refresh', 30) }
   // Call before every protected action. The forced refresh lets Keycloak check and reset its idle limit.
   authorize() {

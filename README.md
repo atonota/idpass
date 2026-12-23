@@ -79,3 +79,21 @@ Giriş ve kayıtta dil seçmek için kurucu seçeneklerine `locale: 'tr-TR'` vey
 Görünüm yalnız `status` ve `authenticated` değerlerini alır. Kişiyi eşleştirmek için `auth.identity` değerini okuyun. Bu değer yalnız sağlayıcı adresini (`issuer`) ve kalıcı kullanıcı numarasını (`subject`) taşır. Uygulama yetkisini sunucuda ayrıca denetleyin.
 
 Çıkış yalnız bu cihazın oturumunu kapatır. `auth.logout()` önce yerel oturumu geçersiz kılar. Sonra Keycloak çıkışını kayıtlı dönüş adresiyle tamamlar. Korunan sayfayı `new ProtectedPage(auth, yukle)` ile açın. Oturum kapanınca sayfa içeriği silinir. Eski oturumla gelen geç yanıt gösterilmez.
+
+## Kayıp geçiş anahtarını kaldırma
+
+Kullanıcı bir geçiş anahtarını kaybederse anahtarı Keycloak hesabından kaldırabilir.
+
+1. Kullanıcı giriş yapmış olmalıdır.
+2. `await auth.removePasskey(anahtarNumarası)` çağırın. İstemci kullanıcıyı Keycloak'a gönderir.
+3. Keycloak kullanıcıdan yeniden giriş ister. Eski oturum silme için yetmez.
+4. Dönüşte `await auth.completePasskeyRemoval()` çağırın.
+
+Dönüş değeri şunlardan biridir:
+
+- Seçilen anahtar silinince değer `removed` olur. Bu anahtarla artık giriş yapılamaz.
+- Yeni giriş yapılmadıysa değer `kept` olur. Anahtar silinmez.
+- Anahtar tek giriş yoluysa değer `last` olur. Anahtar silinmez.
+- Bekleyen silme isteği yoksa değer `none` olur.
+
+İstemci yalnız seçilen anahtarı siler. Parola ya da başka bir geçiş anahtarı kalmalıdır. Tek giriş yolu varsa `removePasskey` "Son giriş yolu silinemez" hatası verir. Oturum açık kalır. Bekleyen istek yalnız anahtar numarasını ve kullanıcı numarasını saklar. Oturum anahtarı saklanmaz.
