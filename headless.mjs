@@ -503,7 +503,9 @@ export class Idpass {
       onAuthLogout: () => this.#publish('guest'),
       onAuthRefreshError: () => this.#expire(),
       onTokenExpired: () => this.#publish('expired'),
+      // keycloak-js reports the application initiated action result after the redirect back.
       onActionUpdate: (status, action) => {
+        if (this.#closed) return
         if (typeof action !== 'string' || !['success', 'cancelled', 'error'].includes(status)) return
         this.#action = Object.freeze({action, status})
       },
@@ -1199,6 +1201,17 @@ export class Idpass {
     return result
   }
 
+
+  // Opens Keycloak's recovery code page (application initiated action CONFIGURE_RECOVERY_AUTHN_CODES).
+  // prompt=login makes Keycloak ask for a fresh authentication first. Keycloak replaces the
+  // previous code group only when the member saves the new one. Cancelling keeps the old group.
+  // The codes stay on Keycloak's page and never reach this client or its view state.
+  regenerateRecoveryCodes() {
+    if (!this.state.authenticated) return Promise.reject(new Error('Giriş gerekli'))
+    this.#action = null
+    return this.#run('regenerateRecoveryCodes', () =>
+      this.#client.login({...this.#baseOptions(), action: 'CONFIGURE_RECOVERY_AUTHN_CODES', prompt: 'login'}))
+  }
   refresh() { return this.#renew('refresh', 30) }
   // Call before every protected action. The forced refresh lets Keycloak check and reset its idle limit.
   authorize() {

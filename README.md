@@ -509,3 +509,17 @@ Keycloak yeni cihazı önce doğrular. Kod doğruysa istemci eski bağı Keycloa
 Kod yanlışsa ya da kullanıcı vazgeçerse eski bağ kalır. Bu durumda çağrı `kept` döner.
 Değişiklik başlamadıysa çağrı `none` döner.
 İstemci yalnız eski bağın numarasını oturum deposunda tutar. Gizli anahtar, kod ve oturum anahtarı bu depoya yazılmaz.
+## Kurtarma kodlarını yenileme
+
+Üye giriş yaptıktan sonra `auth.regenerateRecoveryCodes()` çağırın.
+Bu çağrı Keycloak'un kurtarma kodu sayfasını açar.
+Keycloak önce üyeden yeniden kimlik doğrulaması ister.
+Sonra Keycloak yeni bir kod grubu üretir.
+Üye yeni grubu kaydedince Keycloak eski grubu iptal eder.
+Eski gruptaki kullanılmamış kodlar artık çalışmaz.
+Yeni gruptaki her kod yalnız bir kez çalışır.
+Üye "İptal" düğmesine basarsa eski grup geçerli kalır.
+Dönüşte `auth.lastAction` değeri sonucu gösterir.
+Örneğin `{action: 'CONFIGURE_RECOVERY_AUTHN_CODES', status: 'success'}` döner.
+Kodlar uygulamaya ve ekran durumuna gelmez.
+Yerel imaj `recovery-codes` özelliğini açık başlatır.
