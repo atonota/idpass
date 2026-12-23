@@ -1,0 +1,422 @@
+const BACKCHANNEL_LOGOUT_EVENT = 'http://schemas.openid.net/event/backchannel-logout'
+const NO_STORE_HEADERS = Object.freeze({'cache-control': 'no-store'})
+
+const ALGORITHMS = Object.freeze({
+  RS256: {
+    kty: 'RSA',
+    importAlgo: {name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256'},
+    verifyAlgo: {name: 'RSASSA-PKCS1-v1_5'},
+  },
+  RS384: {
+    kty: 'RSA',
+    importAlgo: {name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-384'},
+    verifyAlgo: {name: 'RSASSA-PKCS1-v1_5'},
+  },
+  RS512: {
+    kty: 'RSA',
+    importAlgo: {name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-512'},
+    verifyAlgo: {name: 'RSASSA-PKCS1-v1_5'},
+  },
+  PS256: {
+    kty: 'RSA',
+    importAlgo: {name: 'RSA-PSS', hash: 'SHA-256'},
+    verifyAlgo: {name: 'RSA-PSS', saltLength: 32},
+  },
+  ES256: {
+    kty: 'EC',
+    crv: 'P-256',
+    importAlgo: {name: 'ECDSA', namedCurve: 'P-256'},
+    verifyAlgo: {name: 'ECDSA', hash: 'SHA-256'},
+  },
+  ES384: {
+    kty: 'EC',
+    crv: 'P-384',
+    importAlgo: {name: 'ECDSA', namedCurve: 'P-384'},
+    verifyAlgo: {name: 'ECDSA', hash: 'SHA-384'},
+  },
+  ES512: {
+    kty: 'EC',
+    crv: 'P-521',
+    importAlgo: {name: 'ECDSA', namedCurve: 'P-521'},
+    verifyAlgo: {name: 'ECDSA', hash: 'SHA-512'},
+  },
+})
+
+function isPlainObject(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function validateEndpoint(rawUrl, errorMessage, requireRealm = false) {
+  if (typeof rawUrl !== 'string' || rawUrl.trim() === '') throw new TypeError(errorMessage)
+  let url
+  try {
+    url = new URL(rawUrl)
+  } catch {
+    throw new TypeError(errorMessage)
+  }
+  const allowedOrigin = url.protocol === 'https:' ||
+    (url.protocol === 'http:' && (url.hostname === 'localhost' || url.hostname === '127.0.0.1'))
+  if (url.username || url.password || url.hash || url.search || !allowedOrigin) {
+    throw new TypeError(errorMessage)
+  }
+  if (requireRealm) {
+    if (!/^\/realms\/[^/]+\/?$/.test(url.pathname)) throw new TypeError(errorMessage)
+    return url.origin + url.pathname.replace(/\/+$/, '')
+  }
+  return url.href
+}
+
+function decodeBase64Url(segment) {
+  if (typeof segment !== 'string' || segment === '' || segment.length % 4 === 1 || !/^[A-Za-z0-9_-]+$/.test(segment)) {
+    throw new Error('Geçersiz çıkış bildirimi')
+  }
+  const padded = segment.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((segment.length + 3) % 4)
+  const binary = atob(padded)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+  return bytes
+}
+
+function decodeJsonPart(segment) {
+  let parsed
+  try {
+    const text = new TextDecoder('utf-8', {fatal: true}).decode(decodeBase64Url(segment))
+    parsed = JSON.parse(text)
+  } catch {
+    throw new Error('Geçersiz çıkış bildirimi')
+  }
+  if (!isPlainObject(parsed)) throw new Error('Geçersiz çıkış bildirimi')
+  return parsed
+}
+
+function readHeader(headers, name) {
+  if (!headers) return undefined
+  if (typeof headers.get === 'function') return headers.get(name) ?? undefined
+  if (isPlainObject(headers)) {
+    const target = name.toLowerCase()
+    for (const [key, value] of Object.entries(headers)) {
+      if (key.toLowerCase() === target && typeof value === 'string') return value
+    }
+  }
+  return undefined
+}
+
+async function importSigningJwk(jwk) {
+  if (!isPlainObject(jwk)) return null
+  if (jwk.use !== undefined && jwk.use !== 'sig') return null
+  if (jwk.kty === 'RSA') {
+    if (typeof jwk.n !== 'string' || typeof jwk.e !== 'string') return null
+    const algs = jwk.alg && ALGORITHMS[jwk.alg]?.kty === 'RSA'
+      ? [jwk.alg]
+      : ['RS256', 'RS384', 'RS512', 'PS256']
+    const entries = []
+    for (const alg of algs) {
+      const spec = ALGORITHMS[alg]
+      try {
+        const cryptoKey = await globalThis.crypto.subtle.importKey(
+          'jwk',
+          {kty: 'RSA', n: jwk.n, e: jwk.e},
+          spec.importAlgo,
+          false,
+          ['verify']
+        )
+        entries.push({kid: typeof jwk.kid === 'string' ? jwk.kid : null, alg, kty: 'RSA', crv: null, cryptoKey})
+      } catch {}
+    }
+    return entries
+  }
+  if (jwk.kty === 'EC') {
+    if (typeof jwk.crv !== 'string' || typeof jwk.x !== 'string' || typeof jwk.y !== 'string') return null
+    const algs = jwk.alg && ALGORITHMS[jwk.alg]?.kty === 'EC'
+      ? [jwk.alg]
+      : Object.keys(ALGORITHMS).filter(alg => ALGORITHMS[alg].kty === 'EC' && ALGORITHMS[alg].crv === jwk.crv)
+    const entries = []
+    for (const alg of algs) {
+      const spec = ALGORITHMS[alg]
+      if (spec.crv !== jwk.crv) continue
+      try {
+        const cryptoKey = await globalThis.crypto.subtle.importKey(
+          'jwk',
+          {kty: 'EC', crv: jwk.crv, x: jwk.x, y: jwk.y},
+          spec.importAlgo,
+          false,
+          ['verify']
+        )
+        entries.push({kid: typeof jwk.kid === 'string' ? jwk.kid : null, alg, kty: 'EC', crv: jwk.crv, cryptoKey})
+      } catch {}
+    }
+    return entries
+  }
+  return null
+}
+
+// Verifies OIDC Back-Channel Logout 1.0 tokens and closes only matching application sessions.
+export class LogoutReceiver {
+  #issuer
+  #clientId
+  #logoutUrl
+  #sessionRequired
+  #fetch
+  #now
+  #keys = []
+  #seenJti = new Map()
+  #clients = new Set()
+  #listeners = new Set()
+  #received = 0
+  #closed = false
+
+  constructor({issuer, clientId, logoutUrl, sessionRequired = true, fetch: fetchImpl, now = () => Date.now()} = {}) {
+    this.#issuer = validateEndpoint(issuer, 'Geçersiz kimlik sağlayıcı adresi', true)
+    if (typeof clientId !== 'string' || clientId.trim() === '') {
+      throw new TypeError('Geçersiz istemci kimliği')
+    }
+    if (logoutUrl !== undefined) {
+      this.#logoutUrl = validateEndpoint(logoutUrl, 'Geçersiz çıkış bildirim adresi', false)
+    }
+    if (fetchImpl !== undefined && typeof fetchImpl !== 'function') {
+      throw new TypeError('Geçersiz ağ istemcisi')
+    }
+    if (typeof now !== 'function') {
+      throw new TypeError('Geçersiz saat kaynağı')
+    }
+    this.#clientId = clientId
+    this.#sessionRequired = Boolean(sessionRequired)
+    this.#fetch = fetchImpl
+    this.#now = now
+  }
+
+  static forClient(realmConfig, clientId, {authServerUrl = 'http://localhost:8080', fetch, now} = {}) {
+    if (!isPlainObject(realmConfig) || typeof realmConfig.realm !== 'string' || realmConfig.realm.trim() === '') {
+      throw new TypeError('Geçersiz kimlik alanı yapılandırması')
+    }
+    const client = Array.isArray(realmConfig.clients)
+      ? realmConfig.clients.find(entry => entry?.clientId === clientId)
+      : undefined
+    if (!client || client.enabled === false || client.frontchannelLogout === true) {
+      throw new TypeError('İstemci ortak çıkış bildirimi için kayıtlı değil')
+    }
+    const logoutUrl = client.attributes?.['backchannel.logout.url']
+    if (typeof logoutUrl !== 'string' || logoutUrl.trim() === '') {
+      throw new TypeError('İstemci çıkış bildirim adresi kayıtlı değil')
+    }
+    const sessionRequired = client.attributes?.['backchannel.logout.session.required'] !== 'false'
+    const base = typeof authServerUrl === 'string' ? authServerUrl.replace(/\/+$/, '') : ''
+    const issuer = `${base}/realms/${encodeURIComponent(realmConfig.realm)}`
+    return new LogoutReceiver({issuer, clientId, logoutUrl, sessionRequired, fetch, now})
+  }
+
+  get issuer() { return this.#issuer }
+  get clientId() { return this.#clientId }
+  get logoutUrl() { return this.#logoutUrl }
+  get sessionRequired() { return this.#sessionRequired }
+  get received() { return this.#received }
+
+  attach(target) {
+    if (this.#closed) throw new Error('Alıcı kapalı')
+    if (!target || typeof target.receiveLogout !== 'function') {
+      throw new TypeError('Geçersiz oturum hedefi')
+    }
+    this.#clients.add(target)
+    return () => this.#clients.delete(target)
+  }
+
+  subscribe(listener) {
+    if (this.#closed) throw new Error('Alıcı kapalı')
+    if (typeof listener !== 'function') throw new TypeError('Geçersiz bildirim dinleyicisi')
+    this.#listeners.add(listener)
+    return () => this.#listeners.delete(listener)
+  }
+
+  async #loadKeys(force = false) {
+    if (!force && this.#keys.length > 0) return this.#keys
+    const fetchFn = this.#fetch ?? globalThis.fetch
+    if (typeof fetchFn !== 'function') throw new Error('Kimlik doğrulama anahtarları alınamadı')
+    let body
+    try {
+      const response = await fetchFn(`${this.#issuer}/protocol/openid-connect/certs`, {
+        headers: {accept: 'application/json'},
+      })
+      if (!response || !response.ok) throw new Error('certs')
+      body = await response.json()
+    } catch {
+      throw new Error('Kimlik doğrulama anahtarları alınamadı')
+    }
+    if (!Array.isArray(body?.keys)) throw new Error('Kimlik doğrulama anahtarları alınamadı')
+    const imported = []
+    for (const jwk of body.keys) {
+      const entries = await importSigningJwk(jwk)
+      if (entries) imported.push(...entries)
+    }
+    if (imported.length === 0) throw new Error('Kimlik doğrulama anahtarları alınamadı')
+    this.#keys = imported
+    return this.#keys
+  }
+
+  async #verifySignature(header, signingInput, signature) {
+    const spec = ALGORITHMS[header.alg]
+    if (!spec) throw new Error('Geçersiz çıkış bildirimi')
+    const match = keys => keys.filter(entry =>
+      entry.alg === header.alg &&
+      entry.kty === spec.kty &&
+      (!spec.crv || entry.crv === spec.crv) &&
+      (!header.kid || entry.kid === header.kid)
+    )
+    let candidates = match(await this.#loadKeys(false))
+    if (candidates.length === 0) {
+      candidates = match(await this.#loadKeys(true))
+    }
+    for (const entry of candidates) {
+      try {
+        const ok = await globalThis.crypto.subtle.verify(spec.verifyAlgo, entry.cryptoKey, signature, signingInput)
+        if (ok) return
+      } catch {}
+    }
+    throw new Error('Geçersiz çıkış bildirimi')
+  }
+
+  async verify(logoutToken) {
+    if (this.#closed) throw new Error('Alıcı kapalı')
+    if (typeof logoutToken !== 'string') throw new Error('Geçersiz çıkış bildirimi')
+    const parts = logoutToken.split('.')
+    if (parts.length !== 3) throw new Error('Geçersiz çıkış bildirimi')
+    const [rawHeader, rawPayload, rawSignature] = parts
+    const header = decodeJsonPart(rawHeader)
+    const payload = decodeJsonPart(rawPayload)
+    const signature = decodeBase64Url(rawSignature)
+
+    if (typeof header.alg !== 'string' || !Object.hasOwn(ALGORITHMS, header.alg)) {
+      throw new Error('Geçersiz çıkış bildirimi')
+    }
+    if (header.kid !== undefined && (typeof header.kid !== 'string' || header.kid === '')) {
+      throw new Error('Geçersiz çıkış bildirimi')
+    }
+    if (header.typ !== undefined) {
+      if (typeof header.typ !== 'string' ||
+          !['logout+jwt', 'jwt', 'application/logout+jwt'].includes(header.typ.toLowerCase())) {
+        throw new Error('Geçersiz çıkış bildirimi')
+      }
+    }
+
+    const signingBytes = new TextEncoder().encode(`${rawHeader}.${rawPayload}`)
+    await this.#verifySignature(header, signingBytes, signature)
+
+    if (payload.iss !== this.#issuer) throw new Error('Geçersiz çıkış bildirimi')
+    const audience = Array.isArray(payload.aud) ? payload.aud : [payload.aud]
+    if (audience.length === 0 || audience.some(item => typeof item !== 'string' || item === '') ||
+        !audience.includes(this.#clientId)) {
+      throw new Error('Geçersiz çıkış bildirimi')
+    }
+    if ('nonce' in payload) throw new Error('Geçersiz çıkış bildirimi')
+    if (!isPlainObject(payload.events) || !isPlainObject(payload.events[BACKCHANNEL_LOGOUT_EVENT])) {
+      throw new Error('Geçersiz çıkış bildirimi')
+    }
+
+    const now = Math.floor(this.#now() / 1000)
+    if (!Number.isFinite(payload.iat) || payload.iat > now + 60) {
+      throw new Error('Geçersiz çıkış bildirimi')
+    }
+    if (payload.exp !== undefined) {
+      if (!Number.isFinite(payload.exp) || payload.exp <= now) {
+        throw new Error('Geçersiz çıkış bildirimi')
+      }
+    } else if (now - payload.iat > 300) {
+      throw new Error('Geçersiz çıkış bildirimi')
+    }
+
+    const hasSid = typeof payload.sid === 'string' && payload.sid !== ''
+    const hasSub = typeof payload.sub === 'string' && payload.sub !== ''
+    if ((payload.sid !== undefined && !hasSid) || (payload.sub !== undefined && !hasSub)) {
+      throw new Error('Geçersiz çıkış bildirimi')
+    }
+    if (!hasSid && !hasSub) throw new Error('Geçersiz çıkış bildirimi')
+    if (this.#sessionRequired && !hasSid) throw new Error('Geçersiz çıkış bildirimi')
+
+    for (const [jti, expiresAt] of this.#seenJti) {
+      if (expiresAt <= now) this.#seenJti.delete(jti)
+    }
+    if (payload.jti !== undefined) {
+      if (typeof payload.jti !== 'string' || payload.jti === '' || this.#seenJti.has(payload.jti)) {
+        throw new Error('Geçersiz çıkış bildirimi')
+      }
+      this.#seenJti.set(payload.jti, payload.exp ?? (now + 300))
+    }
+
+    return Object.freeze({
+      issuer: this.#issuer,
+      clientId: this.#clientId,
+      subject: hasSub ? payload.sub : null,
+      sessionId: hasSid ? payload.sid : null,
+    })
+  }
+
+  async notify(logoutToken) {
+    const signal = await this.verify(logoutToken)
+    if (this.#closed) throw new Error('Alıcı kapalı')
+    let closed = 0
+    for (const client of [...this.#clients]) {
+      if (client.receiveLogout(signal)) closed++
+    }
+    const notification = Object.freeze({...signal, closed})
+    this.#received++
+    for (const listener of [...this.#listeners]) listener(notification)
+    return notification
+  }
+
+  async handle(request) {
+    if (this.#closed) return Object.freeze({status: 503, ok: false, headers: NO_STORE_HEADERS})
+    if (!request || typeof request !== 'object') {
+      return Object.freeze({status: 400, ok: false, headers: NO_STORE_HEADERS})
+    }
+    const method = typeof request.method === 'string' ? request.method.toUpperCase() : 'POST'
+    if (method !== 'POST') {
+      return Object.freeze({status: 405, ok: false, headers: NO_STORE_HEADERS})
+    }
+    if (this.#logoutUrl !== undefined && request.url !== undefined) {
+      let target
+      try {
+        target = new URL(request.url, this.#logoutUrl).href
+      } catch {
+        return Object.freeze({status: 400, ok: false, headers: NO_STORE_HEADERS})
+      }
+      if (target !== this.#logoutUrl) {
+        return Object.freeze({status: 404, ok: false, headers: NO_STORE_HEADERS})
+      }
+    }
+    if (request.headers !== undefined) {
+      const contentType = readHeader(request.headers, 'content-type')
+      if (typeof contentType !== 'string' ||
+          !contentType.toLowerCase().split(';')[0].trim().startsWith('application/x-www-form-urlencoded')) {
+        return Object.freeze({status: 400, ok: false, headers: NO_STORE_HEADERS})
+      }
+    }
+    let rawBody
+    try {
+      if (typeof request.text === 'function') rawBody = await request.text()
+      else if (typeof request.body === 'string') rawBody = request.body
+      else if (request.body instanceof URLSearchParams) rawBody = request.body.toString()
+      else return Object.freeze({status: 400, ok: false, headers: NO_STORE_HEADERS})
+    } catch {
+      return Object.freeze({status: 400, ok: false, headers: NO_STORE_HEADERS})
+    }
+    const params = new URLSearchParams(rawBody)
+    const tokens = params.getAll('logout_token')
+    if (tokens.length !== 1 || !tokens[0]) {
+      return Object.freeze({status: 400, ok: false, headers: NO_STORE_HEADERS})
+    }
+    try {
+      const notification = await this.notify(tokens[0])
+      return Object.freeze({status: 200, ok: true, headers: NO_STORE_HEADERS, notification})
+    } catch {
+      return Object.freeze({status: 400, ok: false, headers: NO_STORE_HEADERS})
+    }
+  }
+
+  close() {
+    if (this.#closed) return
+    this.#closed = true
+    this.#keys = []
+    this.#seenJti.clear()
+    this.#clients.clear()
+    this.#listeners.clear()
+  }
+}

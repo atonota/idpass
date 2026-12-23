@@ -1,4 +1,6 @@
 // The caller owns a dedicated Keycloak adapter. Secrets never enter the view model.
+export {LogoutReceiver} from './logout.mjs'
+
 export class Idpass {
   #client
   #listeners = new Set()
@@ -14,9 +16,12 @@ export class Idpass {
   #reauth = false
   #signedOut = false
   #identity = null
+  #sessionId = null
+  #logoutTarget = null
+  #detachReceiver
   #session = 0
 
-  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate}) {
+  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate, logoutReceiver}) {
     const url = new URL(returnTo)
     if (url.username || url.password || url.hash || url.search ||
         !(url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === 'localhost'))) {
@@ -24,6 +29,9 @@ export class Idpass {
     }
     if (navigate !== undefined && typeof navigate !== 'function') {
       throw new TypeError('Geçersiz yönlendirici')
+    }
+    if (logoutReceiver !== undefined && typeof logoutReceiver?.attach !== 'function') {
+      throw new TypeError('Geçersiz çıkış alıcısı')
     }
     this.#client = client
     this.#returnTo = url.href
@@ -37,6 +45,7 @@ export class Idpass {
     client.onAuthLogout = () => this.#publish('guest')
     client.onAuthRefreshError = () => this.#expire()
     client.onTokenExpired = () => this.#publish('expired')
+    if (logoutReceiver !== undefined) this.#detachReceiver = logoutReceiver.attach(this)
   }
 
   get state() { return this.#state }
@@ -57,8 +66,11 @@ export class Idpass {
     const fresh = token => token && typeof token === 'object' && token.iss === issuer &&
       typeof token.sub === 'string' && token.sub !== '' && Number.isFinite(token.exp) && token.exp > now
     if (!fresh(access) || access.azp !== client.clientId) return null
+    if (access.sid !== undefined && (typeof access.sid !== 'string' || access.sid === '')) return null
     if (id !== undefined) {
       if (!fresh(id)) return null
+      if (id.sid !== undefined && (typeof id.sid !== 'string' || id.sid === '')) return null
+      if (access.sid !== undefined && id.sid !== undefined && access.sid !== id.sid) return null
       const audience = Array.isArray(id.aud) ? id.aud : [id.aud]
       if (id.sub !== access.sub || !audience.includes(client.clientId) ||
           ((audience.length > 1 || id.azp !== undefined) && id.azp !== client.clientId)) return null
@@ -68,21 +80,27 @@ export class Idpass {
 
   #settle(fallback) {
     if (this.#closed) return
+    this.#logoutTarget = null
     const identity = this.#verified()
     if (identity && this.#client.tokenParsed.email_verified !== true) {
       this.#publish('unverified')
       return
     }
     if (identity) {
-      if (this.#identity && (this.#identity.issuer !== identity.issuer || this.#identity.subject !== identity.subject)) {
+      const sid = this.#client.tokenParsed.sid ?? this.#client.idTokenParsed?.sid ??
+        (typeof this.#client.sessionId === 'string' && this.#client.sessionId !== '' ? this.#client.sessionId : null)
+      if (this.#identity && (this.#identity.issuer !== identity.issuer || this.#identity.subject !== identity.subject ||
+          (this.#sessionId !== null && sid !== null && this.#sessionId !== sid))) {
         this.#publish('guest')
       }
       this.#identity = identity
+      this.#sessionId = sid ?? null
       this.#publish('authenticated')
       return
     }
     const claimed = this.#client.authenticated
     this.#identity = null
+    this.#sessionId = null
     if (claimed) {
       try { this.#client.clearToken?.() } catch {}
     }
@@ -98,7 +116,10 @@ export class Idpass {
 
   #publish(status) {
     if (this.#closed) return
-    if (status !== 'authenticated') this.#identity = null
+    if (status !== 'authenticated') {
+      this.#identity = null
+      this.#sessionId = null
+    }
 
     if (status !== 'authenticated') this.#session++
     this.#state = Object.freeze({status, authenticated: status === 'authenticated'})
@@ -141,7 +162,12 @@ export class Idpass {
       if (this.#closed) return this.state
       try {
         await call()
-        if (this.#pending?.promise !== promise) throw new Error('Oturum değişti')
+        if (this.#pending?.promise !== promise) {
+          if (this.#signedOut) {
+            try { this.#client.clearToken?.() } catch {}
+          }
+          throw new Error('Oturum değişti')
+        }
         if (renewal ? generation === this.#session : this.state.status === action) {
           if (action === 'logout') this.#publish('guest')
           else {
@@ -236,8 +262,11 @@ export class Idpass {
     })
   }
 
-  // Ends only this device's Keycloak session via the registered post-logout address.
+  // Ends this device's Keycloak SSO session and triggers registered back-channel logout notifications.
   logout() {
+    if (!this.#closed && this.#identity) {
+      this.#logoutTarget = {issuer: this.#identity.issuer, subject: this.#identity.subject, sessionId: this.#sessionId}
+    }
     this.#signedOut = true
     if (!this.#closed && this.#pending?.action !== 'logout') this.#publish('logout')
     return this.#run('logout', async () => {
@@ -245,9 +274,40 @@ export class Idpass {
       try {
         await this.#client.logout({redirectUri: this.#returnTo})
       } finally {
+        this.#logoutTarget = null
         this.#client.clearToken?.()
       }
     })
+  }
+
+  // Closes only the local session matching a verified shared-logout notification.
+  receiveLogout({issuer, subject, sessionId} = {}) {
+    if (this.#closed) return false
+    const target = this.state.authenticated && this.#identity
+      ? {issuer: this.#identity.issuer, subject: this.#identity.subject, sessionId: this.#sessionId}
+      : (this.state.status === 'logout' ? this.#logoutTarget : null)
+    if (!target || typeof issuer !== 'string' || issuer !== target.issuer) return false
+    const hasSubject = typeof subject === 'string' && subject !== ''
+    const hasSession = typeof sessionId === 'string' && sessionId !== ''
+    if ((subject !== undefined && subject !== null && !hasSubject) ||
+        (sessionId !== undefined && sessionId !== null && !hasSession)) return false
+    if (!hasSubject && !hasSession) return false
+    if (hasSubject && subject !== target.subject) return false
+    if (hasSession) {
+      if (target.sessionId !== null) {
+        if (sessionId !== target.sessionId) return false
+      } else if (!hasSubject) {
+        return false
+      }
+    }
+    this.#logoutTarget = null
+    this.#signedOut = true
+    if (this.#pending && this.#pending.action !== 'logout') this.#pending = undefined
+    try { this.#client.clearToken?.() } catch {}
+    if (!this.#closed && this.state.status !== 'logout' && this.state.status !== 'guest') {
+      this.#publish('guest')
+    }
+    return true
   }
 
   // Opaque marker for the current sign-in. It changes when the session ends.
@@ -256,8 +316,12 @@ export class Idpass {
   close() {
     if (this.#closed) return
     this.#closed = true
+    this.#detachReceiver?.()
+    this.#detachReceiver = undefined
     this.#navigate = undefined
     this.#identity = null
+    this.#sessionId = null
+    this.#logoutTarget = null
     this.#state = Object.freeze({status: 'closed', authenticated: false})
     const listeners = [...this.#listeners]
     this.#listeners.clear()
