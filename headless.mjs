@@ -297,6 +297,10 @@ export function decodeSessionEvent(event) {
 // Live owner of each adapter. Two live applications must never share one adapter's session.
 const owners = new WeakMap()
 const HOOKS = ['onAuthError', 'onAuthLogout', 'onAuthRefreshError', 'onTokenExpired']
+const ATTACH = Symbol('idpass.extension.attach')
+const CLEAR = Symbol('idpass.extension.clear')
+const RUN_FLOW = Symbol('idpass.extension.flow')
+const START_EXT = Symbol('idpass.extension.start')
 // keycloak-js exchanges the return code in init and allows init only once per adapter.
 // Every application on the same adapter shares that one result, so a processed return is never reopened.
 const inits = new WeakMap()
@@ -402,6 +406,7 @@ export class Idpass {
   #adminRole
   #app
   #appState
+  #extension
   #disclosure
   #shared = null
   #location
@@ -412,11 +417,25 @@ export class Idpass {
   #errorCode
   #identityProviders
 
-  constructor(client, {returnTo, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, identityProviders, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin'}) {
+  constructor(client, {returnTo, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, identityProviders, profile, location, history, scopes, theme, tokens, app, extension, adminRole = 'idpass-admin'}) {
     if (theme !== undefined || tokens !== undefined) {
       throw new TypeError('Tema yapılandırması durumdan ayrı verilmelidir')
     }
-    const home = registeredAddress(returnTo)
+    let home
+    if (extension !== undefined) {
+      if (!(extension instanceof BrowserExtension) || app !== undefined) {
+        throw new TypeError('Geçersiz tarayıcı eklentisi')
+      }
+      if (returnTo !== undefined) {
+        if (typeof returnTo !== 'string') throw new TypeError('Geçersiz dönüş adresi')
+        let url
+        try { url = new URL(returnTo) } catch { throw new TypeError('Geçersiz dönüş adresi') }
+        if (url.href !== extension.returnTo) throw new TypeError('Geçersiz dönüş adresi')
+      }
+      home = extension.returnTo
+    } else {
+      home = registeredAddress(returnTo)
+    }
     if (!Array.isArray(logoutTargets)) throw new TypeError('Geçersiz çıkış adresleri')
     // Every address here must also be in the Keycloak client's post.logout.redirect.uris.
     this.#logoutTargets = Object.freeze([home, ...logoutTargets.map(registeredAddress)])
@@ -431,6 +450,10 @@ export class Idpass {
     }
     // A new application on the same adapter, for example after a reopen, replaces the old one.
     this.#disclosure = new Disclosure(scopes)
+    if (extension !== undefined) {
+      extension[ATTACH](this)
+      this.#extension = extension
+    }
     owners.get(client)?.close()
     this.#client = client
     this.#identityProviders = identityProviders
@@ -694,6 +717,9 @@ export class Idpass {
       this.#shared = null
       verifiedProfiles.delete(this)
       this.#session++
+      if (status !== 'login' && status !== 'register') {
+        this.#extension?.[CLEAR]({closed: false, abortActive: status === 'logout'})
+      }
     }
     this.#state = Object.freeze({status, authenticated: status === 'authenticated'})
     for (const listener of [...this.#listeners]) listener(this.#state)
@@ -751,10 +777,10 @@ export class Idpass {
     this.#publish('expired')
   }
 
-  #run(action, call) {
+  #run(action, call, initiator) {
     if (this.#closed) return Promise.reject(new Error('İstemci kapalı'))
     if (this.#pending) {
-      if (this.#pending.action === action) return this.#pending.promise
+      if (this.#pending.action === action && this.#pending.initiator === initiator) return this.#pending.promise
       if (action !== 'logout') return Promise.reject(new Error('Başka işlem sürüyor'))
     }
     const promise = this.start().then(async () => {
@@ -788,7 +814,7 @@ export class Idpass {
     }).finally(() => {
       if (this.#pending?.promise === promise) this.#pending = undefined
     })
-    this.#pending = {action, promise}
+    this.#pending = {action, promise, initiator}
     return promise
   }
 
@@ -825,10 +851,35 @@ export class Idpass {
   // Fails before any state change when neither the adapter nor the host can redirect.
   #redirect(method) {
     if (this.#closed) return Promise.reject(new Error('İstemci kapalı'))
-    if (this.#app && ['login', 'register'].includes(method)) return null
+    if ((this.#app || this.#extension) && ['login', 'register'].includes(method)) return null
     if (typeof this.#client[method] === 'function') return null
     if (method === 'resetPassword' && this.#navigate && typeof this.#client.createLoginUrl === 'function') return null
     return Promise.reject(new RedirectUnavailable())
+  }
+
+  async #openExtension(kind) {
+    const options = {...this.#entryOptions(), redirectUri: this.#extension.returnTo}
+    const build = kind === 'register'
+      ? (typeof this.#client.createRegisterUrl === 'function'
+          ? () => this.#client.createRegisterUrl(options)
+          : typeof this.#client.createLoginUrl === 'function'
+            ? () => this.#client.createLoginUrl({...options, action: 'register'})
+            : null)
+      : (typeof this.#client.createLoginUrl === 'function'
+          ? () => this.#client.createLoginUrl(options)
+          : null)
+    if (!build) throw new Error('Tarayıcı eklentisi girişi desteklenmiyor')
+    await this.#extension[RUN_FLOW](build)
+  }
+
+  [START_EXT](kind, initiator) {
+    if (kind === 'register' && !this.#registration) return Promise.reject(new Error('Kayıt kapalı'))
+    const missing = this.#redirect(kind)
+    if (missing) return missing
+    return this.#run(kind, async () => {
+      await this.#openExtension(kind)
+      if (kind === 'login' && this.#client.authenticated) this.#reauth = false
+    }, initiator)
   }
 
   // Keycloak alone checks the password. This library never takes credentials,
@@ -845,7 +896,8 @@ export class Idpass {
     if (missing) return missing
     return this.#run('login', async () => {
       if (this.#app) return this.#openMobile('login')
-      await this.#client.login(this.#entryOptions())
+      if (this.#extension) await this.#openExtension('login')
+      else await this.#client.login(this.#entryOptions())
       if (this.#client.authenticated) this.#reauth = false
     })
   }
@@ -908,7 +960,11 @@ export class Idpass {
     if (!this.#registration) return Promise.reject(new Error('Kayıt kapalı'))
     const missing = this.#redirect('register')
     if (missing) return missing
-    return this.#run('register', () => this.#app ? this.#openMobile('register') : this.#client.register(this.#entryOptions()))
+    return this.#run('register', () => {
+      if (this.#app) return this.#openMobile('register')
+      if (this.#extension) return this.#openExtension('register')
+      return this.#client.register(this.#entryOptions())
+    })
   }
   resetPassword() {
     if (!this.#resetPassword) return Promise.reject(new Error('Parola sıfırlama kapalı'))
@@ -1040,6 +1096,7 @@ export class Idpass {
     this.#closed = true
     this.#navigate = undefined
     this.#appState = undefined
+    this.#extension?.[CLEAR]({closed: true, abortActive: true})
     this.#identity = null
     this.#shared = null
     verifiedProfiles.delete(this)
@@ -1051,6 +1108,349 @@ export class Idpass {
     if (owners.get(this.#client) === this) owners.delete(this.#client)
     this.#errorCode = undefined
     for (const listener of listeners) listener(this.#state)
+  }
+}
+
+// Selects a registered extension return path and delivers the sign-in result only to the initiator.
+export class BrowserExtension {
+  #id
+  #returnTo
+  #redirects
+  #launchWebAuthFlow
+  #openAuth
+  #resume
+  #auth = null
+  #flow = null
+  #activeRequest = null
+  #results = new Map()
+  #closed = false
+
+  constructor({id, redirects, launchWebAuthFlow, openAuth, resume} = {}) {
+    if (!BrowserExtension.#validId(id)) throw new TypeError('Geçersiz eklenti kimliği')
+    if (typeof resume !== 'function' ||
+        (launchWebAuthFlow !== undefined && typeof launchWebAuthFlow !== 'function') ||
+        (openAuth !== undefined && typeof openAuth !== 'function') ||
+        (launchWebAuthFlow === undefined && openAuth === undefined)) {
+      throw new TypeError('Geçersiz tarayıcı eklentisi')
+    }
+    const registry = BrowserExtension.#parseRedirects(redirects)
+    if (!registry.has(id)) throw new TypeError('İzinsiz eklenti kimliği')
+    this.#id = id
+    this.#redirects = registry
+    this.#returnTo = registry.get(id)
+    this.#launchWebAuthFlow = launchWebAuthFlow
+    this.#openAuth = openAuth
+    this.#resume = resume
+  }
+
+  get id() { return this.#id }
+  get returnTo() { return this.#returnTo }
+
+  static #validId(id) {
+    return typeof id === 'string' && id.length > 0 && !/[\s/?#:\\]/.test(id)
+  }
+
+  static #baseHref(url) {
+    const clean = new URL(url.href)
+    clean.search = ''
+    clean.hash = ''
+    return clean.href
+  }
+
+  static #parseRedirect(extId, rawUrl) {
+    const fail = () => { throw new TypeError('Geçersiz eklenti dönüş adresi') }
+    if (!BrowserExtension.#validId(extId) || typeof rawUrl !== 'string') fail()
+    let url
+    try { url = new URL(rawUrl) } catch { fail() }
+    if (url.username || url.password || url.search || url.hash ||
+        url.pathname.split('/').includes('..')) fail()
+    if (url.protocol === 'https:') {
+      if (!url.hostname) fail()
+      const host = url.hostname.toLowerCase()
+      if (host === 'chromiumapp.org' || host.endsWith('.chromiumapp.org')) {
+        const sub = host.slice(0, -'.chromiumapp.org'.length)
+        if (!sub || sub.includes('.') || sub !== extId.toLowerCase()) fail()
+      }
+    } else if (url.protocol === 'chrome-extension:') {
+      if (!url.hostname || url.port || !url.pathname.startsWith('/') ||
+          url.hostname.toLowerCase() !== extId.toLowerCase()) fail()
+    } else if (url.protocol === 'moz-extension:' || url.protocol === 'safari-web-extension:') {
+      if (!url.hostname || url.port || !url.pathname.startsWith('/')) fail()
+    } else {
+      fail()
+    }
+    return url.href
+  }
+
+  static #parseRedirects(redirects) {
+    if (!redirects || typeof redirects !== 'object' || Array.isArray(redirects)) {
+      throw new TypeError('Geçersiz eklenti dönüş adresi')
+    }
+    const entries = redirects instanceof Map ? [...redirects.entries()] : Object.entries(redirects)
+    if (entries.length === 0) throw new TypeError('Geçersiz eklenti dönüş adresi')
+    const map = new Map()
+    const seen = new Set()
+    for (const [extId, rawUrl] of entries) {
+      if (map.has(extId)) throw new TypeError('Geçersiz eklenti dönüş adresi')
+      const href = BrowserExtension.#parseRedirect(extId, rawUrl)
+      if (seen.has(href)) throw new TypeError('Geçersiz eklenti dönüş adresi')
+      seen.add(href)
+      map.set(extId, href)
+    }
+    return map
+  }
+
+  static selectReturnTo(id, redirects) {
+    if (!BrowserExtension.#validId(id)) throw new TypeError('Geçersiz eklenti kimliği')
+    const registry = BrowserExtension.#parseRedirects(redirects)
+    const selected = registry.get(id)
+    if (!selected) throw new Error('İzinsiz eklenti kimliği')
+    return selected
+  }
+
+  static #checkAuthUrl(rawUrl, redirectUri) {
+    const fail = () => { throw new Error('Geçersiz giriş adresi') }
+    if (typeof rawUrl !== 'string') fail()
+    let url
+    try { url = new URL(rawUrl) } catch { fail() }
+    const params = url.searchParams
+    if (url.username || url.password || url.hash ||
+        !(url.protocol === 'https:' || (url.protocol === 'http:' && (url.hostname === 'localhost' || url.hostname === '127.0.0.1'))) ||
+        !/\/realms\/[^/]+\/protocol\/openid-connect\/(auth|registrations)\/?$/.test(url.pathname) ||
+        params.get('redirect_uri') !== redirectUri || params.get('response_type') !== 'code' ||
+        params.get('code_challenge_method') !== 'S256' || !params.get('code_challenge') || !params.get('state')) {
+      fail()
+    }
+    return url
+  }
+
+  static #checkCallbackUrl(rawUrl, redirectUri, expectedState) {
+    const fail = () => { throw new Error('Geçersiz eklenti dönüşü') }
+    if (typeof rawUrl !== 'string') fail()
+    let url
+    try { url = new URL(rawUrl) } catch { fail() }
+    if (url.username || url.password || (url.search && url.hash) ||
+        BrowserExtension.#baseHref(url) !== redirectUri) fail()
+    const rawParams = url.hash ? url.hash.slice(1) : url.search.slice(1)
+    const params = new URLSearchParams(rawParams)
+    if (params.getAll('state').length !== 1 || params.get('state') !== expectedState) fail()
+    const hasCode = params.has('code')
+    const hasError = params.has('error')
+    if (hasCode === hasError) fail()
+    if (hasCode && (params.getAll('code').length !== 1 || !params.get('code'))) fail()
+    if (hasError && (params.getAll('error').length !== 1 || !params.get('error'))) fail()
+    return {href: url.href, hasCode}
+  }
+
+  [ATTACH](auth) {
+    if (this.#closed) throw new Error('İstemci kapalı')
+    if (this.#auth && this.#auth !== auth) throw new TypeError('Eklenti başka istemciye bağlı')
+    this.#auth = auth
+  }
+
+  [CLEAR]({closed = false, abortActive = false} = {}) {
+    if (abortActive || closed) {
+      this.cancel()
+      this.#results.clear()
+      this.#activeRequest = null
+    } else {
+      for (const [key, entry] of this.#results) {
+        if (!entry.pending) this.#results.delete(key)
+      }
+    }
+    if (closed) {
+      this.#closed = true
+      this.#launchWebAuthFlow = undefined
+      this.#openAuth = undefined
+      this.#resume = undefined
+    }
+  }
+
+  async [RUN_FLOW](createUrl) {
+    if (this.#closed) throw new Error('İstemci kapalı')
+    if (this.#flow) throw new Error('Başka işlem sürüyor')
+    const flow = {done: false, state: undefined, resolve: undefined}
+    this.#flow = flow
+    try {
+      const authUrl = BrowserExtension.#checkAuthUrl(await createUrl(), this.#returnTo)
+      if (this.#closed || flow.done) return false
+      flow.state = authUrl.searchParams.get('state')
+      const context = Object.freeze({extensionId: this.#id, redirectUri: this.#returnTo})
+      let verified
+      if (this.#launchWebAuthFlow) {
+        const callbackUrl = await this.#launchWebAuthFlow(authUrl.href, context)
+        if (this.#closed || flow.done) return false
+        verified = BrowserExtension.#checkCallbackUrl(callbackUrl, this.#returnTo, flow.state)
+      } else {
+        const wait = new Promise(resolve => { flow.resolve = resolve })
+        await this.#openAuth(authUrl.href, context)
+        if (this.#closed) return false
+        verified = await wait
+        if (this.#closed || verified?.cancelled) return false
+      }
+      flow.done = true
+      if (!verified.hasCode) return false
+      await this.#resume(verified.href)
+      return true
+    } finally {
+      flow.done = true
+      if (this.#flow === flow) this.#flow = null
+    }
+  }
+
+  static #sameInitiator(expected, actual) {
+    if (expected === actual) return true
+    if (!expected || !actual || expected.id !== actual.id) return false
+    const keys = ['origin', 'url', 'frameId', 'documentId', 'contextId']
+    const hasContext = keys.some(key => expected[key] !== undefined || actual[key] !== undefined) ||
+      expected.tab?.id !== undefined || actual.tab?.id !== undefined
+    if (!hasContext) return false
+    for (const key of keys) {
+      if (expected[key] !== actual[key]) return false
+    }
+    return expected.tab?.id === actual.tab?.id
+  }
+
+  isAllowedSender(sender) {
+    if (!sender || typeof sender !== 'object') return false
+    const senderId = sender.id
+    return typeof senderId === 'string' && senderId === this.#id && this.#redirects.has(senderId)
+  }
+
+  assertSender(sender) {
+    if (!this.isAllowedSender(sender)) throw new Error('İzinsiz eklenti kimliği')
+  }
+
+  #ensureReady(sender) {
+    if (this.#closed) throw new Error('İstemci kapalı')
+    this.assertSender(sender)
+    if (!this.#auth) throw new Error('Eklenti istemciye bağlı değil')
+  }
+
+  #snapshot() {
+    return Object.freeze({
+      extensionId: this.#id,
+      redirectUri: this.#returnTo,
+      status: this.#auth.state.status,
+      authenticated: this.#auth.state.authenticated,
+      identity: this.#auth.identity,
+    })
+  }
+
+  async signIn(sender, {deliver} = {}) {
+    this.#ensureReady(sender)
+    if (deliver !== undefined && typeof deliver !== 'function') {
+      throw new TypeError('Geçersiz sonuç alıcısı')
+    }
+    await this.#auth[START_EXT]('login', sender)
+    if (this.#closed) throw new Error('İstemci kapalı')
+    const result = this.#snapshot()
+    if (deliver) await deliver(result)
+    return result
+  }
+
+  async register(sender, {deliver} = {}) {
+    this.#ensureReady(sender)
+    if (deliver !== undefined && typeof deliver !== 'function') {
+      throw new TypeError('Geçersiz sonuç alıcısı')
+    }
+    await this.#auth[START_EXT]('register', sender)
+    if (this.#closed) throw new Error('İstemci kapalı')
+    const result = this.#snapshot()
+    if (deliver) await deliver(result)
+    return result
+  }
+
+  async beginSignIn(sender) {
+    this.#ensureReady(sender)
+    if (this.#flow || this.#activeRequest) throw new Error('Başka işlem sürüyor')
+    const requestId = globalThis.crypto.randomUUID()
+    this.#activeRequest = requestId
+    const entry = {initiator: sender, pending: true, ticket: undefined, outcome: undefined}
+    entry.outcome = this.signIn(sender).then(
+      value => {
+        entry.pending = false
+        entry.ticket = this.#auth?.ticket()
+        return {ok: true, value}
+      },
+      error => {
+        entry.pending = false
+        return {ok: false, error}
+      },
+    ).finally(() => {
+      if (this.#activeRequest === requestId) this.#activeRequest = null
+    })
+    this.#results.set(requestId, entry)
+    return Object.freeze({requestId})
+  }
+
+  async takeResult(requestId, sender) {
+    this.#ensureReady(sender)
+    if (typeof requestId !== 'string' || !requestId) {
+      throw new Error('Sonuç yalnız isteği başlatana verilir')
+    }
+    const entry = this.#results.get(requestId)
+    if (!entry || !BrowserExtension.#sameInitiator(entry.initiator, sender)) {
+      throw new Error('Sonuç yalnız isteği başlatana verilir')
+    }
+    const settled = await entry.outcome
+    if (this.#closed) throw new Error('İstemci kapalı')
+    if (this.#results.get(requestId) !== entry) throw new Error('Oturum değişti')
+    this.#results.delete(requestId)
+    if (!settled.ok) throw settled.error
+    if (settled.value.authenticated && !this.#auth.isCurrent(entry.ticket)) {
+      throw new Error('Oturum değişti')
+    }
+    return settled.value
+  }
+
+  async complete(callbackUrl, sender) {
+    this.#ensureReady(sender)
+    const flow = this.#flow
+    if (!flow || flow.done || !flow.resolve) {
+      throw new Error('Bekleyen eklenti girişi yok')
+    }
+    const verified = BrowserExtension.#checkCallbackUrl(callbackUrl, this.#returnTo, flow.state)
+    flow.done = true
+    if (this.#flow === flow) this.#flow = null
+    flow.resolve(verified)
+    return Object.freeze({accepted: true})
+  }
+
+  cancel(sender) {
+    if (sender !== undefined) this.assertSender(sender)
+    const flow = this.#flow
+    if (!flow || flow.done) return false
+    flow.done = true
+    if (this.#flow === flow) this.#flow = null
+    flow.resolve?.({cancelled: true})
+    return true
+  }
+
+  async session(sender) {
+    this.#ensureReady(sender)
+    await this.#auth.start()
+    return this.#snapshot()
+  }
+
+  async handleMessage(message, sender) {
+    this.#ensureReady(sender)
+    if (!message || typeof message !== 'object') throw new TypeError('Geçersiz eklenti isteği')
+    const kind = message.type ?? message.action
+    switch (kind) {
+      case 'login': return this.signIn(sender)
+      case 'register': return this.register(sender)
+      case 'beginLogin': return this.beginSignIn(sender)
+      case 'takeResult': return this.takeResult(message.requestId, sender)
+      case 'callback': return this.complete(message.url, sender)
+      case 'cancel': return Object.freeze({cancelled: this.cancel(sender)})
+      case 'session': return this.session(sender)
+      case 'logout':
+        await this.#auth.logout()
+        return this.#snapshot()
+      default:
+        throw new TypeError('Geçersiz eklenti isteği')
+    }
   }
 }
 

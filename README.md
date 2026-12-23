@@ -365,3 +365,25 @@ Hatalı kod girilirse Keycloak oturum açmaz.
 İstemci de yönetici belirtecini ayrıca denetler. Belirteçteki `amr` değerinde `pwd` ve `otp` birlikte olmalıdır.
 Biri eksikse istemci belirteci siler. Durum `rejected` olur ve sonraki giriş parolayı yeniden ister.
 Rol adı farklıysa kurucuya `adminRole: 'rol-adi'` seçeneğini verin.
+
+## Tarayıcı eklentisinde giriş
+
+Tarayıcı eklentisi girişi Keycloak yönlendirmesi ve PKCE (`S256`) ile başlatır. Eklenti parolayı hiç görmez.
+`BrowserExtension` yalnız kayıtlı eklenti kimliğine ait dönüş yolunu seçer ve sonucu yalnız isteği başlatan eklenti bağlamına iletir.
+
+```js
+import {Idpass, BrowserExtension} from '@atonota/idpass'
+
+const extension = new BrowserExtension({
+  id: chrome.runtime.id,
+  redirects: {
+    [chrome.runtime.id]: `https://${chrome.runtime.id}.chromiumapp.org/auth/callback`,
+  },
+  launchWebAuthFlow: url => chrome.identity.launchWebAuthFlow({url, interactive: true}),
+  resume: callbackUrl => adapter.acceptCallback(callbackUrl),
+})
+const auth = new Idpass(adapter, {extension})
+const result = await extension.signIn({id: chrome.runtime.id})
+```
+
+Farklı veya kayıtsız eklenti kimliğinden gelen giriş, dönüş ve oturum sorguları reddedilir; oturum bilgisi paylaşılmaz.
