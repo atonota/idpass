@@ -1,6 +1,6 @@
 // Spreads Keycloak login requests over the nodes whose readiness check says UP.
 // Keycloak 26 serves the check at /health/ready on its management port, for example 9000.
-// A starting or stopped node answers 503 or DOWN and gets no login request.
+// A starting, stopped or draining node answers 503/DOWN or is held out and gets no login request.
 
 export class NoReadyServer extends Error {
   constructor() {
@@ -8,6 +8,8 @@ export class NoReadyServer extends Error {
     this.name = 'NoReadyServer'
   }
 }
+
+const NAME = /^[a-z0-9][a-z0-9_.-]{0,62}$/i
 
 function address(value) {
   if (typeof value !== 'string') throw new TypeError('Geçersiz sunucu adresi')
@@ -19,18 +21,34 @@ function address(value) {
   return url.href.replace(/\/+$/, '')
 }
 
+function serverName(value) {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string' || !NAME.test(value)) throw new TypeError('Geçersiz sunucu adı')
+  return value
+}
+
 export class ReadyServers {
   #servers
   #fetch
   #timeout
   #next = 0
+  #draining = new Set()
 
   constructor(servers, {fetch, timeout = 2000} = {}) {
     if (!Array.isArray(servers) || servers.length === 0) throw new TypeError('Sunucu listesi boş')
-    this.#servers = Object.freeze(servers.map(server => Object.freeze({
-      url: address(server?.url),
-      health: address(server?.health),
-    })))
+    const names = new Set()
+    this.#servers = Object.freeze(servers.map(server => {
+      const name = serverName(server?.name)
+      if (name !== undefined) {
+        if (names.has(name)) throw new TypeError('Sunucu adları ayrı olmalıdır')
+        names.add(name)
+      }
+      return Object.freeze({
+        ...(name !== undefined ? {name} : {}),
+        url: address(server?.url),
+        health: address(server?.health),
+      })
+    }))
     if (fetch !== undefined && typeof fetch !== 'function') throw new TypeError('Geçersiz istek işlevi')
     this.#fetch = fetch ?? (typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : undefined)
     if (!this.#fetch) throw new TypeError('İstek işlevi bulunamadı')
@@ -38,8 +56,36 @@ export class ReadyServers {
     this.#timeout = timeout
   }
 
-  // Only a 2xx answer with status UP counts. Errors, timeouts and other bodies mean "not ready".
+  #select(target) {
+    if (typeof target !== 'string' || target.trim() === '') throw new TypeError('Geçersiz sunucu seçimi')
+    let normalized = null
+    try { normalized = address(target) } catch { normalized = null }
+    const matched = this.#servers.filter(server => server.name === target || (normalized !== null && server.url === normalized))
+    if (matched.length === 0) throw new Error('Bilinmeyen sunucu')
+    return matched
+  }
+
+  // Holds a node out of live traffic while it upgrades or until its compatibility probe passes.
+  drain(target) {
+    for (const server of this.#select(target)) this.#draining.add(server)
+  }
+
+  // Returns an upgraded node to live traffic after its compatibility probe passes.
+  release(target) {
+    for (const server of this.#select(target)) this.#draining.delete(server)
+  }
+
+  isDraining(target) {
+    return this.#select(target).every(server => this.#draining.has(server))
+  }
+
+  draining() {
+    return Object.freeze(this.#servers.filter(server => this.#draining.has(server)).map(server => server.url))
+  }
+
+  // Only a 2xx answer with status UP counts. Draining nodes, errors, timeouts and other bodies mean "not ready".
   async #ready(server) {
+    if (this.#draining.has(server)) return false
     try {
       const signal = typeof AbortSignal?.timeout === 'function' ? AbortSignal.timeout(this.#timeout) : undefined
       const response = await this.#fetch(server.health, {method: 'GET', redirect: 'error', cache: 'no-store', headers: {Accept: 'application/json'}, signal})

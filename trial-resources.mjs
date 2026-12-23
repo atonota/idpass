@@ -20,7 +20,12 @@ export class TrialResources {
     if (!/^[0-9a-f]{64}$/.test(id)) throw new Error('Deneme kaynağının kimliği alınamadı')
     if (network) this.#network = id
     else {
-      this.#containers.set(args[args.indexOf('--name') + 1], id)
+      const name = args[args.indexOf('--name') + 1]
+      if (this.#containers.has(name)) {
+        await this.#runtime.exec(['rm', '-f', '-v', id]).catch(() => {})
+        throw new Error('Bu adla açık bir deneme sunucusu zaten var')
+      }
+      this.#containers.set(name, id)
       if (beforeStart) await beforeStart(id)
       await this.#runtime.exec(['start', id])
     }
@@ -30,6 +35,12 @@ export class TrialResources {
     const id = this.#containers.get(name)
     if (!id) throw new Error('Bu sunucu denemeye ait değil')
     return id
+  }
+
+  async removeContainer(name) {
+    const id = this.container(name)
+    await this.#runtime.exec(['rm', '-f', '-v', id])
+    this.#containers.delete(name)
   }
 
   async remove() {
