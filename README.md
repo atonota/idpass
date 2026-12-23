@@ -55,6 +55,25 @@ Bağlantı tek kullanımlıktır. Kullanıcı yeni parolayı kaydedince Keycloak
 Aynı bağlantı yeniden açılırsa Keycloak `expiredActionMessage` iletisini gösterir. Eski parola da artık çalışmaz.
 E-posta bağlantının yalnız bir kez kullanılabileceğini söyler (`atResetOnce`).
 
+## Bağlı uygulamaların onayı
+
+Kullanıcı bir uygulamaya verdiği onayı geri çekebilir. Diğer uygulamaların onayı değişmez.
+
+```js
+import { KeycloakConsents, ConnectedApps } from '@atonota/idpass/consent'
+const apps = new ConnectedApps(auth, new KeycloakConsents(adapter))
+await apps.load()              // apps.state.apps onaylı uygulamaları verir
+await apps.revoke('muhasebe')  // yalnız bu istemcinin onayını siler
+```
+
+1. İstemci onayı istemci kimliğiyle (`clientId`) bulur.
+2. İstemci silmeden hemen önce listeyi Keycloak'tan yeniden alır.
+3. Onay yoksa istemci silmez. Hata kodu `CONSENT_NOT_FOUND` olur.
+4. Keycloak bu uygulamada sonraki girişte yeniden onay ister.
+
+İstemci uygulamanın kendi izinlerini ve verilerini değiştirmez. Bu izinler ve veriler uygulamaya aittir.
+Hesap uç noktası için belirteçte `account` hedefi ve `manage-account` rolü gerekir.
+
 ## Yerel deneme
 
 - Node.js 24 ile `npm test` çalıştırın. Testler bellekteki örnek sağlayıcıyı kullanır.
