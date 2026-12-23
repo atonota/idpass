@@ -482,7 +482,57 @@ function sameProfileView(a, b) {
   return a.name === b.name && a.picture === b.picture &&
     ('name' in a) === ('name' in b) && ('picture' in a) === ('picture' in b)
 }
+export class AuthState {
+  static IDLE = Object.freeze({status: 'idle', authenticated: false})
+  static GUEST = Object.freeze({status: 'guest', authenticated: false})
+  static LOGIN = Object.freeze({status: 'login', authenticated: false})
+  static REGISTER = Object.freeze({status: 'register', authenticated: false})
+  static RESET_PASSWORD = Object.freeze({status: 'resetPassword', authenticated: false})
+  static LOGOUT = Object.freeze({status: 'logout', authenticated: false})
+  static AUTHENTICATED = Object.freeze({status: 'authenticated', authenticated: true})
+  static UNVERIFIED = Object.freeze({status: 'unverified', authenticated: false})
+  static REJECTED = Object.freeze({status: 'rejected', authenticated: false})
+  static EXPIRED = Object.freeze({status: 'expired', authenticated: false})
+  static ERROR = Object.freeze({status: 'error', authenticated: false})
+  static CLOSED = Object.freeze({status: 'closed', authenticated: false})
+
+  static #states = new Map([
+    AuthState.IDLE,
+    AuthState.GUEST,
+    AuthState.LOGIN,
+    AuthState.REGISTER,
+    AuthState.RESET_PASSWORD,
+    AuthState.LOGOUT,
+    AuthState.AUTHENTICATED,
+    AuthState.UNVERIFIED,
+    AuthState.REJECTED,
+    AuthState.EXPIRED,
+    AuthState.ERROR,
+    AuthState.CLOSED,
+  ].map(state => [state.status, state]))
+
+  constructor(status) {
+    return AuthState.of(status)
+  }
+
+  static of(status) {
+    const state = AuthState.#states.get(status)
+    if (!state) throw new RangeError('Geçersiz giriş durumu')
+    return state
+  }
+
+  static values() {
+    return Object.freeze([...AuthState.#states.values()])
+  }
+
+  static changed(previous, next) {
+    return previous?.status !== next?.status || previous?.authenticated !== next?.authenticated
+  }
+}
+Object.freeze(AuthState)
+
 export class Idpass {
+  static get State() { return AuthState }
   static #AUTHENTICATED_ACTIONS = Object.freeze(['authorize', 'refresh', 'logout'])
   static #UNVERIFIED_ACTIONS = Object.freeze(['login', 'logout'])
   static #PENDING_ACTIONS = Object.freeze(['logout'])
@@ -490,7 +540,7 @@ export class Idpass {
 
   #client
   #listeners = new Set()
-  #state = Object.freeze({status: 'idle', authenticated: false})
+  #state = AuthState.IDLE
   #init
   #pending
   #closed = false
@@ -923,10 +973,12 @@ export class Idpass {
       if (this.#identity && (this.#identity.issuer !== identity.issuer || this.#identity.subject !== identity.subject)) {
         this.#publish('guest')
       }
+      const previous = JSON.stringify([this.#identity, this.#shared, verifiedProfiles.get(this)])
       this.#identity = identity
       this.#shared = this.#captureDisclosure()
       verifiedProfiles.set(this, this.#extractProfileClaims())
-      this.#publish('authenticated')
+      const changed = previous !== JSON.stringify([identity, this.#shared, verifiedProfiles.get(this)])
+      this.#publish('authenticated', undefined, changed)
       return
     }
     const claimed = this.#client.authenticated
@@ -946,12 +998,14 @@ export class Idpass {
 
   subscribe(listener) {
     if (this.#closed) throw new Error('İstemci kapalı')
-    this.#listeners.add(listener)
+    if (typeof listener !== 'function') throw new TypeError('Geçersiz abone')
+    const subscription = {listener}
+    this.#listeners.add(subscription)
     listener(this.#state)
-    return () => this.#listeners.delete(listener)
+    return () => this.#listeners.delete(subscription)
   }
 
-  #publish(status, extra) {
+  #publish(status, extra, changed = false) {
     if (this.#closed) return
     if (status !== 'error') this.#errorCode = undefined
     if (status === 'authenticated' || status === 'guest' || status === 'logout') this.#verificationUntil = 0
@@ -969,8 +1023,14 @@ export class Idpass {
     // relogin tells the client that only a new login continues. A token-only expiry can still refresh.
     if (reason) Object.assign(state, {reason, relogin: reason !== 'token-expired'})
     if (status === 'cancelled') state.options = this.#options()
-    this.#state = Object.freeze(state)
-    for (const listener of [...this.#listeners]) listener(this.#state)
+    const canonical = AuthState.values().find(item => item.status === status)
+    const next = canonical && Object.keys(state).length === 2 ? canonical : Object.freeze(state)
+    if (this.#state === next && !changed) return
+    this.#state = next
+    for (const subscription of [...this.#listeners]) {
+      if (this.#state !== next) break
+      if (this.#listeners.has(subscription)) subscription.listener(next)
+    }
   }
 
   // The ways in this client offers again after a cancel.
@@ -2051,7 +2111,7 @@ export class Idpass {
     this.#identity = null
     this.#shared = null
     verifiedProfiles.delete(this)
-    this.#state = Object.freeze({status: 'closed', authenticated: false})
+    this.#state = AuthState.CLOSED
     const listeners = [...this.#listeners]
     this.#listeners.clear()
     this.#passwordChange = null
@@ -2067,7 +2127,7 @@ export class Idpass {
       channel.onmessage = null
       try { channel.close() } catch {}
     }
-    for (const listener of listeners) listener(this.#state)
+    for (const {listener} of listeners) listener(this.#state)
   }
 }
 

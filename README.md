@@ -30,7 +30,7 @@ await auth.start()
 // unsubscribe(), auth.close()
 ```
 
-Giriş ve kayıt için sağlayıcıya yönlendirin. Arayüz durumu tek başına sunucu yetkisi vermez.
+Giriş ve kayıt için sağlayıcıya yönlendirin. Durumlar `AuthState` sınıfında tanımlanır ve abonelere yalnız durum değişimi iletilir. Arayüz durumu tek başına sunucu yetkisi vermez.
 
 ## Dış sağlayıcıda vazgeçme
 
