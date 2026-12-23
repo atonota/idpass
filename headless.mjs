@@ -9,6 +9,7 @@ export class Idpass {
   #returnTo
   #registration
   #locale
+  #reauth = false
 
   constructor(client, {returnTo, registration = true, locale}) {
     const url = new URL(returnTo)
@@ -24,7 +25,7 @@ export class Idpass {
       this.#locale = lang
     }
     client.onAuthLogout = () => this.#publish('guest')
-    client.onAuthRefreshError = () => this.#publish('expired')
+    client.onAuthRefreshError = () => this.#expire()
     client.onTokenExpired = () => this.#publish('expired')
   }
 
@@ -58,6 +59,12 @@ export class Idpass {
     return this.#init
   }
 
+  // Keycloak ended the session, for example after the idle limit. Only a new login may continue.
+  #expire() {
+    this.#reauth = true
+    this.#publish('expired')
+  }
+
   #run(action, call) {
     if (this.#closed) return Promise.reject(new Error('İstemci kapalı'))
     if (this.#pending) {
@@ -75,6 +82,11 @@ export class Idpass {
         }
         return this.state
       } catch {
+        if (action === 'refresh' || action === 'authorize') {
+          this.#client.clearToken?.()
+          this.#expire()
+          throw new Error('Yeniden giriş gerekli')
+        }
         this.#publish('error')
         throw new Error('Kimlik işlemi tamamlanamadı')
       }
@@ -84,16 +96,32 @@ export class Idpass {
   }
 
   #entryOptions() {
-    return this.#locale ? {redirectUri: this.#returnTo, locale:this.#locale} : {redirectUri: this.#returnTo}
+    const options = this.#locale ? {redirectUri: this.#returnTo, locale:this.#locale} : {redirectUri: this.#returnTo}
+    return this.#reauth ? {...options, prompt: 'login'} : options
   }
 
-  login() { return this.#run('login', () => this.#client.login(this.#entryOptions())) }
+  #renew(action, minValidity) {
+    if (this.#reauth) return Promise.reject(new Error('Yeniden giriş gerekli'))
+    return this.#run(action, () => this.#client.updateToken(minValidity))
+  }
+
+  login() {
+    return this.#run('login', async () => {
+      await this.#client.login(this.#entryOptions())
+      if (this.#client.authenticated) this.#reauth = false
+    })
+  }
   register() {
     if (!this.#registration) return Promise.reject(new Error('Kayıt kapalı'))
     return this.#run('register', () => this.#client.register(this.#entryOptions()))
   }
   logout() { return this.#run('logout', () => this.#client.logout({redirectUri: this.#returnTo})) }
-  refresh() { return this.#run('refresh', () => this.#client.updateToken(30)) }
+  refresh() { return this.#renew('refresh', 30) }
+  // Call before every protected action. The forced refresh lets Keycloak check and reset its idle limit.
+  authorize() {
+    if (!this.#reauth && !this.#client.authenticated) return Promise.reject(new Error('Giriş gerekli'))
+    return this.#renew('authorize', -1)
+  }
   close() {
     this.#closed = true
     this.#state = Object.freeze({status: 'closed', authenticated: false})
