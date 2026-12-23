@@ -196,11 +196,19 @@ test('Kuyruk alıcı, ileti ve bayt sınırını aşamaz', async () => {
 
 test('Gönderim sürerken gelen ileti aynı turda gider', async () => {
   const sent = []
-  const queue = new MailQueue({transport: {relay: async ({data}) => { sent.push(data) }}})
+  let release
+  const first = new Promise(resolve => { release = resolve })
+  const queue = new MailQueue({transport: {relay: async ({data}) => {
+    sent.push(data)
+    if (data === 'ilk') await first
+  }}})
   const to = 'a@example.test'
   queue.add({to, data: 'ilk'})
   const pending = queue.flush()
+  await Promise.resolve()
+  assert.deepEqual(sent, ['ilk'])
   queue.add({to, data: 'ikinci'})
+  release()
   assert.equal(queue.flush(), pending)
   assert.equal((await pending).sent, 2)
   assert.deepEqual(sent, ['ilk', 'ikinci'])
