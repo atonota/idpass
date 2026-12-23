@@ -238,6 +238,10 @@ Sonucu `auth.passwordChange` alanından okuyun.
 Bu alan `success`, `cancelled`, `error` ya da `null` değerini alır.
 Kullanıcı yarıda vazgeçerse Keycloak önceki parolayı korur.
 Uygulama parolayı hiç görmez ve saklamaz.
+İstemci kurtarma iletilerini işlem türüne göre sayar. Varsayılan sınır 15 dakikada 3 istektir.
+Sınır aşılınca istemci Keycloak formunu açmaz. Bu yüzden yeni ileti gitmez. Yanıt yine aynı `guest` durumudur.
+Sınırı `recoveryLimit: {max, windowSeconds}` ayarıyla değiştirebilirsiniz. Sayaç yalnız zaman bilgisini tarayıcı deposunda tutar.
+Keycloak giriş ekranındaki bağlantı bu sayaçtan geçmez. Sunucu tarafı sınır için ayrı Keycloak ayarı gerekir.
 
 ## Yerel deneme
 
