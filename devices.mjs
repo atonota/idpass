@@ -1,3 +1,4 @@
+import {accountOrigin} from './account-origin.mjs'
 // Recognized devices of the current account. The view never sees tokens or session ids.
 // Keycloak trusts a browser while it holds a live SSO session for the account (auth-cookie step).
 // Forgetting the device ends those sessions, so the next sign-in there asks for proof again.
@@ -15,7 +16,7 @@ export class KeycloakDevices {
 
   #url(path) {
     const client = this.#client
-    const base = typeof client.authServerUrl === 'string' ? client.authServerUrl.replace(/\/+$/, '') : ''
+    const base = accountOrigin(client)
     if (!base || typeof client.realm !== 'string' || !client.realm) throw new Error('Hesap hizmeti bulunamadı')
     const url = new URL(base)
     if (url.username || url.password || url.search || url.hash || client.realm === '.' || client.realm === '..' ||
@@ -31,7 +32,7 @@ export class KeycloakDevices {
     const response = await this.#fetch(this.#url(path), {
       method, redirect: 'error',
       headers: {Authorization: 'Bearer ' + token, Accept: 'application/json'},
-      credentials: 'omit',
+      credentials: 'omit', redirect: 'error',
       cache: 'no-store',
     })
     // A session that already ended needs no further action.
@@ -64,6 +65,7 @@ export class KeycloakDevices {
 
   // Ends one Keycloak session of this account. The browser's SSO cookie stops counting as proof.
   endSession(sessionId) {
+    if (!sessionId || sessionId === '.' || sessionId === '..') throw new Error('Geçersiz oturum')
     return this.#request('DELETE', '/sessions/' + encodeURIComponent(sessionId))
   }
 }
@@ -122,7 +124,8 @@ export class RecognizedDevices {
     return this.#exclusive(async () => {
       this.#publish('loading')
       try {
-        const {devices} = await this.#fresh()
+        const {ticket, devices} = await this.#fresh()
+        if (!this.#auth.isCurrent(ticket)) throw new Error('Oturum değişti')
         this.#publish('ready', devices)
         return this.#state
       } catch (error) {
@@ -139,6 +142,7 @@ export class RecognizedDevices {
       this.#publish('forgetting')
       try {
         const {ticket, devices} = await this.#fresh()
+        if (!this.#auth.isCurrent(ticket)) throw new Error('Oturum değişti')
         const target = devices.find(device => device.id === deviceId)
         if (!target) {
           this.#publish('ready', devices)

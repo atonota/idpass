@@ -1,3 +1,4 @@
+import {accountOrigin} from './account-origin.mjs'
 // The host gave no way to send the browser to Keycloak.
 export class RedirectUnavailable extends Error {
   constructor() {
@@ -415,6 +416,7 @@ export class Idpass {
   #app
   #appState
   #disclosure
+  #email = null
   #shared = null
   #location
   #history
@@ -624,6 +626,7 @@ export class Idpass {
     const source = id?.email !== undefined ? id : access
     const mismatch = id?.email !== undefined && access.email !== undefined && id.email !== access.email
     data.email_verified = !mismatch && source.email_verified === true && access.email_verified !== false
+    this.#email = data.email_verified && typeof data.email === 'string' ? data.email : null
     return this.#disclosure.share(data)
   }
 
@@ -1091,8 +1094,7 @@ export class Idpass {
   // The address Keycloak last confirmed for this account. A pending new address is never shown here.
   get email() {
     if (!this.state.authenticated) return null
-    const token = this.#client.tokenParsed
-    return token?.email_verified === true && typeof token.email === 'string' ? token.email : null
+    return this.#email
   }
 
   refresh() { return this.#renew('refresh', 30) }
@@ -1239,11 +1241,14 @@ export class Idpass {
     if (typeof confirm !== 'function') throw new TypeError('Onay işlevi gerekli')
     if (!this.state.authenticated || !this.#identity) throw new Error('Giriş gerekli')
     if (subject === this.#identity.subject) throw new Error('Kendi hesabınızı donduramazsınız')
-    if (await confirm() !== true) return Object.freeze({subject, status: 'cancelled'})
     const ticket = this.ticket()
+    const {issuer, subject: actor} = this.#identity
+    const current = () => this.isCurrent(ticket) && this.#identity?.issuer === issuer && this.#identity?.subject === actor
+    if (await confirm() !== true) return Object.freeze({subject, status: 'cancelled'})
+    if (!current()) throw new Error('Oturum değişti')
     await this.authorize()
     if (!this.isCurrent(ticket)) throw new Error('Oturum değişti')
-    await this.#users.disable(subject)
+    await this.#users.disable(subject, current)
     return Object.freeze({subject, status: 'frozen'})
   }
 
@@ -1287,8 +1292,9 @@ export class KeycloakUsers {
   }
 
   #url(subject) {
+    if (!subject || subject === "." || subject === "..") throw new Error("Geçersiz kişi")
     const client = this.#client
-    const base = typeof client.authServerUrl === 'string' ? client.authServerUrl.replace(/\/+$/, '') : ''
+    const base = accountOrigin(client)
     if (!base || typeof client.realm !== 'string' || !client.realm ||
         typeof client.token !== 'string' || !client.token) throw new Error('Giriş gerekli')
     return base + '/admin/realms/' + encodeURIComponent(client.realm) + '/users/' + encodeURIComponent(subject)
@@ -1299,7 +1305,7 @@ export class KeycloakUsers {
     const headers = {Authorization: 'Bearer ' + this.#client.token, Accept: 'application/json'}
     if (body !== undefined) headers['Content-Type'] = 'application/json'
     const response = await this.#fetch(this.#url(subject), {
-      method, headers, credentials: 'omit',
+      method, headers, credentials: 'omit', redirect: 'error',
       ...(body === undefined ? {} : {body: JSON.stringify(body)}),
     })
     if (response?.status === 403 || response?.status === 401) throw new Error('Kimlik sağlayıcı izin vermedi')
@@ -1316,11 +1322,20 @@ export class KeycloakUsers {
     return user
   }
 
-  // Sends the full record back so Keycloak keeps every other field. Reads it again to confirm.
-  async disable(subject) {
+  // Send only the changed flag to avoid overwriting concurrent profile edits. Reads it again to confirm.
+  async disable(subject, current = () => true) {
+    const token = this.#client.token
+    const url = this.#url(subject)
+    const check = () => {
+      if (!current() || this.#client.token !== token || this.#url(subject) !== url) throw new Error('Oturum değişti')
+    }
+    check()
     const user = await this.#read(subject)
-    if (user.enabled) await this.#request(subject, 'PUT', {...user, enabled: false})
+    check()
+    if (user.enabled) await this.#request(subject, 'PUT', {enabled: false})
+    check()
     if ((await this.#read(subject)).enabled !== false) throw new Error('Hesap dondurulamadı')
+    check()
   }
 }
 
@@ -1337,7 +1352,7 @@ export class RemoteSessions {
 
   #url(path) {
     const client = this.#client
-    const base = typeof client.authServerUrl === 'string' ? client.authServerUrl.replace(/\/+$/, '') : ''
+    const base = accountOrigin(client)
     if (!base || typeof client.realm !== 'string' || !client.realm ||
         typeof client.token !== 'string' || !client.token) throw new Error('Giriş gerekli')
     return base + '/realms/' + encodeURIComponent(client.realm) + '/account/sessions' + path
@@ -1350,7 +1365,7 @@ export class RemoteSessions {
       const response = await this.#fetch(url, {
         method,
         headers: {Authorization: 'Bearer ' + this.#client.token, Accept: 'application/json'},
-        credentials: 'omit',
+        credentials: 'omit', redirect: 'error',
       })
       if (!response?.ok) throw new Error()
       return method === 'GET' ? await response.json() : undefined
@@ -1386,7 +1401,10 @@ export class RemoteSessions {
     return item ? {current: item.current === true} : null
   }
 
-  end(id) { return this.#request('DELETE', '/' + encodeURIComponent(id)) }
+  end(id) {
+    if (!id || id === '.' || id === '..') throw new Error('Geçersiz oturum')
+    return this.#request('DELETE', '/' + encodeURIComponent(id))
+  }
 
   static #text(value) { return typeof value === 'string' && value ? value : null }
   // Keycloak sends seconds. The view gets milliseconds for Date.
@@ -1424,7 +1442,7 @@ export class AccountSessions {
   async devices() {
     const client = this.#client
     if (!this.#fetch) throw new Error('İstek işlevi bulunamadı')
-    const base = typeof client.authServerUrl === 'string' ? client.authServerUrl.replace(/\/+$/, '') : ''
+    const base = accountOrigin(client)
     if (!base || typeof client.realm !== 'string' || !client.realm ||
         typeof client.token !== 'string' || !client.token) throw new Error('Giriş gerekli')
     let body
@@ -1432,7 +1450,7 @@ export class AccountSessions {
       const response = await this.#fetch(base + '/realms/' + encodeURIComponent(client.realm) + '/account/sessions/devices', {
         method: 'GET',
         headers: {Authorization: 'Bearer ' + client.token, Accept: 'application/json'},
-        credentials: 'omit',
+        credentials: 'omit', redirect: 'error',
       })
       if (!response?.ok) throw new Error()
       body = await response.json()

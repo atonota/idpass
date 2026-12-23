@@ -154,3 +154,12 @@ test('ID-87 giriş yapılmadan veya kendi hesabı için dondurma reddedilir', as
   await assert.rejects(admin.freezeAccount('00000000-0000-4000-8000-000000000001'), TypeError)
   assert.deepEqual(kc.requests, [])
 })
+
+test('Onay sırasında kapanan oturumla hesap dondurulamaz', async () => {
+  const {kc, member, admin} = await setup('id-87-c')
+  await assert.rejects(admin.freezeAccount(member, {confirm: async () => {
+    admin.close()
+    return true
+  }}))
+  assert.equal(kc.requests.length, 0)
+})
