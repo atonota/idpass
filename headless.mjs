@@ -187,6 +187,9 @@ export class Idpass {
       throw new Error('Geçersiz parola sıfırlama adresi')
     }
     url.pathname = url.pathname.replace(/\/auth\/?$/, '/forgot-credentials')
+    // Keycloak picks the email language from kc_locale before the stored profile language.
+    // ui_locales alone loses to an older profile choice, so the recovery email could arrive in another language.
+    if (this.#locale) url.searchParams.set('kc_locale', this.#locale)
     return url.href
   }
 

@@ -70,6 +70,8 @@ Türkçe ve İngilizce giriş ve e-posta temaları aynı kuruluşun corecore dep
 
 Giriş ve kayıtta dil seçmek için kurucu seçeneklerine `locale: 'tr-TR'` veya `locale: 'en-GB'` ekleyin. Desteklenmeyen bir değer Türkçeye döner. Dil belirtilmezse seçimi Keycloak yapar.
 
+Parola kurtarma e-postası da bu dili kullanır. İstemci kurtarma adresine `kc_locale` değerini ekler. Keycloak bu değeri hesapta kayıtlı eski dilden önce kullanır. E-postadaki bağlantı dile göre değişmez. Bir satırın çevirisi eksikse Keycloak önce Türkçe, sonra İngilizce metni kullanır.
+
 ## Giriş yanıtının doğrulanması
 
 İstemci keycloak-js kitaplığının çözdüğü belirteçleri denetler. Belirteç bu kimlik alanından ve bu istemci için verilmiş olmalıdır. Süresi de geçmemiş olmalıdır. Başka uygulama için verilen yanıt oturum açmaz. Bu durumda istemci belirteçleri siler ve durumu `rejected` yapar.
