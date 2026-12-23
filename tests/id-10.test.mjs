@@ -16,6 +16,7 @@ const hash = code => createHash('sha256').update(code).digest('hex')
 // when a new one is saved (createCredential deletes the existing credential).
 function keycloakServer(users) {
   const flows = new Map(realm.authenticationFlows.map(flow => [flow.alias, flow]))
+  const configs = new Map((realm.authenticatorConfig ?? []).map(config => [config.alias, config.config]))
   const configured = (step, user) => {
     if (step.authenticator === 'auth-recovery-authn-code-form') return user.recovery?.length > 0
     if (step.authenticator === 'auth-otp-form') return Boolean(user.otp)
@@ -42,8 +43,14 @@ function keycloakServer(users) {
     const conditions = steps.filter(step => step.authenticator?.startsWith('conditional-'))
     const others = steps.filter(step => !conditions.includes(step))
     if (!conditions.every(step => {
-      if (step.authenticator !== 'conditional-user-configured') throw new Error('Bilinmeyen koşul ' + step.authenticator)
-      return others.some(other => !other.authenticatorFlow && configured(other, user))
+      if (step.authenticator === 'conditional-user-configured') {
+        return others.some(other => !other.authenticatorFlow && configured(other, user))
+      }
+      if (step.authenticator === 'conditional-user-role') {
+        const config = configs.get(step.authenticatorConfig) ?? {}
+        return Boolean(user.roles?.includes(config.condUserRole)) !== (config.negate === 'true')
+      }
+      throw new Error('Bilinmeyen koşul ' + step.authenticator)
     })) return null
     const enter = step => step.authenticatorFlow ? flow(step.flowAlias, user, input) !== false : run(step, user, input)
     // Keycloak ignores ALTERNATIVE steps when the same flow has REQUIRED or CONDITIONAL steps.
