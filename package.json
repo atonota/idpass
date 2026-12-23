@@ -22,6 +22,7 @@
     "./consent": "./consent.mjs",
     "./browser": "./browser.mjs",
     "./history": "./history.mjs",
-    "./devices": "./devices.mjs"
+    "./devices": "./devices.mjs",
+    "./servers": "./servers.mjs"
   }
 }

@@ -534,3 +534,22 @@ Keycloak yeni cihazı önce doğrular. Kod doğruysa istemci eski bağı Keycloa
 Kod yanlışsa ya da kullanıcı vazgeçerse eski bağ kalır. Bu durumda çağrı `kept` döner.
 Değişiklik başlamadıysa çağrı `none` döner.
 İstemci yalnız eski bağın numarasını oturum deposunda tutar. Gizli anahtar, kod ve oturum anahtarı bu depoya yazılmaz.
+
+## Hazır sunucuya giriş
+
+Birden çok Keycloak sunucusu varsa `ReadyServers` kullanın.
+Sınıf her giriş isteğinden önce `/health/ready` adresini sorar.
+Yalnız `UP` yanıtı veren sunucu isteği alır.
+Hazır sunucular sırayla istek alır.
+Hazır sunucu yoksa giriş başlamaz.
+
+```js
+import {Idpass} from '@atonota/idpass'
+import {ReadyServers} from '@atonota/idpass/servers'
+
+const servers = new ReadyServers([
+  {url: 'https://kc-1.example.com', health: 'https://kc-1.example.com:9000/health/ready'},
+  {url: 'https://kc-2.example.com', health: 'https://kc-2.example.com:9000/health/ready'},
+])
+const auth = new Idpass(keycloak, {returnTo: 'https://app.example.com/', servers})
+```
