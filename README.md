@@ -502,6 +502,12 @@ Keycloak üzerinde ortak çıkışa katılan uygulamaların arka kanal çıkış
 Her uygulamada `LogoutReceiver.forClient(realm, clientId, {authServerUrl})` veya `new LogoutReceiver({issuer, clientId, logoutUrl})` ile ayrı bir alıcı oluşturun ve `new Idpass(adapter, {returnTo, logoutReceiver})` ile istemciye bağlayın.
 Alıcı Keycloak `certs` uç noktasındaki anahtarlarla `logout_token` imzasını, hedef uygulamayı ve oturum kimliğini doğrular; yalnız aynı oturuma katılan uygulamaların ilgili kullanıcı oturumunu kapatır, başka kullanıcının oturumuna dokunmaz ve oturum anahtarlarını günlüğe yazmaz.
 
+### Kapatılan hesabın oturumlarını uygulamalara bildirme
+
+Bir hesap kapatıldığında (`enabled: false`), `@atonota/idpass/logout` (veya `@atonota/idpass`) yolundan `KeycloakClosedAccountSessions` ve `AccountClosureNotifier` sınıflarını kullanın.
+`KeycloakClosedAccountSessions` kapatılan hesabı ve ona bağlı açık oturumları Keycloak yönetim uç noktasından (`view-users` yetkili hizmet anahtarıyla) okur.
+`AccountClosureNotifier.forRealm(realm, {authServerUrl, sessions, signingKey})` yalnız kapatılan hesabın katıldığı hedef uygulamalara ve kendi kurum sınırına (`idp_tenant`) uyan alıcılara o uygulamanın kendi `logout_token` çıkış bildirimini tek seferde gönderir; başka kurumun uygulamasına bildirim göndermez, başarısız bildirimi yeniden denemez ve belirteç veya oturum anahtarını günlüğe yazmaz.
+
 ## Tüm cihazlardan çıkış
 
 Kullanıcı bütün cihazlarındaki oturumları tek işlemle kapatabilir.
