@@ -35,6 +35,8 @@ Bağlantı 15 dakika geçerlidir. Süresi biten bağlantı hesabı doğrulamaz.
 Jetonda `email_verified` değeri doğru değilse istemci erişimi açmaz. Bu durumda durum `unverified` olur.
 `unverified` durumunda kullanıcıyı yeniden `auth.login()` ile Keycloak sayfasına gönderin.
 Başlatma başarısız olursa yeni bir sağlayıcı ve istemci oluşturun.
+Aynı sağlayıcıyla açılan istemciler tek başlatma sonucunu paylaşır.
+Keycloak dönüşü yalnız bir kez işler. Sayfa yeniden açılınca yeni oturum oluşmaz.
 
 ## Kayıt
 
