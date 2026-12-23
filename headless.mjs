@@ -54,6 +54,92 @@ export class RedirectUnavailable extends Error {
   }
 }
 
+// Raised when a live session cannot be confirmed because the session store or provider is temporarily unreachable.
+export class SessionStoreUnavailable extends Error {
+  constructor() {
+    super('Oturum doğrulanamadı. Hizmet şu anda yanıt vermiyor.')
+    this.name = 'SessionStoreUnavailable'
+    this.code = 'SESSION_STORE_UNAVAILABLE'
+    this.transient = true
+  }
+}
+
+const AUTH_FAILURE_CODES = new Set([
+  'invalid_grant', 'invalid_token', 'session_expired', 'expired_code', 'token_expired',
+  'login_required', 'interaction_required', 'consent_required', 'account_selection_required',
+  'unauthorized_client', 'invalid_client', 'access_denied', 'user_disabled', 'account_disabled',
+])
+const OUTAGE_FAILURE_CODES = new Set([
+  'temporarily_unavailable', 'server_error', 'service_unavailable',
+  'session_store_unavailable', 'store_unavailable',
+])
+const NETWORK_FAILURE_CODES = new Set([
+  'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN',
+  'EHOSTUNREACH', 'ENETUNREACH', 'EPIPE',
+  'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_SOCKET',
+])
+
+// Separates definitive authentication/session rejections from temporary session-store or network outages.
+// Ambiguous or unknown failures always classify as 'auth' (fail-closed).
+export class SessionVerification {
+  static classify(reason) {
+    if (reason === null || reason === undefined) {
+      return Object.freeze({kind: 'auth', retryable: false})
+    }
+    const status = typeof reason === 'object'
+      ? (reason.status ?? reason.response?.status ?? reason.cause?.status)
+      : undefined
+    if (Number.isInteger(status) && (status === 400 || status === 401 || status === 403)) {
+      return Object.freeze({kind: 'auth', retryable: false})
+    }
+    const rawCode = typeof reason === 'string'
+      ? reason
+      : (typeof reason === 'object' ? (reason.error ?? reason.code) : undefined)
+    const normalizedCode = typeof rawCode === 'string' ? rawCode.trim().toLowerCase() : ''
+    if (normalizedCode && AUTH_FAILURE_CODES.has(normalizedCode)) {
+      return Object.freeze({kind: 'auth', retryable: false})
+    }
+
+    if (reason instanceof SessionStoreUnavailable) {
+      return Object.freeze({kind: 'outage', retryable: true})
+    }
+    if (typeof reason === 'object' && (reason.transient === true || reason.temporary === true)) {
+      return Object.freeze({kind: 'outage', retryable: true})
+    }
+    const errorName = typeof reason === 'object' && typeof reason.name === 'string' ? reason.name : ''
+    if (errorName === 'NoReadyServer' || errorName === 'TimeoutError' || errorName === 'AbortError') {
+      return Object.freeze({kind: 'outage', retryable: true})
+    }
+    if (Number.isInteger(status) && (status === 408 || (status >= 500 && status <= 599))) {
+      return Object.freeze({kind: 'outage', retryable: true})
+    }
+    if (normalizedCode && OUTAGE_FAILURE_CODES.has(normalizedCode)) {
+      return Object.freeze({kind: 'outage', retryable: true})
+    }
+    for (const candidate of [
+      typeof reason === 'object' ? reason.code : undefined,
+      typeof reason === 'object' ? reason.cause?.code : undefined,
+    ]) {
+      if (typeof candidate === 'string' && NETWORK_FAILURE_CODES.has(candidate.trim().toUpperCase())) {
+        return Object.freeze({kind: 'outage', retryable: true})
+      }
+    }
+    if (reason instanceof TypeError &&
+        /^(?:fetch failed|failed to fetch|networkerror\b|load failed)/i.test(reason.message ?? '')) {
+      return Object.freeze({kind: 'outage', retryable: true})
+    }
+    return Object.freeze({kind: 'auth', retryable: false})
+  }
+
+  static isTemporaryOutage(reason) {
+    return SessionVerification.classify(reason).kind === 'outage'
+  }
+
+  static isVerificationFailure(reason) {
+    return SessionVerification.classify(reason).kind === 'auth'
+  }
+}
+
 // Known Keycloak error codes map to plain texts. Provider details never reach the screen.
 const SESSION_CODES = ['session_expired', 'invalid_grant', 'expired_code', 'token_expired', 'login_required']
 const TEXTS = Object.freeze({
@@ -796,6 +882,7 @@ Object.freeze(AuthState)
 export class Idpass {
   static get State() { return AuthState }
   static #AUTHENTICATED_ACTIONS = Object.freeze(['authorize', 'refresh', 'logout'])
+  static #UNAVAILABLE_ACTIONS = Object.freeze(['authorize', 'refresh', 'login', 'logout'])
   static #UNVERIFIED_ACTIONS = Object.freeze(['login', 'logout'])
   static #PENDING_ACTIONS = Object.freeze(['logout'])
   static #NO_ACTIONS = Object.freeze([])
@@ -890,8 +977,13 @@ export class Idpass {
   #network
   #onNetwork
   #offline
+  #sessionStore
+  #onSessionStore
+  #unknownSession = null
+  #refreshingDepth = 0
+  #refreshHookFired = false
 
-  constructor(client, {returnTo, desktop, extension, logoutReceiver, network, timings, refreshRate, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, loginLimit, clock, verificationCooldown = 60, identityProviders, outages, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin', verificationPolicy = VerificationPolicy.DEFAULT, now}) {
+  constructor(client, {returnTo, desktop, extension, logoutReceiver, network, sessionStore, timings, refreshRate, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, loginLimit, clock, verificationCooldown = 60, identityProviders, outages, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin', verificationPolicy = VerificationPolicy.DEFAULT, now}) {
     if (theme !== undefined || tokens !== undefined) {
       throw new TypeError('Tema yapılandırması durumdan ayrı verilmelidir')
     }
@@ -1065,7 +1157,13 @@ export class Idpass {
         }
       },
       onAuthLogout: () => this.#end('signed-out'),
-      onAuthRefreshError: () => this.#end('session-expired'),
+      onAuthRefreshError: () => {
+        if (this.#refreshingDepth > 0) {
+          this.#refreshHookFired = true
+          return
+        }
+        this.#end('session-expired')
+      },
       onTokenExpired: () => this.#end('token-expired'),
       // keycloak-js reports the application initiated action result after the redirect back.
       onActionUpdate: (status, action) => {
@@ -1087,8 +1185,9 @@ export class Idpass {
     if (typeof page?.addEventListener === 'function') {
       this.#page = page
       this.#onVisible = () => {
-        if (page.visibilityState === 'visible' && this.#state.status === 'unverified') {
-          this.checkEmail().catch(() => {})
+        if (page.visibilityState === 'visible') {
+          if (this.#state.status === 'unverified') this.checkEmail().catch(() => {})
+          else if (this.#state.status === 'unavailable') this.recheckSession().catch(() => {})
         }
       }
       page.addEventListener('visibilitychange', this.#onVisible)
@@ -1106,6 +1205,21 @@ export class Idpass {
       }
       source.addEventListener('offline', this.#onNetwork)
       source.addEventListener('online', this.#onNetwork)
+    }
+    if (sessionStore !== undefined && sessionStore !== false && typeof sessionStore?.addEventListener !== 'function') {
+      throw new TypeError('Geçersiz oturum deposu kaynağı')
+    }
+    if (sessionStore) {
+      this.#sessionStore = sessionStore
+      this.#onSessionStore = event => {
+        if (event?.type === 'unavailable' || event?.type === 'down') this.#markStoreUnavailable()
+        else if ((event?.type === 'ready' || event?.type === 'up') && this.#state.status === 'unavailable') {
+          this.recheckSession().catch(() => {})
+        }
+      }
+      for (const type of ['unavailable', 'down', 'ready', 'up']) {
+        sessionStore.addEventListener(type, this.#onSessionStore)
+      }
     }
     if (logoutReceiver !== undefined) this.#detachReceiver = logoutReceiver.attach(this)
   }
@@ -1174,6 +1288,7 @@ export class Idpass {
   // Text for the current failure in the user's language, or null when nothing failed.
   get notice() {
     if (this.#state.status === 'expired') return this.#messages.describe('session_expired')
+    if (this.#state.status === 'unavailable') return this.#messages.describe('temporarily_unavailable')
     if (this.#state.status === 'offline') return this.#messages.describe('offline')
     if (this.#state.status === 'cancelled') return this.#messages.describe('access_denied')
     if (this.#state.status === 'error') return this.#messages.describe(this.#errorCode)
@@ -1194,6 +1309,8 @@ export class Idpass {
         return Idpass.#UNVERIFIED_ACTIONS
       case 'expired':
         return this.#expiredActions
+      case 'unavailable':
+        return Idpass.#UNAVAILABLE_ACTIONS
       case 'authenticated':
         return Idpass.#AUTHENTICATED_ACTIONS
       case 'login':
@@ -1406,7 +1523,19 @@ export class Idpass {
   #settle(fallback) {
     if (this.#closed) return
     this.#logoutSession = null
+    const pendingUnknown = this.#unknownSession
+    this.#unknownSession = null
     const identity = this.#verified()
+    if (pendingUnknown && identity &&
+        (identity.issuer !== pendingUnknown.issuer || identity.subject !== pendingUnknown.subject)) {
+      this.#reauth = true
+      this.#identity = null
+      this.#sessionId = null
+      this.#lastIdentity = null
+      this.#dropToken()
+      this.#publish('rejected')
+      return
+    }
     if (identity && !this.#secondFactorMet(this.#client.tokenParsed)) {
       this.#reauth = true
       this.#identity = null
@@ -1467,6 +1596,7 @@ export class Idpass {
   #publish(status, extra, changed = false) {
     if (this.#closed) return
     if (status !== 'offline' && status !== 'reconnecting') this.#offline = undefined
+    if (status !== 'unavailable' && status !== 'offline' && status !== 'reconnecting') this.#unknownSession = null
     if (status !== 'error') this.#errorCode = undefined
     if (status === 'authenticated' || status === 'guest' || status === 'logout') this.#verificationUntil = 0
     if (status !== 'throttled') this.#stopWait()
@@ -1704,8 +1834,9 @@ export class Idpass {
       if (reason !== 'token-expired' && this.#offline) this.#offline.ended ??= reason
       return
     }
+    if (state.status === 'unavailable' && reason === 'token-expired') return
     if (reason === 'signed-out') {
-      const live = state.authenticated || state.status === 'unverified' ||
+      const live = state.authenticated || state.status === 'unverified' || state.status === 'unavailable' ||
         (state.status === 'expired' && state.reason === 'token-expired')
       if (live) this.#publish('guest', reason)
       return
@@ -1715,11 +1846,69 @@ export class Idpass {
     this.#publish('expired', reason)
   }
 
+  #expectedOutageSession() {
+    if (this.#unknownSession) return this.#unknownSession
+    if (this.#identity) {
+      return {issuer: this.#identity.issuer, subject: this.#identity.subject, sessionId: this.#sessionId}
+    }
+    if (this.#lastIdentity) {
+      return {issuer: this.#lastIdentity.issuer, subject: this.#lastIdentity.subject, sessionId: this.#sessionId}
+    }
+    return null
+  }
+
+  #pauseForOutage(expected) {
+    if (this.#closed || !expected?.issuer || !expected?.subject) return
+    this.#unknownSession = Object.freeze({
+      issuer: expected.issuer,
+      subject: expected.subject,
+      sessionId: expected.sessionId ?? null,
+    })
+    if (this.#state.status === 'unavailable') return
+    this.#publish('unavailable', {reason: 'temporarily-unavailable', relogin: false})
+  }
+
+  #markStoreUnavailable() {
+    if (this.#closed || this.#signedOut || this.#reauth) return
+    if (this.#state.status === 'offline' || this.#state.status === 'reconnecting') return
+    const expected = (this.#state.authenticated ||
+      (this.#state.status === 'expired' && this.#state.reason === 'token-expired') ||
+      this.#state.status === 'unavailable')
+      ? this.#expectedOutageSession()
+      : null
+    if (!expected || !this.#client.authenticated) return
+    this.#pauseForOutage(expected)
+  }
+
+  async #callUpdateToken(minValidity) {
+    this.#refreshingDepth++
+    this.#refreshHookFired = false
+    try {
+      const result = await this.#onReadyServer(() => this.#client.updateToken(minValidity))
+      if (result && typeof result === 'object' && (result.status === 'unknown' || result.verified === false)) {
+        throw new SessionStoreUnavailable()
+      }
+      if (this.#refreshHookFired && !this.#closed) {
+        this.#refreshHookFired = false
+        throw new Error('invalid_grant')
+      }
+      return result
+    } finally {
+      this.#refreshingDepth--
+      this.#refreshHookFired = false
+    }
+  }
+
   #run(action, call, after, initiator) {
     if (timedOutClients.has(this.#client)) return Promise.reject(new Error('Önceki giriş henüz bitmedi'))
     if (this.#closed) return Promise.reject(new Error('İstemci kapalı'))
     if (this.#pending) {
-      if (this.#pending.action === action && this.#pending.initiator === initiator) return this.#pending.promise
+      const sameVerify = this.#unknownSession !== null &&
+        (action === 'authorize' || action === 'refresh') &&
+        (this.#pending.action === 'authorize' || this.#pending.action === 'refresh')
+      if ((this.#pending.action === action && this.#pending.initiator === initiator) || sameVerify) {
+        return this.#pending.promise
+      }
       if (action !== 'logout') return Promise.reject(new Error('Başka işlem sürüyor'))
     }
     const promise = this.start().then(async () => {
@@ -1761,8 +1950,15 @@ export class Idpass {
         // The waiting screen stays. The user can try again.
         if (action === 'checkEmail') throw new Error('E-posta durumu okunamadı')
         if (action === 'refresh' || action === 'authorize') {
-          this.#dropToken()
+          const expected = this.#expectedOutageSession()
+          if (SessionVerification.isTemporaryOutage(reason) &&
+              this.#client.authenticated && expected && !this.#signedOut && !this.#reauth) {
+            this.#pauseForOutage(expected)
+            throw new SessionStoreUnavailable()
+          }
+          this.#unknownSession = null
           this.#end('session-expired')
+          this.#dropToken()
           throw new Error('Yeniden giriş gerekli')
         }
         if (action === 'registerPasskey') throw new Error('Geçiş anahtarı kaydedilemedi')
@@ -1821,7 +2017,8 @@ export class Idpass {
     // A failed refresh during an outage would end a session Keycloak still holds. Wait for the connection.
     if (['offline', 'reconnecting'].includes(this.#state.status)) return Promise.reject(new Error('Bağlantı bekleniyor'))
     if (this.#reauth) return Promise.reject(new Error('Yeniden giriş gerekli'))
-    return this.#run(action, () => this.#measureRefresh(action, () => this.#client.updateToken(minValidity)))
+    const requiredValidity = this.#unknownSession !== null ? -1 : minValidity
+    return this.#run(action, () => this.#measureRefresh(action, () => this.#callUpdateToken(requiredValidity)))
   }
 
   // Only a request that reached Keycloak is counted. A refused or waiting call is not a refresh.
@@ -2436,15 +2633,18 @@ export class Idpass {
       if (this.#closed) throw new Error('İstemci kapalı')
       if (this.#pending) throw new Error('Başka işlem sürüyor')
       const priorStatus = this.state.status
-      const expectedIdentity = this.#identity ?? (priorStatus === 'expired' ? this.#lastIdentity : null)
+      const expectedIdentity = this.#identity ??
+        (priorStatus === 'unavailable' ? this.#unknownSession : null) ??
+        (priorStatus === 'expired' ? this.#lastIdentity : null)
       if (!expectedIdentity || this.#signedOut || ['guest', 'unverified', 'rejected'].includes(priorStatus)) {
         throw Object.assign(new Error('Giriş gerekli'), {code: 'AUTH_REQUIRED'})
       }
 
-      if (this.isVerifiedFor(level)) {
+      if (priorStatus === 'unavailable' || this.isVerifiedFor(level)) {
         try {
           await this.authorize()
-        } catch {
+        } catch (error) {
+          if (error instanceof SessionStoreUnavailable || this.state.status === 'unavailable') throw error
           // Session became stale on Keycloak; fall through to interactive step-up verification.
         }
         if (this.state.authenticated &&
@@ -2735,6 +2935,12 @@ export class Idpass {
     })
   }
 
+  // Re-verifies the session at Keycloak after a session-store outage. Never trusts local tokens.
+  recheckSession() {
+    if (arguments.length > 0) return Promise.reject(new TypeError('Doğrudan parola girişi kapalı'))
+    return this.authorize()
+  }
+
   // One channel per application: the realm's issuer and this client's id name it.
   #listen() {
     if (this.#closed || this.#channel || !this.#tabs) return
@@ -2782,9 +2988,11 @@ export class Idpass {
   logout(requested) {
     this.#dropRemoval()
     const target = this.#logoutTarget(requested)
-    if (!this.#closed && this.#identity) {
-      this.#logoutSession = {issuer: this.#identity.issuer, subject: this.#identity.subject, sessionId: this.#sessionId}
+    const active = this.#identity ?? this.#unknownSession
+    if (!this.#closed && active) {
+      this.#logoutSession = {issuer: active.issuer, subject: active.subject, sessionId: active.sessionId ?? this.#sessionId}
     }
+    this.#unknownSession = null
     this.#signedOut = true
     this.#lastIdentity = null
     if (!this.#closed && this.#pending?.action !== 'logout') this.#publish('logout')
@@ -2805,7 +3013,7 @@ export class Idpass {
     if (this.#closed) return false
     const target = this.state.authenticated && this.#identity
       ? {issuer: this.#identity.issuer, subject: this.#identity.subject, sessionId: this.#sessionId}
-      : (this.state.status === 'logout' ? this.#logoutSession : this.#offline)
+      : (this.state.status === 'logout' ? this.#logoutSession : (this.#offline ?? this.#unknownSession))
     if (!target || typeof issuer !== 'string' || issuer !== target.issuer) return false
     const hasSubject = typeof subject === 'string' && subject !== ''
     const hasSession = typeof sessionId === 'string' && sessionId !== ''
@@ -2815,6 +3023,7 @@ export class Idpass {
     if (hasSubject && subject !== target.subject) return false
     if (hasSession && sessionId !== target.sessionId) return false
     this.#logoutSession = null
+    this.#unknownSession = null
     this.#signedOut = true
     if (this.#pending && this.#pending.action !== 'logout') this.#pending = undefined
     try { this.#client.clearToken?.() } catch {}
@@ -2977,9 +3186,16 @@ export class Idpass {
   #disconnect() {
     if (this.#closed || this.#pending || this.#state.status === 'offline') return
     const state = this.#state
-    const live = state.authenticated || (state.status === 'expired' && state.reason === 'token-expired')
+    const live = state.authenticated || state.status === 'unavailable' ||
+      (state.status === 'expired' && state.reason === 'token-expired')
     if (!live && state.status !== 'guest') return
-    this.#offline = {live, sessionId: this.#sessionId, subject: this.#identity?.subject, issuer: this.#identity?.issuer}
+    const prior = this.#identity ?? this.#unknownSession
+    this.#offline = {
+      live,
+      sessionId: this.#sessionId ?? this.#unknownSession?.sessionId ?? null,
+      subject: prior?.subject,
+      issuer: prior?.issuer,
+    }
     this.#publish('offline')
   }
 
@@ -3004,11 +3220,16 @@ export class Idpass {
     this.#publish('reconnecting')
     const generation = this.#session
     try {
-      await this.#client.updateToken(-1)
-    } catch {
+      await this.#callUpdateToken(-1)
+    } catch (reason) {
       if (this.#closed || generation !== this.#session) return this.state
-      this.#dropToken()
+      if (SessionVerification.isTemporaryOutage(reason) && this.#client.authenticated &&
+          before.issuer && before.subject && !this.#signedOut && !this.#reauth) {
+        this.#pauseForOutage({issuer: before.issuer, subject: before.subject, sessionId: before.sessionId})
+        return this.state
+      }
       this.#end('session-expired')
+      this.#dropToken()
       return this.state
     }
     if (this.#closed || generation !== this.#session) {
@@ -3059,6 +3280,14 @@ export class Idpass {
     this.#network?.removeEventListener('online', this.#onNetwork)
     this.#network = undefined
     this.#offline = undefined
+    if (this.#sessionStore && this.#onSessionStore) {
+      for (const type of ['unavailable', 'down', 'ready', 'up']) {
+        this.#sessionStore.removeEventListener?.(type, this.#onSessionStore)
+      }
+    }
+    this.#sessionStore = undefined
+    this.#onSessionStore = undefined
+    this.#unknownSession = null
     this.#appState = undefined
     this.#expectedProvider = undefined
     this.#brokeredProvider = undefined
@@ -4039,7 +4268,7 @@ export class ProtectedPage {
     if (this.#closed) throw new Error('Ekran kapalı')
     await this.#auth.start()
     if (this.#closed) return null
-    if (this.#auth.ticket() === undefined) {
+    if (this.#auth.ticket() === undefined && this.#auth.state.status !== 'unavailable') {
       this.clear()
       if (['guest', 'expired'].includes(this.#auth.state.status)) await this.#auth.login(this.#path === undefined ? undefined : {returnPath: this.#path})
       return null
@@ -4202,6 +4431,7 @@ export class AuthView {
   resetPassword() { return this.#invoke('resetPassword', arguments.length) }
   refresh() { return this.#invoke('refresh', arguments.length) }
   authorize() { return this.#invoke('authorize', arguments.length) }
+  recheckSession() { return this.#invoke('authorize', arguments.length) }
   logout() { return this.#invoke('logout', arguments.length) }
 
   verificationLevel(operation) {
@@ -4305,5 +4535,96 @@ export class SensitiveActionGuard {
       throw new Error('Oturum değişti')
     }
     return action({identity, ticket})
+  }
+}
+
+// Guards protected application operations when the session store fails or recovers.
+// Keeps Keycloak session verification strictly separate from application-owned permissions.
+export class SessionStoreGuard {
+  #auth
+  #authorizeApp
+  #store
+  #onStore
+  #closed = false
+
+  constructor(auth, {authorize, store} = {}) {
+    if (!auth || typeof auth.authorize !== 'function' || typeof auth.ticket !== 'function' ||
+        typeof auth.isCurrent !== 'function') {
+      throw new TypeError('Geçersiz kimlik istemcisi')
+    }
+    if (authorize !== undefined && typeof authorize !== 'function') {
+      throw new TypeError('Geçersiz uygulama yetki denetimi')
+    }
+    if (store !== undefined && store !== false && typeof store?.addEventListener !== 'function') {
+      throw new TypeError('Geçersiz oturum deposu kaynağı')
+    }
+    this.#auth = auth
+    this.#authorizeApp = authorize
+    if (store) {
+      this.#store = store
+      this.#onStore = () => {
+        if (!this.#closed && this.#auth.state?.status === 'unavailable') {
+          this.recheck().catch(() => {})
+        }
+      }
+      for (const type of ['ready', 'up']) store.addEventListener(type, this.#onStore)
+    }
+  }
+
+  recheck() {
+    if (this.#closed) return Promise.reject(new Error('Oturum koruyucusu kapalı'))
+    if (arguments.length > 0) return Promise.reject(new TypeError('Doğrudan parola girişi kapalı'))
+    return typeof this.#auth.recheckSession === 'function'
+      ? this.#auth.recheckSession()
+      : this.#auth.authorize()
+  }
+
+  async verify(context) {
+    if (this.#closed) throw new Error('Oturum koruyucusu kapalı')
+    if (arguments.length > 1 || hasCredentialField(context)) {
+      throw new TypeError('Doğrudan parola girişi kapalı')
+    }
+    await this.#auth.authorize()
+    if (this.#closed) throw new Error('Oturum koruyucusu kapalı')
+    const identity = this.#auth.identity
+    const ticket = this.#auth.ticket()
+    if (!this.#auth.state?.authenticated || !identity || ticket === undefined) {
+      throw Object.assign(new Error('Giriş gerekli'), {code: 'AUTH_REQUIRED'})
+    }
+    if (this.#authorizeApp) {
+      const allowed = await this.#authorizeApp(identity, context)
+      if (allowed !== true) {
+        throw Object.assign(new Error('Bu işlem için uygulama yetkisi yok'), {code: 'FORBIDDEN'})
+      }
+    }
+    if (this.#closed || !this.#auth.isCurrent(ticket) ||
+        this.#auth.identity?.issuer !== identity.issuer ||
+        this.#auth.identity?.subject !== identity.subject) {
+      throw new Error('Oturum değişti')
+    }
+    return Object.freeze({identity, ticket})
+  }
+
+  async run(action, context) {
+    if (this.#closed) throw new Error('Oturum koruyucusu kapalı')
+    if (typeof action !== 'function') throw new TypeError('Geçersiz işlem eylemi')
+    if (arguments.length > 2 || hasCredentialField(context)) {
+      throw new TypeError('Doğrudan parola girişi kapalı')
+    }
+    const {identity, ticket} = await this.verify(context)
+    if (this.#closed || !this.#auth.isCurrent(ticket)) throw new Error('Oturum değişti')
+    const result = await action({identity, ticket})
+    if (this.#closed || !this.#auth.isCurrent(ticket)) throw new Error('Oturum değişti')
+    return result
+  }
+
+  close() {
+    if (this.#closed) return
+    this.#closed = true
+    if (this.#store && this.#onStore) {
+      for (const type of ['ready', 'up']) this.#store.removeEventListener?.(type, this.#onStore)
+    }
+    this.#store = undefined
+    this.#onStore = undefined
   }
 }
