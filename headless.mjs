@@ -15,8 +15,10 @@ export class Idpass {
   #signedOut = false
   #identity = null
   #session = 0
+  #sharedSession
+  #silentCheck
 
-  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate}) {
+  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate, sharedSession = false, silentCheckUri}) {
     const url = new URL(returnTo)
     if (url.username || url.password || url.hash || url.search ||
         !(url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === 'localhost'))) {
@@ -25,8 +27,17 @@ export class Idpass {
     if (navigate !== undefined && typeof navigate !== 'function') {
       throw new TypeError('Geçersiz yönlendirici')
     }
+    if (typeof sharedSession !== 'boolean') throw new TypeError('Geçersiz ortak oturum ayarı')
+    if (silentCheckUri !== undefined) {
+      const silent = new URL(silentCheckUri)
+      if (!sharedSession || silent.origin !== url.origin || silent.username || silent.password || silent.hash || silent.search) {
+        throw new TypeError('Geçersiz sessiz denetim adresi')
+      }
+      this.#silentCheck = silent.href
+    }
     this.#client = client
     this.#returnTo = url.href
+    this.#sharedSession = sharedSession
     this.#registration = registration
     this.#resetPassword = resetPassword
     this.#navigate = navigate
@@ -109,7 +120,7 @@ export class Idpass {
     if (this.#closed) return Promise.reject(new Error('İstemci kapalı'))
     this.#init ??= Promise.resolve().then(() => {
       if (this.#closed) return false
-      return this.#client.init({flow: 'standard', pkceMethod: 'S256', redirectUri: this.#returnTo})
+      return this.#client.init(this.#initOptions())
     }).then(() => {
       this.#settle('guest')
       return this.state
@@ -118,6 +129,16 @@ export class Idpass {
       throw new Error('Kimlik hizmeti başlatılamadı')
     })
     return this.#init.then(() => this.state)
+  }
+
+  // With a shared session, Keycloak checks its own sign-in without showing a page (prompt=none).
+  // Another app of the same realm then opens without asking for the password again.
+  #initOptions() {
+    const options = {flow: 'standard', pkceMethod: 'S256', redirectUri: this.#returnTo}
+    if (!this.#sharedSession) return options
+    options.onLoad = 'check-sso'
+    if (this.#silentCheck) options.silentCheckSsoRedirectUri = this.#silentCheck
+    return options
   }
 
   // Keycloak ended the session, for example after the idle limit. Only a new login may continue.

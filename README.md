@@ -28,6 +28,19 @@ await auth.start()
 
 Giriş ve kayıt için sağlayıcıya yönlendirin. Arayüz durumu tek başına sunucu yetkisi vermez.
 
+## İki uygulamada tek giriş
+
+Her uygulama aynı Keycloak alanında kendi istemcisini kullanır. Her istemcinin dönüş adresi ayrıdır.
+`keycloak.json` iki örnek istemci içerir: `idpass-local` (5173) ve `idpass-local-second` (5174).
+İstemciyi `new Idpass(adapter, {returnTo, sharedSession: true})` ile oluşturun.
+Bu ayarla `auth.start()` Keycloak'a parola sayfası göstermeden sorar.
+Keycloak'ta geçerli bir oturum varsa ikinci uygulama parola istemeden açılır.
+Sayfa yenilemeden denetlemek için `silentCheckUri` adresini verin. Bu adres dönüş adresiyle aynı kökte olmalıdır.
+Bir uygulamada `auth.logout()` çağrılınca Keycloak ortak oturumu kapatır.
+Sonra öteki uygulamada `auth.authorize()` "Yeniden giriş gerekli" hatası verir.
+Bu durumda `auth.login()` Keycloak'ta yeniden parola ister.
+Giriş, uygulama yetkisi vermez. Her uygulama kendi yetkisini ayrıca denetler.
+
 ## E-posta doğrulaması
 
 Keycloak kayıtta e-posta doğrulamasını zorunlu tutar. Bağlantı yalnız kayıt adresine gider.
