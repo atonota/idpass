@@ -145,3 +145,35 @@ test('Giriş yapılmamışken kesinti biter ve misafir durumu geri gelir', async
 test('Geçersiz ağ kaynağı reddedilir', () => {
   assert.throws(() => new Idpass({}, {returnTo: 'http://localhost:5173/', network: {}}), {message: 'Geçersiz ağ kaynağı'})
 })
+
+test('Bağlantı yokken geçersizleşen oturum tekrar açılamaz', async () => {
+  const {app, adapter, drop, restore, settled} = space('member')
+  await app.login()
+  drop()
+  adapter.onAuthRefreshError()
+  restore()
+  await settled()
+  assert.equal(app.state.status, 'expired')
+  assert.equal(adapter.authenticated, false)
+})
+
+test('Geciken yenileme ortak çıkışı geri alamaz', async () => {
+  const {app, adapter, drop, restore} = space('member')
+  await app.login()
+  const issuer = adapter.tokenParsed.iss
+  assert.equal(app.receiveLogout({issuer, subject: 'member', sessionId: 'other'}), false)
+  const gate = Promise.withResolvers()
+  adapter.updateToken = async () => {
+    await gate.promise
+    Object.assign(adapter, claims('member'), {authenticated: true, token: 'late'})
+    return true
+  }
+  drop()
+  restore()
+  assert.equal(app.state.status, 'reconnecting')
+  assert.equal(app.receiveLogout({issuer, subject: 'member'}), true)
+  gate.resolve()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(app.state.status, 'guest')
+  assert.equal(adapter.authenticated, false)
+})

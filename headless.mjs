@@ -1122,6 +1122,7 @@ export class Idpass {
 
   #publish(status, extra, changed = false) {
     if (this.#closed) return
+    if (status !== 'offline' && status !== 'reconnecting') this.#offline = undefined
     if (status !== 'error') this.#errorCode = undefined
     if (status === 'authenticated' || status === 'guest' || status === 'logout') this.#verificationUntil = 0
     if (status !== 'throttled') this.#stopWait()
@@ -2221,7 +2222,7 @@ export class Idpass {
     if (this.#closed) return false
     const target = this.state.authenticated && this.#identity
       ? {issuer: this.#identity.issuer, subject: this.#identity.subject, sessionId: this.#sessionId}
-      : (this.state.status === 'logout' ? this.#logoutSession : null)
+      : (this.state.status === 'logout' ? this.#logoutSession : this.#offline)
     if (!target || typeof issuer !== 'string' || issuer !== target.issuer) return false
     const hasSubject = typeof subject === 'string' && subject !== ''
     const hasSession = typeof sessionId === 'string' && sessionId !== ''
@@ -2229,13 +2230,7 @@ export class Idpass {
         (sessionId !== undefined && sessionId !== null && !hasSession)) return false
     if (!hasSubject && !hasSession) return false
     if (hasSubject && subject !== target.subject) return false
-    if (hasSession) {
-      if (target.sessionId !== null) {
-        if (sessionId !== target.sessionId) return false
-      } else if (!hasSubject) {
-        return false
-      }
-    }
+    if (hasSession && sessionId !== target.sessionId) return false
     this.#logoutSession = null
     this.#signedOut = true
     if (this.#pending && this.#pending.action !== 'logout') this.#pending = undefined
@@ -2400,7 +2395,7 @@ export class Idpass {
     const state = this.#state
     const live = state.authenticated || (state.status === 'expired' && state.reason === 'token-expired')
     if (!live && state.status !== 'guest') return
-    this.#offline = {live, subject: this.#identity?.subject, issuer: this.#identity?.issuer}
+    this.#offline = {live, sessionId: this.#sessionId, subject: this.#identity?.subject, issuer: this.#identity?.issuer}
     this.#publish('offline')
   }
 
@@ -2409,7 +2404,6 @@ export class Idpass {
   async #reconnect() {
     if (this.#closed || this.#state.status !== 'offline') return this.state
     const before = this.#offline
-    this.#offline = undefined
     if (!before?.live) {
       this.#publish('guest')
       return this.state
@@ -2417,7 +2411,10 @@ export class Idpass {
     if (before.ended) {
       this.#dropToken()
       if (before.ended === 'signed-out') this.#publish('guest', 'signed-out')
-      else this.#end('session-expired')
+      else {
+        this.#reauth = true
+        this.#publish('expired', 'session-expired')
+      }
       return this.state
     }
     this.#publish('reconnecting')
@@ -2430,7 +2427,10 @@ export class Idpass {
       this.#end('session-expired')
       return this.state
     }
-    if (this.#closed || generation !== this.#session) return this.state
+    if (this.#closed || generation !== this.#session) {
+      if (!this.#closed && this.#signedOut && owners.get(this.#client) === this) this.#dropToken()
+      return this.state
+    }
     const identity = this.#verified()
     if (identity && before.subject !== undefined &&
         (identity.subject !== before.subject || identity.issuer !== before.issuer)) {
