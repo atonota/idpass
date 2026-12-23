@@ -1,8 +1,59 @@
+// Canonical headless authentication states. Snapshots stay plain frozen objects without secrets.
+export class AuthState {
+  static IDLE = Object.freeze({status: 'idle', authenticated: false})
+  static GUEST = Object.freeze({status: 'guest', authenticated: false})
+  static LOGIN = Object.freeze({status: 'login', authenticated: false})
+  static REGISTER = Object.freeze({status: 'register', authenticated: false})
+  static RESET_PASSWORD = Object.freeze({status: 'resetPassword', authenticated: false})
+  static LOGOUT = Object.freeze({status: 'logout', authenticated: false})
+  static AUTHENTICATED = Object.freeze({status: 'authenticated', authenticated: true})
+  static UNVERIFIED = Object.freeze({status: 'unverified', authenticated: false})
+  static REJECTED = Object.freeze({status: 'rejected', authenticated: false})
+  static EXPIRED = Object.freeze({status: 'expired', authenticated: false})
+  static ERROR = Object.freeze({status: 'error', authenticated: false})
+  static CLOSED = Object.freeze({status: 'closed', authenticated: false})
+
+  static #states = new Map([
+    AuthState.IDLE,
+    AuthState.GUEST,
+    AuthState.LOGIN,
+    AuthState.REGISTER,
+    AuthState.RESET_PASSWORD,
+    AuthState.LOGOUT,
+    AuthState.AUTHENTICATED,
+    AuthState.UNVERIFIED,
+    AuthState.REJECTED,
+    AuthState.EXPIRED,
+    AuthState.ERROR,
+    AuthState.CLOSED,
+  ].map(state => [state.status, state]))
+
+  constructor(status) {
+    return AuthState.of(status)
+  }
+
+  static of(status) {
+    const state = AuthState.#states.get(status)
+    if (!state) throw new RangeError('Geçersiz giriş durumu')
+    return state
+  }
+
+  static values() {
+    return Object.freeze([...AuthState.#states.values()])
+  }
+
+  static changed(previous, next) {
+    return previous?.status !== next?.status || previous?.authenticated !== next?.authenticated
+  }
+}
+
 // The caller owns a dedicated Keycloak adapter. Secrets never enter the view model.
 export class Idpass {
+  static State = AuthState
+
   #client
   #listeners = new Set()
-  #state = Object.freeze({status: 'idle', authenticated: false})
+  #state = AuthState.IDLE
   #init
   #pending
   #closed = false
@@ -34,9 +85,9 @@ export class Idpass {
       const lang = typeof locale === 'string' && /^(tr|en)(-[a-z]{2})?$/i.test(locale) ? locale.slice(0,2).toLowerCase() : 'tr'
       this.#locale = lang
     }
-    client.onAuthLogout = () => this.#publish('guest')
+    client.onAuthLogout = () => this.#publish(AuthState.GUEST.status)
     client.onAuthRefreshError = () => this.#expire()
-    client.onTokenExpired = () => this.#publish('expired')
+    client.onTokenExpired = () => this.#publish(AuthState.EXPIRED.status)
   }
 
   get state() { return this.#state }
@@ -70,15 +121,15 @@ export class Idpass {
     if (this.#closed) return
     const identity = this.#verified()
     if (identity && this.#client.tokenParsed.email_verified !== true) {
-      this.#publish('unverified')
+      this.#publish(AuthState.UNVERIFIED.status)
       return
     }
     if (identity) {
       if (this.#identity && (this.#identity.issuer !== identity.issuer || this.#identity.subject !== identity.subject)) {
-        this.#publish('guest')
+        this.#publish(AuthState.GUEST.status)
       }
       this.#identity = identity
-      this.#publish('authenticated')
+      this.#publish(AuthState.AUTHENTICATED.status)
       return
     }
     const claimed = this.#client.authenticated
@@ -86,23 +137,32 @@ export class Idpass {
     if (claimed) {
       try { this.#client.clearToken?.() } catch {}
     }
-    this.#publish(claimed ? 'rejected' : fallback)
+    this.#publish(claimed ? AuthState.REJECTED.status : fallback)
   }
 
   subscribe(listener) {
     if (this.#closed) throw new Error('İstemci kapalı')
-    this.#listeners.add(listener)
+    if (typeof listener !== 'function') throw new TypeError('Geçersiz abone')
+    const subscription = {listener}
+    this.#listeners.add(subscription)
     listener(this.#state)
-    return () => this.#listeners.delete(listener)
+    return () => this.#listeners.delete(subscription)
   }
 
   #publish(status) {
     if (this.#closed) return
-    if (status !== 'authenticated') this.#identity = null
-
-    if (status !== 'authenticated') this.#session++
-    this.#state = Object.freeze({status, authenticated: status === 'authenticated'})
-    for (const listener of [...this.#listeners]) listener(this.#state)
+    const next = AuthState.of(status)
+    if (!next.authenticated) {
+      this.#identity = null
+      this.#session++
+    }
+    if (!AuthState.changed(this.#state, next)) return
+    this.#state = next
+    for (const subscription of [...this.#listeners]) {
+      if (this.#listeners.has(subscription) && this.#state === next) {
+        subscription.listener(next)
+      }
+    }
   }
 
   start() {
@@ -111,10 +171,10 @@ export class Idpass {
       if (this.#closed) return false
       return this.#client.init({flow: 'standard', pkceMethod: 'S256', redirectUri: this.#returnTo})
     }).then(() => {
-      this.#settle('guest')
+      if (this.#pending?.action !== AuthState.LOGOUT.status) this.#settle(AuthState.GUEST.status)
       return this.state
     }).catch(() => {
-      this.#publish('error')
+      this.#publish(AuthState.ERROR.status)
       throw new Error('Kimlik hizmeti başlatılamadı')
     })
     return this.#init.then(() => this.state)
@@ -123,14 +183,14 @@ export class Idpass {
   // Keycloak ended the session, for example after the idle limit. Only a new login may continue.
   #expire() {
     this.#reauth = true
-    this.#publish('expired')
+    this.#publish(AuthState.EXPIRED.status)
   }
 
   #run(action, call) {
     if (this.#closed) return Promise.reject(new Error('İstemci kapalı'))
     if (this.#pending) {
       if (this.#pending.action === action) return this.#pending.promise
-      if (action !== 'logout') return Promise.reject(new Error('Başka işlem sürüyor'))
+      if (action !== AuthState.LOGOUT.status) return Promise.reject(new Error('Başka işlem sürüyor'))
     }
     const promise = this.start().then(async () => {
       if (this.#closed) return this.state
@@ -143,10 +203,10 @@ export class Idpass {
         await call()
         if (this.#pending?.promise !== promise) throw new Error('Oturum değişti')
         if (renewal ? generation === this.#session : this.state.status === action) {
-          if (action === 'logout') this.#publish('guest')
+          if (action === AuthState.LOGOUT.status) this.#publish(AuthState.GUEST.status)
           else {
-            this.#settle('guest')
-            if (action === 'login' && this.state.authenticated) this.#signedOut = false
+            this.#settle(AuthState.GUEST.status)
+            if (action === AuthState.LOGIN.status && this.state.authenticated) this.#signedOut = false
           }
         }
         return this.state
@@ -157,7 +217,7 @@ export class Idpass {
           this.#expire()
           throw new Error('Yeniden giriş gerekli')
         }
-        this.#publish('error')
+        this.#publish(AuthState.ERROR.status)
         throw new Error('Kimlik işlemi tamamlanamadı')
       }
     }).finally(() => {
@@ -197,18 +257,18 @@ export class Idpass {
   }
 
   login() {
-    return this.#run('login', async () => {
+    return this.#run(AuthState.LOGIN.status, async () => {
       await this.#client.login(this.#entryOptions())
       if (this.#client.authenticated) this.#reauth = false
     })
   }
   register() {
     if (!this.#registration) return Promise.reject(new Error('Kayıt kapalı'))
-    return this.#run('register', () => this.#client.register(this.#entryOptions()))
+    return this.#run(AuthState.REGISTER.status, () => this.#client.register(this.#entryOptions()))
   }
   resetPassword() {
     if (!this.#resetPassword) return Promise.reject(new Error('Parola sıfırlama kapalı'))
-    return this.#run('resetPassword', async () => {
+    return this.#run(AuthState.RESET_PASSWORD.status, async () => {
       const options = this.#baseOptions()
       if (typeof this.#client.resetPassword === 'function') {
         await this.#client.resetPassword(options)
@@ -229,7 +289,7 @@ export class Idpass {
   refresh() { return this.#renew('refresh', 30) }
   // Call before every protected action. The forced refresh lets Keycloak check and reset its idle limit.
   authorize() {
-    if (!this.#reauth && (!this.#client.authenticated || this.state.status === 'unverified' || this.state.status === 'rejected')) return Promise.reject(new Error('Giriş gerekli'))
+    if (!this.#reauth && (!this.#client.authenticated || this.state.status === AuthState.UNVERIFIED.status || this.state.status === AuthState.REJECTED.status)) return Promise.reject(new Error('Giriş gerekli'))
     return this.#renew('authorize', -1).then(state => {
       if (!state.authenticated || !this.state.authenticated) throw new Error('Giriş gerekli')
       return this.state
@@ -239,8 +299,8 @@ export class Idpass {
   // Ends only this device's Keycloak session via the registered post-logout address.
   logout() {
     this.#signedOut = true
-    if (!this.#closed && this.#pending?.action !== 'logout') this.#publish('logout')
-    return this.#run('logout', async () => {
+    if (!this.#closed && this.#pending?.action !== AuthState.LOGOUT.status) this.#publish(AuthState.LOGOUT.status)
+    return this.#run(AuthState.LOGOUT.status, async () => {
       this.#session++
       try {
         await this.#client.logout({redirectUri: this.#returnTo})
@@ -258,11 +318,20 @@ export class Idpass {
     this.#closed = true
     this.#navigate = undefined
     this.#identity = null
-    this.#state = Object.freeze({status: 'closed', authenticated: false})
-    const listeners = [...this.#listeners]
-    this.#listeners.clear()
+    this.#session++
+    const next = AuthState.CLOSED
+    const changed = AuthState.changed(this.#state, next)
+    this.#state = next
     for (const key of ['onAuthLogout','onAuthRefreshError','onTokenExpired']) this.#client[key] = undefined
-    for (const listener of listeners) listener(this.#state)
+    try {
+      if (changed) {
+        for (const subscription of [...this.#listeners]) {
+          if (this.#listeners.has(subscription)) subscription.listener(next)
+        }
+      }
+    } finally {
+      this.#listeners.clear()
+    }
   }
 }
 
@@ -282,22 +351,26 @@ export class ProtectedPage {
   get content() { return this.#content }
 
   subscribe(listener) {
-    this.#listeners.add(listener)
+    if (typeof listener !== 'function') throw new TypeError('Geçersiz abone')
+    const subscription = {listener}
+    this.#listeners.add(subscription)
     listener(this.#content)
-    return () => this.#listeners.delete(listener)
+    return () => this.#listeners.delete(subscription)
   }
 
   clear() {
     if (this.#content === null) return
     this.#content = null
-    for (const listener of [...this.#listeners]) listener(null)
+    for (const subscription of [...this.#listeners]) {
+      if (this.#listeners.has(subscription) && this.#content === null) subscription.listener(null)
+    }
   }
 
   async open() {
     await this.#auth.start()
     if (this.#auth.ticket() === undefined) {
       this.clear()
-      if (['guest', 'expired'].includes(this.#auth.state.status)) await this.#auth.login()
+      if ([AuthState.GUEST.status, AuthState.EXPIRED.status].includes(this.#auth.state.status)) await this.#auth.login()
       return null
     }
     await this.#auth.authorize()
@@ -308,8 +381,11 @@ export class ProtectedPage {
       this.clear()
       return null
     }
+    if (Object.is(this.#content, content)) return content
     this.#content = content
-    for (const listener of [...this.#listeners]) listener(content)
+    for (const subscription of [...this.#listeners]) {
+      if (this.#listeners.has(subscription) && Object.is(this.#content, content)) subscription.listener(content)
+    }
     return content
   }
 }
