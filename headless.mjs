@@ -574,6 +574,8 @@ export class Idpass {
   #passwordChange = null
 
   #brokeredProvider
+  #screens
+  #route
   #verificationCooldown
   #verificationUntil = 0
   #account
@@ -604,7 +606,7 @@ export class Idpass {
   #servers
   #restoreServer
 
-  constructor(client, {returnTo, servers, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, clock, verificationCooldown = 60, identityProviders, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin'}) {
+  constructor(client, {returnTo, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, clock, verificationCooldown = 60, identityProviders, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin'}) {
     if (theme !== undefined || tokens !== undefined) {
       throw new TypeError('Tema yapılandırması durumdan ayrı verilmelidir')
     }
@@ -687,6 +689,15 @@ export class Idpass {
     }
     this.#sharedSession = sharedSession
     this.#navigate = navigate
+    if (!Array.isArray(screens) || (route !== undefined && typeof route !== 'function')) {
+      throw new TypeError('Geçersiz ekran listesi')
+    }
+    this.#screens = new Set(screens.map(screen => {
+      const path = this.#inApp(screen)
+      if (path === null) throw new TypeError('Geçersiz ekran listesi')
+      return path
+    }))
+    this.#route = route
     this.#users = new KeycloakUsers(client, fetch)
     this.#account = new AccountSessions(client, fetch)
     this.#remote = new RemoteSessions(client, fetch)
@@ -695,7 +706,7 @@ export class Idpass {
     if (storage !== undefined && !(storage && ['getItem', 'setItem', 'removeItem'].every(key => typeof storage[key] === 'function'))) {
       throw new TypeError('Geçersiz saklama alanı')
     }
-    this.#storage = storage ?? (() => { try { return globalThis.sessionStorage } catch { return undefined } })()
+    this.#storage = storage ?? defaultStorage()
     this.#sessions = new KeycloakSessions(client, fetch)
     this.#clock = {
       now: clock?.now ?? (() => Date.now()),
@@ -709,9 +720,9 @@ export class Idpass {
     if (store === undefined) { try { store = globalThis.localStorage } catch { store = undefined } }
     this.#messageLimit = new MessageLimit(recoveryLimit, {storage: store, now: clock?.now})
     if (locale !== undefined) {
-      const lang = typeof locale === 'string' && LOCALES.test(locale) ? locale.slice(0,2).toLowerCase() : 'tr'
-      this.#locale = lang
-    }
+    const lang = typeof locale === 'string' && LOCALES.test(locale) ? locale.slice(0,2).toLowerCase() : 'tr'
+    this.#locale = lang
+  }
     // keycloak-js reports the application initiated action result after the redirect back.
     this.#hooks = {
       // keycloak-js reports a failed return from the sign-in page here, before init rejects.
@@ -763,6 +774,55 @@ export class Idpass {
 
   // Result of the last passkey registration: 'success', 'cancelled', 'error' or null.
   get passkeyResult() { return this.#passkeyResult }
+  // Only a same-origin absolute path is in-app. "//host", "\\host" and full addresses are not.
+  #inApp(path) {
+    if (typeof path !== 'string' || !/^\/(?![/\\])/.test(path) || /[\\\u0000-\u001f\u007f]/.test(path)) return null
+    const base = new URL(this.#returnTo)
+    const url = new URL(path, base)
+    if (url.origin !== base.origin || url.username || url.password) return null
+    return url.pathname
+  }
+
+  #startPath() { return new URL(this.#returnTo).pathname }
+
+  #returnKey() { return 'idpass:return:' + this.#returnTo }
+
+  // The screen the user asked for travels with this login, never in the redirect address.
+  #remember(path) {
+    const storage = this.#storage
+    if (!storage) return
+    try {
+      if (path === undefined) { storage.removeItem(this.#returnKey()); return }
+      const screen = this.#inApp(path)
+      const target = screen !== null && this.#screens.has(screen) ? screen : this.#startPath()
+      const transaction = globalThis.crypto?.randomUUID?.() ?? String(Math.random()).slice(2)
+      storage.setItem(this.#returnKey(), JSON.stringify({transaction, target, expires: Date.now() + RETURN_TTL}))
+    } catch {}
+  }
+
+  // Single use: the record is removed on the first return, whatever the outcome.
+  #resume() {
+    const storage = this.#storage
+    if (!storage) return
+    let record
+    try {
+      record = JSON.parse(storage.getItem(this.#returnKey()) ?? 'null')
+      storage.removeItem(this.#returnKey())
+    } catch { return }
+    if (!record || typeof record !== 'object' || typeof record.transaction !== 'string' || !record.transaction) return
+    if (!this.#state.authenticated || this.#closed) return
+    const screen = Number.isFinite(record.expires) && record.expires > Date.now() ? this.#inApp(record.target) : null
+    const target = screen !== null && this.#screens.has(screen) ? screen : this.#startPath()
+    this.#open(target)
+  }
+
+  #open(path) {
+    if (this.#route) { this.#route(path); return }
+    const location = this.#location ?? globalThis.location
+    if (typeof location?.replace !== 'function') return
+    const url = new URL(path, this.#returnTo)
+    if (location.href !== url.href) location.replace(url.href)
+  }
 
   // Text for the current failure in the user's language, or null when nothing failed.
   get notice() {
@@ -1107,6 +1167,7 @@ export class Idpass {
       this.#listen()
       this.#settle('guest')
       await this.#finishPasskey()
+      this.#resume()
       return this.state
     }, error => {
       if (this.#closed || owners.get(this.#client) !== this) return
@@ -1214,7 +1275,7 @@ export class Idpass {
     this.#publish('expired', reason)
   }
 
-  #run(action, call) {
+  #run(action, call, after) {
     if (this.#closed) return Promise.reject(new Error('İstemci kapalı'))
     if (this.#pending) {
       if (this.#pending.action === action) return this.#pending.promise
@@ -1266,6 +1327,9 @@ export class Idpass {
         else this.#fail(reason, cancelled ? 'cancelled' : 'error')
         throw new Error(cancelled ? (action === 'login' ? 'Giriş iptal edildi' : 'İşlem iptal edildi') : 'Kimlik işlemi tamamlanamadı')
       }
+    }).then(state => {
+      after?.(state)
+      return this.state
     }).finally(() => {
       if (this.#pending?.promise === promise) this.#pending = undefined
     })
@@ -1318,7 +1382,10 @@ export class Idpass {
   // Keycloak alone checks the password. This library never takes credentials,
   // so a direct password request gets no session and never reaches the adapter.
   #refuseCredentials(args) {
-    if (args.length === 0 || args.every(arg => arg === undefined)) return null
+    const [first, ...rest] = args
+    const allowedFirst = first === undefined ||
+      (isPlainObject(first) && Object.keys(first).every(key => key === 'returnPath'))
+    if (allowedFirst && rest.every(arg => arg === undefined)) return null
     return Promise.reject(new Error('Doğrudan parola girişi kapalı'))
   }
 
@@ -1344,6 +1411,7 @@ export class Idpass {
     }
   }
 
+  // returnPath: the in-app screen to open after sign-in. Unlisted or outside paths open the start screen.
   login(...args) {
     this.#dropRemoval()
     const refused = this.#refuseCredentials(args)
@@ -1352,11 +1420,14 @@ export class Idpass {
     const missing = this.#redirect('login')
     if (missing) return missing
     return this.#run('login', async () => {
+      this.#remember(args[0]?.returnPath)
       this.#expectedProvider = undefined
       this.#brokeredProvider = undefined
       this.#rememberProvider()
       await this.#onReadyServer(() => this.#app ? this.#openMobile('login') : this.#client.login(this.#entryOptions()))
       if (this.#client.authenticated) this.#reauth = false
+    }, state => {
+      if (state.authenticated) this.#resume()
     })
   }
 
@@ -1456,7 +1527,12 @@ export class Idpass {
     }
     const missing = this.#redirect('register')
     if (missing) return missing
-    return this.#run('register', () => this.#onReadyServer(() => this.#app ? this.#openMobile('register') : this.#client.register(this.#entryOptions())))
+    return this.#run('register', () => {
+      this.#remember(args[0]?.returnPath)
+      return this.#onReadyServer(() => this.#app ? this.#openMobile('register') : this.#client.register(this.#entryOptions()))
+    }, state => {
+      if (state.authenticated) this.#resume()
+    })
   }
   resetPassword() {
     if (!this.#resetPassword) return Promise.reject(new Error('Parola sıfırlama kapalı'))
@@ -2369,6 +2445,12 @@ export class AccountSessions {
   }
 }
 
+const RETURN_TTL = 30 * 60 * 1000
+
+function defaultStorage() {
+  try { return globalThis.sessionStorage ?? null } catch { return null }
+}
+
 // Projects only permitted display fields onto the screen, separate from session state and tokens.
 export class ProfileSummary {
   #auth
@@ -2428,13 +2510,16 @@ export class ProtectedPage {
   #load
   #content = null
   #listeners = new Set()
+  #path
   #closed = false
   #stop
   #loads = new Set()
 
-  constructor(auth, load) {
+  // path: this page's in-app address. After sign-in the user returns here if the client lists it.
+  constructor(auth, load, {path} = {}) {
     this.#auth = auth
     this.#load = load
+    this.#path = path
     this.#stop = auth.subscribe(state => { if (!state.authenticated) this.clear() })
   }
 
@@ -2472,7 +2557,7 @@ export class ProtectedPage {
     if (this.#closed) return null
     if (this.#auth.ticket() === undefined) {
       this.clear()
-      if (['guest', 'expired'].includes(this.#auth.state.status)) await this.#auth.login()
+      if (['guest', 'expired'].includes(this.#auth.state.status)) await this.#auth.login(this.#path === undefined ? undefined : {returnPath: this.#path})
       return null
     }
     const wasVisible = this.#content !== null
