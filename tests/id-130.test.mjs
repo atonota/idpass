@@ -78,3 +78,14 @@ test('ID-130-B aynı günün korunan olayı silinmez', async () => {
   await assert.rejects(broken.apply())
   assert.ok(events.list().some(event => event.id === id('belirsiz')))
 })
+
+test('aynı olay numarası başka kurumun kaydını değiştirmez', async () => {
+  const events = new MemoryOrganizationEvents()
+  events.record({id: 'same', organization: 'a', time: at(14)})
+  events.record({id: 'same', organization: 'b', time: at(20)})
+  assert.equal(events.list().length, 2)
+  const service = new OrganizationEventRetention({events, holds: new MemoryRetentionHolds(),
+    policies: {a: 7}, now: () => now})
+  await service.apply()
+  assert.deepEqual(events.list().map(event => event.organization), ['b'])
+})

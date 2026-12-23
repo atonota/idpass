@@ -20,7 +20,7 @@ export class MemoryOrganizationEvents {
     if (!validId(event?.id) || !validOrganization(event.organization) || !Number.isFinite(event.time)) {
       throw new TypeError('Geçersiz kurum olayı')
     }
-    this.#events.set(event.id, Object.freeze({
+    this.#events.set(JSON.stringify([event.organization, event.id]), Object.freeze({
       id: event.id,
       organization: event.organization,
       type: typeof event.type === 'string' ? event.type : 'UNKNOWN',
@@ -38,7 +38,7 @@ export class MemoryOrganizationEvents {
   remove({organization, ids}) {
     let count = 0
     for (const id of ids) {
-      if (this.#events.get(id)?.organization === organization && this.#events.delete(id)) count++
+      if (validId(id) && this.#events.delete(JSON.stringify([organization, id]))) count++
     }
     return count
   }
