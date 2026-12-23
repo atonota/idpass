@@ -1,5 +1,6 @@
 import {accountOrigin} from './account-origin.mjs'
 import {LoginTimings} from './timings.mjs'
+import {ProviderOutages} from './outages.mjs'
 export {LoginTimings}
 // Keycloak's required action that registers a passkey. The private key stays on the user's device.
 const PASSKEY_TYPE = 'webauthn-passwordless'
@@ -768,6 +769,7 @@ export class Idpass {
   #messages
   #errorCode
   #identityProviders
+  #outages
   #timings
   #loginTimeout
   #measuredLogin
@@ -779,7 +781,7 @@ export class Idpass {
   #onNetwork
   #offline
 
-  constructor(client, {returnTo, desktop, extension, logoutReceiver, network, timings, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, clock, verificationCooldown = 60, identityProviders, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin', verificationPolicy = VerificationPolicy.DEFAULT, now}) {
+  constructor(client, {returnTo, desktop, extension, logoutReceiver, network, timings, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, clock, verificationCooldown = 60, identityProviders, outages, providers = [], organizations = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin', verificationPolicy = VerificationPolicy.DEFAULT, now}) {
     if (theme !== undefined || tokens !== undefined) {
       throw new TypeError('Tema yapılandırması durumdan ayrı verilmelidir')
     }
@@ -848,6 +850,9 @@ export class Idpass {
     if (identityProviders !== undefined && typeof identityProviders !== 'function') {
       throw new TypeError('Geçersiz sağlayıcı kaynağı')
     }
+    // Optional ProviderOutages. A provider that keeps failing is paused. The others stay open.
+    if (outages !== undefined && !(outages instanceof ProviderOutages)) throw new TypeError('Geçersiz kesinti kaydı')
+    this.#outages = outages
     if (timings !== undefined && !(timings instanceof LoginTimings)) throw new TypeError('Geçersiz süre kaydı')
     // Milliseconds Keycloak has to answer a sign-in. A later answer is a timeout, never a success.
     if (loginTimeout !== undefined && !(Number.isFinite(loginTimeout) && loginTimeout > 0)) {
@@ -1463,6 +1468,9 @@ export class Idpass {
       }
       this.#listen()
       this.#settle('guest')
+      if (this.#outages && this.#expectedProvider && this.state.authenticated && this.#isLoginReturn(callbackHref)) {
+        try { this.#outages.record(this.#expectedProvider, true) } catch {}
+      }
       if (elapsed !== undefined) this.#timings?.record(this.state.authenticated ? 'success' : 'failure', elapsed)
       await this.#finishPasskey()
       if (this.#isLoginReturn(callbackHref)) this.#resume()
@@ -1472,6 +1480,14 @@ export class Idpass {
       if (this.#closed || owners.get(this.#client) !== this) return
       this.#remember()
       this.#takeLoginStart()
+      // The broker answered with an OAuth error. Count it for the provider chosen before the redirect.
+      if (this.#outages && callbackStatus(error) === 'error') {
+        const alias = this.#savedProviderAlias()
+        if (alias) {
+          try { this.#outages.record(alias, false) } catch {}
+          this.#rememberProvider()
+        }
+      }
       // Keycloak returned an OAuth error to the redirect address. The adapter is ready for a new login.
       if (this.#callbackFailed && !this.#closed) {
         this.#scrubAddress()
@@ -1913,7 +1929,37 @@ export class Idpass {
 
   async identityProviders() {
     const visible = await this.#visibleProviders()
+    // A paused provider leaves the list until its pause ends. The healthy ones stay.
+    if (this.#outages) for (const alias of [...visible.keys()]) if (this.#outages.status(alias) === 'paused') visible.delete(alias)
     return Object.freeze([...visible].map(([alias, label]) => Object.freeze({label, action: 'idp:' + alias})))
+  }
+
+  // No request goes to a paused provider. Only this provider is refused. The others stay open.
+  #admitProvider(alias) {
+    if (this.#outages && !this.#outages.allows(alias)) throw new Error('Sağlayıcı geçici olarak durduruldu')
+  }
+
+  // Measures the answer of one provider. A cancel or a rate limit is not an outage.
+  async #providerLogin(alias) {
+    try {
+      await this.#client.login({...this.#entryOptions(), idpHint: alias})
+    } catch (reason) {
+      if (this.#outages && !isCancelled(reason) && RetryWait.read(reason, this.#clock.now()) === undefined) this.#outages.record(alias, false)
+      throw reason
+    }
+    if (this.#outages && this.#client.authenticated) this.#outages.record(alias, true)
+  }
+
+  // The provider saved before the redirect, if the return is recent. Only its name is read.
+  #savedProviderAlias() {
+    if (!this.#storage) return undefined
+    try {
+      const {alias, at} = JSON.parse(this.#storage.getItem(this.#providerKey()) ?? 'null') ?? {}
+      if (typeof alias !== 'string' || !Number.isFinite(at) || at > Date.now() || Date.now() - at > 600000) return undefined
+      return alias
+    } catch {
+      return undefined
+    }
   }
 
   // Sends the browser to Keycloak, which hands off to the chosen provider. No credentials pass through here.
@@ -1923,20 +1969,22 @@ export class Idpass {
       const alias = target.slice(4)
       const visible = await this.#visibleProviders()
       if (!alias || !visible.has(alias)) throw new Error('Sağlayıcı kullanılamıyor')
+      this.#admitProvider(alias)
       return this.#run('login', async () => {
         this.#brokeredProvider = alias
         this.#expectedProvider = alias
         this.#rememberProvider(alias)
-        await this.#onReadyServer(() => this.#client.login({...this.#entryOptions(), idpHint: alias}))
+        await this.#onReadyServer(() => this.#providerLogin(alias))
         if (this.#client.authenticated) this.#reauth = false
       })
     }
     if (typeof target === 'string' && this.#providers.has(target)) {
+      this.#admitProvider(target)
       return this.#run('login', async () => {
         this.#expectedProvider = target
         this.#rememberProvider(target)
         this.#brokeredProvider = undefined
-        await this.#onReadyServer(() => this.#client.login({...this.#entryOptions(), idpHint: target}))
+        await this.#onReadyServer(() => this.#providerLogin(target))
         if (this.#client.authenticated) this.#reauth = false
       })
     }
