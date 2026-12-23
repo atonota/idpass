@@ -49,3 +49,13 @@ export function themeFromFrappe(boot, themes = ThemeCatalog.DEFAULT) {
     : (catalog.has('light') ? 'light' : catalog.names()[0])
   return ThemeConfig.from(catalog.get(preferred))
 }
+
+// Return the page's own unsubscribe function. Never forward the provider error or a URL.
+export function onFrappeError(auth, listener) {
+  if (typeof listener !== 'function') throw new TypeError('Geçersiz hata dinleyicisi')
+  return auth.subscribe(({status}) => {
+    if (status !== 'error' && status !== 'offline' && status !== 'unavailable') return
+    // A failed page handler must not interrupt the other listeners.
+    try { Promise.resolve(listener(status === 'error' ? 'login_failed' : status)).catch(() => {}) } catch {}
+  })
+}
