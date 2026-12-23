@@ -45,6 +45,15 @@ Aynı adresle yeni kayıt gelirse Keycloak hesap açmaz.
 
 Oturum 5 dakika boş kalırsa Keycloak oturumu kapatır. Korunan işlemden önce `auth.authorize()` çağırın. Bu çağrı oturumu sunucuda yeniler ve boş kalma süresini sıfırlar. Süre dolduysa çağrı "Yeniden giriş gerekli" hatası verir. O zaman `auth.login()` çağırın. İstemci yeni girişte kullanıcıdan yeniden doğrulama ister. Toplam oturum süresi Keycloak varsayılanında kalır.
 
+## Bağlı cihazlar ve açık oturumlar
+
+Hesap ekranında `auth.sessions()` çağırın. Bu çağrı Keycloak hesap hizmetinden cihaz listesini alır.
+Keycloak kişiyi erişim jetonundan bulur. Bu yüzden liste yalnız giriş yapan hesabın cihazlarını içerir.
+Her cihazda `current` alanı vardır. Bu alan mevcut cihazı gösterir.
+`lastAccess` alanı son etkinlik zamanını milisaniye olarak verir.
+Liste oturum numarası ya da jeton içermez.
+Listeyi `new ProtectedPage(auth, () => auth.sessions())` ile gösterin. Hesap değişince liste ekrandan silinir.
+
 ## Parola sıfırlama
 
 “Parolamı unuttum” eylemi için `auth.resetPassword()` çağırın veya Keycloak giriş ekranındaki bağlantıyı kullanın.

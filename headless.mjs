@@ -15,8 +15,9 @@ export class Idpass {
   #signedOut = false
   #identity = null
   #session = 0
+  #account
 
-  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate}) {
+  constructor(client, {returnTo, registration = true, resetPassword = true, locale, navigate, fetch}) {
     const url = new URL(returnTo)
     if (url.username || url.password || url.hash || url.search ||
         !(url.protocol === 'https:' || (url.protocol === 'http:' && url.hostname === 'localhost'))) {
@@ -30,6 +31,7 @@ export class Idpass {
     this.#registration = registration
     this.#resetPassword = resetPassword
     this.#navigate = navigate
+    this.#account = new AccountSessions(client, fetch)
     if (locale !== undefined) {
       const lang = typeof locale === 'string' && /^(tr|en)(-[a-z]{2})?$/i.test(locale) ? locale.slice(0,2).toLowerCase() : 'tr'
       this.#locale = lang
@@ -250,6 +252,18 @@ export class Idpass {
     })
   }
 
+  // Lists the signed-in person's devices and open sessions. Keycloak picks the person from the
+  // bearer token, and the answer is dropped if the sign-in changed while it was loading.
+  async sessions() {
+    await this.authorize()
+    const ticket = this.ticket(), identity = this.#identity
+    if (ticket === undefined || !identity) throw new Error('Giriş gerekli')
+    const devices = await this.#account.devices()
+    if (!this.isCurrent(ticket) || this.#identity?.issuer !== identity.issuer ||
+        this.#identity?.subject !== identity.subject) throw new Error('Oturum değişti')
+    return devices
+  }
+
   // Opaque marker for the current sign-in. It changes when the session ends.
   ticket() { return this.state.authenticated ? this.#session : undefined }
   isCurrent(ticket) { return ticket !== undefined && this.ticket() === ticket }
@@ -263,6 +277,69 @@ export class Idpass {
     this.#listeners.clear()
     for (const key of ['onAuthLogout','onAuthRefreshError','onTokenExpired']) this.#client[key] = undefined
     for (const listener of listeners) listener(this.#state)
+  }
+}
+
+// Keycloak Account REST API connection. Returns only display fields: no session ids or tokens.
+export class AccountSessions {
+  #client
+  #fetch
+
+  constructor(client, fetch) {
+    if (fetch !== undefined && typeof fetch !== 'function') throw new TypeError('Geçersiz istek işlevi')
+    this.#client = client
+    this.#fetch = fetch ?? (typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : undefined)
+  }
+
+  async devices() {
+    const client = this.#client
+    if (!this.#fetch) throw new Error('İstek işlevi bulunamadı')
+    const base = typeof client.authServerUrl === 'string' ? client.authServerUrl.replace(/\/+$/, '') : ''
+    if (!base || typeof client.realm !== 'string' || !client.realm ||
+        typeof client.token !== 'string' || !client.token) throw new Error('Giriş gerekli')
+    let body
+    try {
+      const response = await this.#fetch(base + '/realms/' + encodeURIComponent(client.realm) + '/account/sessions/devices', {
+        method: 'GET',
+        headers: {Authorization: 'Bearer ' + client.token, Accept: 'application/json'},
+        credentials: 'omit',
+      })
+      if (!response?.ok) throw new Error()
+      body = await response.json()
+    } catch {
+      throw new Error('Hesap hizmeti yanıt vermedi')
+    }
+    if (!Array.isArray(body)) throw new Error('Hesap hizmeti yanıt vermedi')
+    return Object.freeze(body.map(device => AccountSessions.#device(device)))
+  }
+
+  static #text(value) { return typeof value === 'string' && value ? value : null }
+  // Keycloak sends seconds. The view gets milliseconds for Date.
+  static #time(value) { return Number.isFinite(value) && value > 0 ? value * 1000 : null }
+
+  static #device(device) {
+    const sessions = (Array.isArray(device?.sessions) ? device.sessions : []).map(session => Object.freeze({
+      browser: AccountSessions.#text(session?.browser),
+      ipAddress: AccountSessions.#text(session?.ipAddress),
+      started: AccountSessions.#time(session?.started),
+      lastAccess: AccountSessions.#time(session?.lastAccess),
+      expires: AccountSessions.#time(session?.expires),
+      current: session?.current === true,
+      apps: Object.freeze((Array.isArray(session?.clients) ? session.clients : [])
+        .map(app => AccountSessions.#text(app?.clientName) ?? AccountSessions.#text(app?.clientId))
+        .filter(Boolean)),
+    }))
+    const times = sessions.map(session => session.lastAccess).filter(time => time !== null)
+    return Object.freeze({
+      os: AccountSessions.#text(device?.os),
+      osVersion: AccountSessions.#text(device?.osVersion),
+      browser: AccountSessions.#text(device?.browser),
+      device: AccountSessions.#text(device?.device),
+      mobile: device?.mobile === true,
+      current: device?.current === true || sessions.some(session => session.current),
+      lastAccess: times.length ? Math.max(...times) : AccountSessions.#time(device?.lastAccess),
+      sessions: Object.freeze(sessions),
+    })
   }
 }
 
