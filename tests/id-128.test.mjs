@@ -140,12 +140,15 @@ test('ID-128-A Geçerli yedek izole sunucuda geri yüklenir ve örnek hesap yeni
   const before = await readFile(REALM_FILE, 'utf8')
   const run = await setup()
   try {
-    const result = await checkBackupFile(REALM_FILE, {server: run.server})
+    const {durationMs, ...result} = await checkBackupFile(REALM_FILE, {server: run.server})
     assert.deepEqual(result, {
       ok: true, realm: 'idpass-local', server: 'idpass-restore-kc',
       providers: ['microsoft', 'google', 'apple', 'facebook', 'linkedin', 'twitter', 'deneme', 'kurum-saml'],
       account: {status: 'page', sameUser: true},
+      members: 0,
+      revoked: {checked: 0, reopened: false},
     })
+    assert.ok(Number.isInteger(durationMs) && durationMs >= 0)
     // The server ran on its own network, listened only on this machine and imported only the backup copy.
     const commands = run.docker.calls.map(call => call.args)
     assert.deepEqual(commands[0], ['network', 'create', '--internal', 'idpass-restore-trial'])
@@ -208,7 +211,8 @@ test('ID-128-B Eksik sağlayıcı ayarı olan geri yükleme başarılı sayılma
 test('Sunucu bir sağlayıcıyı kaybederse geri yükleme başarılı sayılmaz ve giriş denenmez', async () => {
   const run = await setup({drop: ['apple']})
   try {
-    const result = await checkBackupFile(REALM_FILE, {server: run.server})
+    const {durationMs, ...result} = await checkBackupFile(REALM_FILE, {server: run.server})
+    assert.ok(Number.isInteger(durationMs) && durationMs >= 0)
     assert.deepEqual(result, {ok: false, reason: 'restore-incomplete', server: 'idpass-restore-kc', missing: ['identityProviders.apple']})
     assert.equal(run.keycloak.state.passwords.size, 0)
     assert.ok(!run.keycloak.state.log.some(line => line.includes('/login-actions/')))

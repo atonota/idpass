@@ -2,11 +2,12 @@ import {TrialResources} from './trial-resources.mjs'
 import {DockerRuntime} from './trial-runtime.mjs'
 import {ClusterNode, TrialBrowser, localClient} from './failover.mjs'
 export {DockerRuntime}
-import {randomBytes, randomUUID} from 'node:crypto'
+import {createCipheriv, createDecipheriv, randomBytes, randomUUID} from 'node:crypto'
 import {chmod, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {pathToFileURL} from 'node:url'
+import {performance} from 'node:perf_hooks'
 
 // Checks a realm backup by restoring it on an isolated Keycloak server and signing in a sample account.
 // The backup file itself is never changed. Live servers and live users are never touched.
@@ -23,6 +24,46 @@ const PROVIDER_SETTINGS = Object.freeze({
 })
 const SOCIAL_SETTINGS = Object.freeze(['clientId', 'clientSecret'])
 const BUILT_IN_FLOWS = new Set(['first broker login', 'browser'])
+
+// ID-P247: a sealed backup is the realm export encrypted with AES-256-GCM.
+// Layout: header, 12 byte nonce, 16 byte tag, then the encrypted JSON. The header is authenticated too.
+const SEALED = Buffer.from('idpass-backup/1\n')
+
+function backupKey(key) {
+  const bytes = Buffer.isBuffer(key) || key instanceof Uint8Array ? Buffer.from(key) : null
+  if (!bytes || bytes.length !== 32) throw new TypeError('Yedek anahtarı 32 bayt olmalı')
+  return bytes
+}
+
+// Encrypts a realm export. The key stays with the caller and never enters the file.
+export function sealBackup(realm, key) {
+  const nonce = randomBytes(12)
+  const cipher = createCipheriv('aes-256-gcm', backupKey(key), nonce)
+  cipher.setAAD(SEALED)
+  const data = Buffer.concat([cipher.update(JSON.stringify(realm), 'utf8'), cipher.final()])
+  return Buffer.concat([SEALED, nonce, cipher.getAuthTag(), data])
+}
+
+// Reads a backup in memory. A sealed backup needs its key. A plain realm export is read as it is.
+// A wrong key or a changed byte throws, so a damaged backup never counts as restored.
+export function openBackup(bytes, key) {
+  const buffer = Buffer.from(bytes)
+  if (!buffer.subarray(0, SEALED.length).equals(SEALED)) return JSON.parse(buffer.toString('utf8'))
+  const nonce = buffer.subarray(SEALED.length, SEALED.length + 12)
+  const tag = buffer.subarray(SEALED.length + 12, SEALED.length + 28)
+  const decipher = createDecipheriv('aes-256-gcm', backupKey(key), nonce)
+  decipher.setAAD(SEALED)
+  decipher.setAuthTag(tag)
+  const text = Buffer.concat([decipher.update(buffer.subarray(SEALED.length + 28)), decipher.final()]).toString('utf8')
+  return JSON.parse(text)
+}
+
+// People in the backup, without the service accounts that Keycloak makes for clients.
+function members(realm) {
+  return (Array.isArray(realm?.users) ? realm.users : [])
+    .map((user, index) => ({user, index}))
+    .filter(({user}) => filled(user?.username) && !filled(user?.serviceAccountClientId))
+}
 
 function filled(value) {
   return typeof value === 'string' ? value.trim() !== '' : value !== undefined && value !== null
@@ -90,6 +131,20 @@ export class BackupCheck {
         if (!filled(found.config?.[key])) lost.push(`identityProviders.${provider.alias}.config.${key}`)
       }
     }
+    // ID-P247: every person comes back with the same groups and the same access.
+    // Paths use the place in the backup, never the user name. A revoked account must stay revoked.
+    const users = new Map((restored?.users ?? []).map(user => [String(user.username).toLowerCase(), user]))
+    for (const {user, index} of members(backup)) {
+      const found = users.get(user.username.toLowerCase())
+      if (!found) {
+        lost.push(`users.${index}`)
+        continue
+      }
+      if ((user.enabled !== false) !== (found.enabled !== false)) lost.push(`users.${index}.enabled`)
+      const want = [...new Set(user.groups ?? [])].sort()
+      const got = [...new Set(found.groups ?? [])].sort()
+      if (want.join('\n') !== got.join('\n')) lost.push(`users.${index}.groups`)
+    }
     return lost
   }
 }
@@ -112,8 +167,9 @@ export class RestoreTrial {
   #server
   #browser
   #clientId
+  #now
 
-  constructor(server, browser, {clientId = localClient().clientId} = {}) {
+  constructor(server, browser, {clientId = localClient().clientId, now = () => performance.now()} = {}) {
     for (const step of ['restore', 'inspect', 'prepareAccount', 'remove']) {
       if (typeof server?.[step] !== 'function') throw new TypeError('Geçersiz deneme sunucusu')
     }
@@ -121,10 +177,14 @@ export class RestoreTrial {
     this.#server = server
     this.#browser = browser
     this.#clientId = clientId
+    this.#now = now
   }
 
   async run(backup) {
-    const fail = (reason, extra = {}) => Object.freeze({ok: false, reason, ...extra})
+    let started
+    // ID-P247: every result after the server starts carries the restore time in milliseconds.
+    const timed = () => started === undefined ? {} : {durationMs: Math.max(0, Math.round(this.#now() - started))}
+    const fail = (reason, extra = {}) => Object.freeze({ok: false, reason, ...extra, ...timed()})
 
     // ID-128-B: an incomplete backup never counts as restored. No server starts for it.
     const missing = BackupCheck.missing(backup, {clientId: this.#clientId})
@@ -133,13 +193,16 @@ export class RestoreTrial {
     if (activeServers.has(this.#server)) return fail('restore-busy')
     const sample = {id: randomUUID(), username: `restore-${randomBytes(4).toString('hex')}@example.test`}
     activeServers.add(this.#server)
+    const people = members(backup)
+    started = this.#now()
     try {
       // 1. Restore a copy of the backup on the isolated server.
       const node = await this.#server.restore(withSampleAccount(backup, sample))
       if (!(node instanceof ClusterNode)) return fail('restore-failed')
 
       // 2. The server must hold every client and provider of the backup.
-      const lost = BackupCheck.lost(backup, await this.#server.inspect(), {clientId: this.#clientId})
+      const restored = await this.#server.inspect({users: people.length > 0})
+      const lost = BackupCheck.lost(backup, restored, {clientId: this.#clientId})
       if (lost.length) return fail('restore-incomplete', {server: node.name, missing: Object.freeze(lost)})
 
       // ID-128-A: the sample account from the backup signs in again with the same user number.
@@ -148,12 +211,23 @@ export class RestoreTrial {
       const sameUser = signed.status === 'page' && signed.subject === sample.id
       const account = Object.freeze({status: signed.status, sameUser})
       if (!sameUser) return fail('sign-in', {server: node.name, account})
+
+      // ID-P247: a revoked account gets a valid fresh password and must still be turned away.
+      const revoked = people.filter(({user}) => user.enabled === false)
+      for (const {user} of revoked) {
+        const found = restored.users.find(item => String(item.username).toLowerCase() === user.username.toLowerCase())
+        const tried = await this.#browser(node).signIn(node, await this.#server.prepareAccount({id: found.id, username: user.username}))
+        if (tried.status === 'page') return fail('revoked-reopened', {server: node.name})
+      }
       return Object.freeze({
         ok: true,
         realm: backup.realm,
         server: node.name,
         providers: Object.freeze((backup.identityProviders ?? []).map(provider => provider.alias)),
         account,
+        members: people.length,
+        revoked: Object.freeze({checked: revoked.length, reopened: false}),
+        ...timed(),
       })
     } finally {
       try { await this.#server.remove() } finally { activeServers.delete(this.#server) }
@@ -268,13 +342,26 @@ export class LocalRestoreServer {
   }
 
   // What the restored server holds. Keycloak hides secret values but reports that they are set.
-  async inspect() {
+  // With `users`, it also lists every account with its access and group paths. This stays in memory.
+  async inspect({users = false} = {}) {
     const clients = await this.#request('/clients?max=1000')
     const providers = await this.#request('/identity-provider/instances')
-    return {
+    const result = {
       clients: clients.map(client => client.clientId),
       providers: providers.map(({alias, providerId, config}) => ({alias, providerId, config})),
     }
+    if (users) {
+      result.users = []
+      for (let first = 0; ; first += 100) {
+        const page = await this.#request(`/users?first=${first}&max=100&briefRepresentation=false`)
+        for (const {id, username, enabled} of page) {
+          const groups = await this.#request(`/users/${encodeURIComponent(id)}/groups?max=1000`)
+          result.users.push({id, username, enabled, groups: groups.map(group => group.path)})
+        }
+        if (page.length < 100) break
+      }
+    }
+    return result
   }
 
   // Gives the restored sample account a fresh password, held in memory only.
@@ -301,10 +388,11 @@ export class LocalRestoreServer {
 }
 
 // Reads a backup file and runs the restore check. Used by `node restore.mjs`.
-export async function checkBackupFile(file, {server, browser, client = localClient()} = {}) {
+// A sealed backup needs `key`. The decrypted backup stays in memory until the isolated copy.
+export async function checkBackupFile(file, {server, browser, client = localClient(), key} = {}) {
   let backup
   try {
-    backup = JSON.parse(await readFile(file, 'utf8'))
+    backup = openBackup(await readFile(file), key)
   } catch {
     return Object.freeze({ok: false, reason: 'backup-unreadable'})
   }
@@ -312,11 +400,14 @@ export async function checkBackupFile(file, {server, browser, client = localClie
   return trial.run(backup)
 }
 
-// node restore.mjs [backup.json] [image]: restores the backup on a local isolated server and prints the result.
+// node restore.mjs [backup] [image]: restores the backup on a local isolated server and prints the result.
+// A sealed backup reads its 32 byte key from the file named in IDPASS_BACKUP_KEY_FILE.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const file = process.argv[2] ?? new URL('./keycloak.json', import.meta.url)
+  const keyFile = process.env.IDPASS_BACKUP_KEY_FILE
+  const key = keyFile ? await readFile(keyFile) : undefined
   const server = new LocalRestoreServer(new DockerRuntime(), {image: process.argv[3] ?? 'idpass-keycloak:trial'})
-  const result = await checkBackupFile(file, {server})
+  const result = await checkBackupFile(file, {server, key})
   console.log(JSON.stringify(result))
   process.exitCode = result.ok ? 0 : 1
 }
