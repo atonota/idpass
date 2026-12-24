@@ -1,0 +1,200 @@
+{% extends "templates/web.html" %}
+
+{% block title %}{{ title | e }}{% endblock %}
+
+{% block style %}
+<style>
+  .idpass-disable {
+    --id-font: "Outfit", system-ui, sans-serif;
+    --id-text: #1c2430;
+    --id-muted: #4f5b6b;
+    --id-surface: #f4f6f9;
+    --id-accent: #a1261c;
+    --id-accent-text: #ffffff;
+    --id-error: #a1261c;
+    --id-field-line: #8a95a5;
+    --id-focus: #1f5fae;
+    --id-radius: 8px;
+    --id-gap: 16px;
+    --id-gap-small: 8px;
+    --id-touch: 44px;
+    --id-size-body: 16px;
+    --id-size-small: 14px;
+    --id-size-title: 24px;
+    font-family: var(--id-font);
+    font-size: var(--id-size-body);
+    color: var(--id-text);
+    max-width: 720px;
+    margin: 0 auto;
+    padding: var(--id-gap);
+  }
+  .idpass-disable h1 { font-size: var(--id-size-title); margin: 0 0 var(--id-gap-small); }
+  .idpass-disable h2 { font-size: var(--id-size-body); margin: var(--id-gap) 0 var(--id-gap-small); }
+  .idpass-disable form { display: grid; gap: var(--id-gap); background: var(--id-surface); border-radius: var(--id-radius); padding: var(--id-gap); }
+  .idpass-disable section { display: grid; gap: var(--id-gap-small); }
+  .idpass-disable ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--id-gap-small); }
+  .idpass-disable li { padding: var(--id-gap-small); border: 1px solid var(--id-field-line); border-radius: var(--id-radius); background: #ffffff; display: grid; gap: 4px; }
+  .idpass-disable li.id-closed { opacity: 0.75; background: var(--id-surface); }
+  .idpass-disable .id-choice { display: flex; align-items: center; gap: var(--id-gap-small); min-height: var(--id-touch); font-weight: 600; }
+  .idpass-disable .id-meta { display: flex; flex-wrap: wrap; gap: var(--id-gap); font-size: var(--id-size-small); color: var(--id-muted); }
+  .idpass-disable .id-number { font-family: ui-monospace, monospace; font-size: var(--id-size-small); overflow-wrap: anywhere; }
+  .idpass-disable .id-muted { color: var(--id-muted); font-size: var(--id-size-small); }
+  .idpass-disable button { --id-focus: var(--id-accent-text); font: inherit; min-height: var(--id-touch); padding: 0 var(--id-gap); border: 0; border-radius: var(--id-radius); background: var(--id-accent); color: var(--id-accent-text); justify-self: start; }
+  .idpass-disable button:disabled { opacity: 0.6; }
+  .idpass-disable .id-error { color: var(--id-error); margin: 0; }
+  .idpass-disable .id-error:empty { display: none; }
+  .idpass-disable :focus { outline: none; }
+  .idpass-disable[data-focus-mode="on"] :focus-visible { box-shadow: inset 0 -3px 0 var(--id-focus); }
+  @media (forced-colors: active) {
+    .idpass-disable[data-focus-mode="on"] :focus-visible { box-shadow: none; outline: 2px solid CanvasText; }
+  }
+</style>
+{% endblock %}
+
+{% block page_content %}
+<main class="idpass-disable" data-focus-mode="off">
+  <h1>{{ title | e }}</h1>
+  <p class="id-muted">Kapatılan istemci yeni oturum alamaz. Yalnız seçtiğiniz uygulama kapatılır.</p>
+
+  {% if organizations %}
+  {% if has_open_applications %}
+  <form id="idpass-disable-form" method="post" action="{{ disable_url | e }}" data-csrf="{{ csrf_token | e }}" data-list-url="{{ list_url | e }}">
+    {% for org in organizations %}
+    <section>
+      <h2>{{ org.organization | e }}</h2>
+      {% if org.applications %}
+      <ul>
+        {% for app in org.applications %}
+        {% if app.disabled %}
+        <li class="id-closed">
+          <div>{{ app.application_name | e }}</div>
+          <div class="id-meta">
+            <span>Ortam: {% if app.environment == "live" %}Canlı{% else %}Deneme{% endif %}</span>
+            <span>Durum: Kapalı</span>
+          </div>
+          <div class="id-muted">Uygulama numarası</div>
+          <div class="id-number">{{ app.client_id | e }}</div>
+        </li>
+        {% else %}
+        <li>
+          <label class="id-choice">
+            <input type="radio" name="client_id" value="{{ app.client_id | e }}" required>
+            <span>{{ app.application_name | e }}</span>
+          </label>
+          <div class="id-meta">
+            <span>Ortam: {% if app.environment == "live" %}Canlı{% else %}Deneme{% endif %}</span>
+            <span>Durum: Açık</span>
+          </div>
+          <div class="id-muted">Uygulama numarası</div>
+          <div class="id-number">{{ app.client_id | e }}</div>
+        </li>
+        {% endif %}
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="id-muted">Bu kurumda kayıtlı uygulama yok.</p>
+      {% endif %}
+    </section>
+    {% endfor %}
+    <p class="id-error" id="idpass-disable-error" role="alert"></p>
+    <button type="submit">Seçili uygulamayı kapat</button>
+  </form>
+  {% else %}
+  {% for org in organizations %}
+  <section>
+    <h2>{{ org.organization | e }}</h2>
+    {% if org.applications %}
+    <ul>
+      {% for app in org.applications %}
+      <li class="id-closed">
+        <div>{{ app.application_name | e }}</div>
+        <div class="id-meta">
+          <span>Ortam: {% if app.environment == "live" %}Canlı{% else %}Deneme{% endif %}</span>
+          <span>Durum: Kapalı</span>
+        </div>
+        <div class="id-muted">Uygulama numarası</div>
+        <div class="id-number">{{ app.client_id | e }}</div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="id-muted">Bu kurumda kayıtlı uygulama yok.</p>
+    {% endif %}
+  </section>
+  {% endfor %}
+  <p class="id-muted">Kapatılabilecek açık uygulama yok.</p>
+  {% endif %}
+  {% else %}
+  <p>Uygulama kapatma yetkiniz olan bir kurum yok.</p>
+  {% endif %}
+</main>
+{% endblock %}
+
+{% block script %}
+<script>
+(function () {
+  var root = document.querySelector(".idpass-disable");
+  if (!root) return;
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Tab") root.dataset.focusMode = "on";
+  });
+  document.addEventListener("pointerdown", function () { root.dataset.focusMode = "off"; });
+  document.addEventListener("touchstart", function () { root.dataset.focusMode = "off"; }, { passive: true });
+
+  var form = document.getElementById("idpass-disable-form");
+  if (!form) return;
+  var errorBox = document.getElementById("idpass-disable-error");
+
+  function serverMessage(data) {
+    try {
+      var list = JSON.parse((data && data._server_messages) || "[]");
+      if (list.length) return JSON.parse(list[0]).message || "";
+    } catch (ignored) {}
+    return "";
+  }
+
+  form.addEventListener("submit", function (event) {
+    event.preventDefault();
+    var selected = form.querySelector('input[name="client_id"]:checked');
+    var clientId = selected ? selected.value : "";
+    var csrf = form.dataset.csrf || "";
+    errorBox.textContent = "";
+    if (!/^idpass-[0-9a-f]{32}$/.test(clientId)) {
+      errorBox.textContent = "Kapatılacak uygulamayı seçin.";
+      return;
+    }
+    if (!csrf) {
+      errorBox.textContent = "İstek doğrulanamadı. Sayfayı yenileyin.";
+      return;
+    }
+    var button = form.querySelector("button[type=submit]");
+    button.disabled = true;
+    fetch(form.action, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Accept": "application/json", "X-Frappe-CSRF-Token": csrf },
+      body: new URLSearchParams({ client_id: clientId })
+    }).then(function (response) {
+      return response.json().catch(function () { return {}; }).then(function (data) {
+        if (response.ok && data && data.message && data.message.client_id === clientId && data.message.disabled === true) {
+          var listUrl = form.dataset.listUrl;
+          var done = function () { window.location.reload(); };
+          if (listUrl) {
+            fetch(listUrl, { method: "GET", credentials: "same-origin", headers: { "Accept": "application/json" } })
+              .then(done, done);
+          } else {
+            done();
+          }
+          return;
+        }
+        errorBox.textContent = serverMessage(data) || "Uygulama kapatılamadı. Yeniden deneyebilirsiniz.";
+        button.disabled = false;
+      });
+    }).catch(function () {
+      errorBox.textContent = "Uygulama kapatılamadı. Yeniden deneyebilirsiniz.";
+      button.disabled = false;
+    });
+  });
+})();
+</script>
+{% endblock %}
