@@ -6,8 +6,9 @@ export const TWITTER = 'twitter'
 
 // The Keycloak identity provider record for X (Twitter).
 // trustEmail stays false: X often sends no address, and a sent address is not proof of ownership.
-// The shared first broker login flow only creates a new account when the address is unique.
-// It never links an existing account by email.
+// X's own first broker login flow asks for the address only when X shares none.
+// The address then waits for Keycloak's separate email verification.
+// The flow only creates a new account when the address is unique. It never links an existing account by email.
 export function twitterProvider({enabled = true, clientId = '${IDPASS_TWITTER_CLIENT_ID}'} = {}) {
   if (typeof enabled !== 'boolean') throw new TypeError('Geçersiz sağlayıcı durumu')
   if (typeof clientId !== 'string' || !clientId) throw new TypeError('Geçersiz istemci kimliği')
@@ -20,7 +21,7 @@ export function twitterProvider({enabled = true, clientId = '${IDPASS_TWITTER_CL
     storeToken: false,
     linkOnly: false,
     hideOnLogin: false,
-    firstBrokerLoginFlowAlias: 'idpass first broker login',
+    firstBrokerLoginFlowAlias: 'idpass twitter first broker login',
     config: Object.freeze({
       clientId,
       clientSecret: '${vault.idpass_twitter_client_secret}',
