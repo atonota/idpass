@@ -220,3 +220,17 @@ test('Üçte bir hata oranı yuvarlamayla onay sınırına düşmez', async () =
   assert.equal(result.passed, false)
   assert.ok(result.reasons.includes('error-rate'))
 })
+
+test('Başlatma hızı yuvarlanarak alt sınırı geçmiş görünmez', async () => {
+  const clock = new Clock()
+  const timings = new LoginTimings({target: 500})
+  const trial = new LoginLoadTrial({version, environment: 'test', traffic: {perSecond: 2, seconds: 1},
+    limits: {minPerSecond: 2, maxErrorRate: 0, p95Ms: 500}, timings,
+    clock: {now: clock.now, setTimeout: (fn, ms) => clock.setTimeout(fn, ms + 0.125)}})
+  const result = await clock.drive(trial.run((_, entry) => entry.record('success', 25)))
+  assert.equal(result.observed.success, 2)
+  assert.ok(result.observed.perSecond < 2)
+  assert.equal(Number(result.observed.perSecond.toFixed(3)), 2)
+  assert.deepEqual(result.reasons, ['rate'])
+  assert.equal(result.passed, false)
+})
