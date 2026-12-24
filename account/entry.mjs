@@ -157,6 +157,138 @@ export class MemoryEntryTransactions {
   }
 }
 
+// Shared stores for several servers that answer the same account address.
+// client is a Redis client with set(key, value, {PX} or {XX, KEEPTTL}), get(key), getDel(key) and del(key), like node-redis 4.
+// Values are JSON text and every key expires by itself (PX). Cookies are kept only as SHA-256 hashes.
+function redisClient(client) {
+  for (const name of ['set', 'get', 'getDel', 'del']) {
+    if (!client || typeof client[name] !== 'function') throw new TypeError('Geçersiz ortak depo bağlantısı')
+  }
+  return client
+}
+
+function prefixOf(value) {
+  if (typeof value !== 'string' || !/^[A-Za-z0-9:._-]{1,64}$/.test(value)) throw new TypeError('Geçersiz ortak depo öneki')
+  return value
+}
+
+function parsed(raw) {
+  if (typeof raw !== 'string') return null
+  try {
+    const value = JSON.parse(raw)
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : null
+  } catch {
+    return null
+  }
+}
+
+// Browser sessions shared by several servers. A session issued on server A resolves on server B.
+// issue(), resolve(), bind() and end() are async. idOf() and access() read the handle of this request only.
+export class SharedBrowserSessions {
+  #client
+  #prefix
+  #handles = new WeakMap()
+  #now
+  #ttl
+
+  constructor({client, prefix = 'idpass:account:session:', now = () => Date.now(), ttlMs = DEFAULT_SESSION_TTL_MS} = {}) {
+    this.#client = redisClient(client)
+    this.#prefix = prefixOf(prefix)
+    if (typeof now !== 'function') throw new TypeError('Geçersiz saat kaynağı')
+    if (!Number.isSafeInteger(ttlMs) || ttlMs < 1) throw new TypeError('Geçersiz oturum süresi')
+    this.#now = now
+    this.#ttl = ttlMs
+  }
+
+  #handle(key, id, expires, grant) {
+    const session = Object.freeze(Object.create(null))
+    this.#handles.set(session, {key, id, expires, grant, ended: false})
+    return session
+  }
+
+  async issue() {
+    const cookie = random()
+    const key = this.#prefix + createHash('sha256').update(cookie).digest('base64url')
+    const id = random()
+    const expires = this.#now() + this.#ttl
+    await this.#client.set(key, JSON.stringify({id, expires}), {PX: this.#ttl})
+    return Object.freeze({cookie, session: this.#handle(key, id, expires, null)})
+  }
+
+  async resolve(cookie) {
+    if (typeof cookie !== 'string' || !STATE.test(cookie)) return null
+    const key = this.#prefix + createHash('sha256').update(cookie).digest('base64url')
+    let item
+    try { item = parsed(await this.#client.get(key)) } catch { return null }
+    if (!item || typeof item.id !== 'string' || !STATE.test(item.id) || !Number.isSafeInteger(item.expires) ||
+        !(item.expires > this.#now())) return null
+    const g = item.grant
+    const grant = g && typeof g.token === 'string' && typeof g.subject === 'string' && Number.isSafeInteger(g.expires)
+      ? Object.freeze({token: g.token, subject: g.subject, expires: g.expires}) : null
+    return this.#handle(key, item.id, item.expires, grant)
+  }
+
+  idOf(session) {
+    if (!session || typeof session !== 'object') return null
+    const item = this.#handles.get(session)
+    if (!item || item.ended || !(item.expires > this.#now())) return null
+    return item.id
+  }
+
+  // Server only. The grant goes to the shared store, never into a page or a cookie.
+  async bind(session, grant) {
+    if (!this.idOf(session)) throw fail()
+    const item = this.#handles.get(session)
+    const saved = Object.freeze({token: grant.token, subject: grant.subject, expires: grant.expires})
+    // A callback cannot recreate a revoked session or extend its original lifetime.
+    const result = await this.#client.set(item.key,
+      JSON.stringify({id: item.id, expires: item.expires, grant: saved}), {XX: true, KEEPTTL: true})
+    if (result !== 'OK') throw fail()
+    item.grant = saved
+  }
+
+  access(session) {
+    const grant = this.idOf(session) && this.#handles.get(session).grant
+    return grant && grant.expires > this.#now() ? grant : null
+  }
+
+  // Ends the session on every server, for example at sign-out.
+  async end(session) {
+    const item = session && typeof session === 'object' ? this.#handles.get(session) : undefined
+    if (!item) return
+    item.ended = true
+    await this.#client.del(item.key)
+  }
+}
+
+// Waiting sign-ins shared by several servers. take() uses GETDEL, so the read and the delete are one atomic step.
+// Two answers for the same key on two servers cannot both win.
+export class SharedEntryTransactions {
+  #client
+  #prefix
+  #now
+  #ttl
+
+  constructor({client, prefix = 'idpass:account:entry:', now = () => Date.now(), ttlMs = DEFAULT_TTL_MS} = {}) {
+    this.#client = redisClient(client)
+    this.#prefix = prefixOf(prefix)
+    if (typeof now !== 'function') throw new TypeError('Geçersiz saat kaynağı')
+    if (!Number.isSafeInteger(ttlMs) || ttlMs < 1) throw new TypeError('Geçersiz bekleme süresi')
+    this.#now = now
+    this.#ttl = ttlMs
+  }
+
+  async put(key, record) {
+    await this.#client.set(this.#prefix + key, JSON.stringify(record), {PX: this.#ttl})
+  }
+
+  async take(key) {
+    const record = parsed(await this.#client.getDel(this.#prefix + key))
+    if (!record || !(record.expires > this.#now())) return null
+    return Object.freeze(record)
+  }
+}
+
 // tokens.exchange({code, codeVerifier, clientId, redirectUri, signal}) asks Keycloak for this client's tokens.
 // verifyIdToken(idToken, {nonce}) checks the Keycloak signature and returns {issuer, subject}.
 // IdentityTokenVerifier#verify from keys.mjs fits this shape.
@@ -537,7 +669,7 @@ export class AccountCenter {
     })
   }
 
-  #sessionFrom(request) {
+  async #sessionFrom(request) {
     const raw = request.headers.get('cookie')
     if (typeof raw !== 'string' || raw === '') return null
     const found = []
@@ -547,7 +679,7 @@ export class AccountCenter {
       if (part.slice(0, at).trim() === this.#cookieName) found.push(part.slice(at + 1).trim())
     }
     if (found.length !== 1) return null
-    return this.#sessions.resolve(found[0])
+    return await this.#sessions.resolve(found[0])
   }
 
   #cookieHeader(cookie) {
@@ -555,7 +687,7 @@ export class AccountCenter {
   }
 
   async #verifiedGrant(session) {
-    const grant = session ? this.#sessions.access(session) : null
+    const grant = session ? await this.#sessions.access(session) : null
     if (!grant || typeof grant.token !== 'string' || !(grant.expires > this.#now())) return null
     try {
       const claims = await this.#verifyAccess(grant.token)
@@ -611,11 +743,11 @@ export class AccountCenter {
 
     if (url.pathname === '/') {
       if (url.search !== '') return this.#deny(request, 403)
-      const existing = this.#sessionFrom(request)
+      const existing = await this.#sessionFrom(request)
       if (await this.#verifiedGrant(existing)) {
         return new Response(null, {status: 303, headers: {...BASE_HEADERS, Location: this.#origin + '/security'}})
       }
-      const issued = this.#sessions.issue()
+      const issued = await this.#sessions.issue()
       const started = await this.#entry.start(issued.session)
       return new Response(null, {
         status: 303,
@@ -624,7 +756,7 @@ export class AccountCenter {
     }
 
     if (url.pathname === this.#callbackPath) {
-      const session = this.#sessionFrom(request)
+      const session = await this.#sessionFrom(request)
       try {
         await this.#entry.complete({url: request.url, session, signal: request.signal})
       } catch {
@@ -635,7 +767,7 @@ export class AccountCenter {
 
     if (url.pathname === '/security') {
       if (url.search !== '') return this.#deny(request, 403)
-      const session = this.#sessionFrom(request)
+      const session = await this.#sessionFrom(request)
       const grant = await this.#verifiedGrant(session)
       if (!grant) return this.#deny(request, 403)
       let view
