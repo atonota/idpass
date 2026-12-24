@@ -11,6 +11,7 @@ import {KeycloakAccount, SignInMethods} from '@atonota/idpass/account'
 export const ACCOUNT_PATH = '/account'
 
 const NAMES = {google: 'Google', github: 'GitHub', microsoft: 'Microsoft', apple: 'Apple'}
+const PROVIDERS = Object.keys(NAMES)
 const SIGN_IN = 'Sosyal hesap bağlamak için önce giriş yapın.'
 const FAILED = 'İşlem tamamlanamadı. Biraz sonra yeniden deneyin.'
 const LAST_PATH = 'Bu sizin tek giriş yolunuz. Kaldırmak için önce başka bir giriş yolu bağlayın.'
@@ -34,10 +35,10 @@ export function mountLinkPage(Keycloak, {
 
   const adapter = new Keycloak({url, realm, clientId})
   // location and history let idpass remove code and kc_action from the address after the return.
-  const auth = new Idpass(adapter, {returnTo, location: window.location, history: window.history})
+  const auth = new Idpass(adapter, {returnTo, providers: PROVIDERS, location: window.location, history: window.history})
   const account = new KeycloakAccount(adapter, {fetch})
   const methods = new SignInMethods(auth, account, {returnTo})
-  const name = alias => NAMES[alias] ?? alias
+  const name = alias => PROVIDERS.includes(alias) ? NAMES[alias] : alias
 
   function button(text, action) {
     const element = document.createElement('button')
@@ -73,42 +74,57 @@ export function mountLinkPage(Keycloak, {
     status.textContent = text
   }
 
-  async function refresh(state = methods.state) {
+  auth.subscribe(state => {
+    if (!state.authenticated) signedOut()
+  })
+
+  async function refresh(ticket) {
     const linkable = await account.linkableProviders()
-    render(state.methods, linkable)
+    if (!auth.isCurrent(ticket)) return
+    render(methods.state.methods, linkable.filter(alias => PROVIDERS.includes(alias)))
   }
 
   async function link(alias) {
+    const ticket = auth.ticket()
+    if (ticket === undefined || !PROVIDERS.includes(alias)) return
     try {
       const state = await methods.link(alias)
+      if (!auth.isCurrent(ticket)) return
       if (state.status === 'redirecting') {
         status.textContent = opening(name(alias))
         return
       }
-      await refresh()
+      await refresh(ticket)
     } catch {
-      status.textContent = FAILED
+      if (auth.isCurrent(ticket)) status.textContent = FAILED
     }
   }
 
   async function unlink(alias) {
+    const ticket = auth.ticket()
+    if (ticket === undefined) return
     try {
       await methods.unlink(alias)
+      if (!auth.isCurrent(ticket)) return
       status.textContent = ''
-      await refresh()
+      await refresh(ticket)
     } catch (error) {
+      if (!auth.isCurrent(ticket)) return
       status.textContent = error?.code === 'LAST_SIGN_IN_METHOD' ? LAST_PATH : FAILED
     }
   }
 
   async function show() {
     await auth.start()
-    if (!auth.state.authenticated) return signedOut()
+    const ticket = auth.ticket()
+    if (ticket === undefined) return signedOut()
     // Only the return from Keycloak carries a link result. Other visits just list the methods.
     const result = await methods.linkResult()
+    if (!auth.isCurrent(ticket)) return
     if (!result) await methods.load()
+    if (!auth.isCurrent(ticket)) return
     status.textContent = result ? RESULTS[result.status](name(result.provider)) : ''
-    await refresh()
+    await refresh(ticket)
   }
 
   const ready = show().catch(() => signedOut(FAILED))

@@ -90,7 +90,7 @@ class TestKeycloak {
         userCredentialMetadatas: user.password ? [{credential: {id: 'pw'}}] : []}])
     }
     if (method === 'GET' && path === '/linked-accounts') {
-      return Response.json([['google', 'Google'], ['github', 'GitHub']].map(([alias, displayName]) => {
+      return Response.json([['google', 'Google'], ['github', 'GitHub'], ['unknown', 'Unknown']].map(([alias, displayName]) => {
         const link = user.links.get(alias)
         return {providerAlias: alias, displayName, connected: Boolean(link), ...(link ? {linkInfo: {userId: link}} : {})}
       }))
@@ -114,7 +114,8 @@ function element(tag = 'div') {
 }
 
 // One browser tab. keycloak-js is replaced by a test provider that reads the address like the real one.
-function tab(keycloak, href) {
+function tab(keycloak, href, provider) {
+  let adapter
   const ids = {status: element('p'), methods: element('ul'), 'link-options': element('div'), 'sign-in': element('div')}
   const location = {url: new URL(href), get href() { return this.url.href }, get pathname() { return this.url.pathname }}
   const window = {
@@ -123,7 +124,7 @@ function tab(keycloak, href) {
     document: {getElementById: id => ids[id], createElement: tag => element(tag)},
   }
   class Provider {
-    constructor(config) { Object.assign(this, {authServerUrl: config.url, realm: config.realm, clientId: config.clientId}) }
+    constructor(config) { adapter = this; Object.assign(this, {authServerUrl: config.url, realm: config.realm, clientId: config.clientId}) }
     async init() {
       const params = new URLSearchParams(location.url.hash.slice(1))
       const session = params.has('code') ? keycloak.redeem(params.get('code')) : null
@@ -131,18 +132,18 @@ function tab(keycloak, href) {
         this.authenticated = true
         this.token = session.token
         this.tokenParsed = {iss: `${url}/realms/${realm}`, sub: session.subject, azp: clientId,
-          exp: Math.floor(Date.now() / 1000) + 300, email_verified: true}
+          exp: Math.floor(Date.now() / 1000) + 300, email_verified: true, identity_provider: provider}
       }
       if (params.has('kc_action_status')) this.onActionUpdate?.(params.get('kc_action_status'), params.get('kc_action'))
       return Boolean(session)
     }
     async updateToken() { return false }
     // The real adapter leaves the page here. Nothing comes back to this document.
-    async login(options = {}) { keycloak.logins.push({...options, token: this.token}) }
+    async login(options = {}) { keycloak.logins.push({...options, token: this.token}); await keycloak.pendingLogin }
     clearToken() { this.authenticated = false; this.token = undefined; this.tokenParsed = undefined }
   }
   const page = mountLinkPage(Provider, {url, realm, clientId, returnTo, window, fetch: keycloak.fetch})
-  return {...ids, location, page}
+  return {...ids, location, page, logout: () => adapter.onAuthLogout()}
 }
 
 const settle = async () => { for (let i = 0; i < 50; i++) await new Promise(resolve => setImmediate(resolve)) }
@@ -221,4 +222,55 @@ test('ID-P260-D reddedilen bağlantı ve aynı e-posta hesapları birleştirmez,
   await press(cancelled.methods, 'Kaldır')
   assert.match(cancelled.status.textContent, /tek giriş yolunuz/)
   assert.equal(ayse.links.get('google'), 'google-a')
+})
+
+test('ID-P260 uygulama Google girişini kabul eder ve bilinmeyen sağlayıcıyı reddeder', async () => {
+  const keycloak = new TestKeycloak()
+  keycloak.addUser('owner', {links: {google: 'google-a'}})
+  for (const provider of ['google', 'unknown']) {
+    const view = tab(keycloak, keycloak.answer({redirectUri: returnTo}, {user: 'owner'}), provider)
+    await view.page.ready
+    assert.equal(view.page.auth.state.authenticated, provider === 'google')
+    assert.deepEqual(labels(view['link-options']), provider === 'google' ? ['GitHub bağla'] : [])
+  }
+})
+
+test('ID-P260 bağlama sürerken çıkış yapan kişinin bilgileri geri gelmez', async () => {
+  const keycloak = new TestKeycloak()
+  keycloak.addUser('owner', {password: true})
+  const view = await signIn(keycloak, 'owner')
+  const pending = Promise.withResolvers()
+  keycloak.pendingLogin = pending.promise
+  await press(view['link-options'], 'Google bağla')
+  assert.equal(keycloak.logins.at(-1).action, 'idp_link:google')
+  view.logout()
+  pending.resolve()
+  await settle()
+  assert.equal(view.page.methods.state.status, 'idle')
+  assert.deepEqual(view.page.methods.state.methods, [])
+  assert.deepEqual(labels(view.methods), [])
+  assert.deepEqual(labels(view['link-options']), [])
+  assert.match(view.status.textContent, /önce giriş yapın/)
+})
+
+test('ID-P260 çıkıştan sonra sağlayıcı listesi ekrana geri dönmez', async () => {
+  const keycloak = new TestKeycloak()
+  keycloak.addUser('owner', {password: true})
+  const pending = Promise.withResolvers()
+  const fetch = keycloak.fetch
+  let requests = 0
+  keycloak.fetch = async (...args) => {
+    const response = await fetch(...args)
+    if (args[0].endsWith('/linked-accounts') && ++requests === 2) await pending.promise
+    return response
+  }
+  const view = tab(keycloak, keycloak.answer({redirectUri: returnTo}, {user: 'owner'}))
+  await settle()
+  assert.equal(requests, 2)
+  view.logout()
+  pending.resolve()
+  await view.page.ready
+  assert.deepEqual(labels(view.methods), [])
+  assert.deepEqual(labels(view['link-options']), [])
+  assert.equal(view['sign-in'].hidden, false)
 })

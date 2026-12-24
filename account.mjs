@@ -255,6 +255,7 @@ export class SignInMethods {
       this.#publish('linking')
       try {
         const {ticket, methods} = await this.#fresh()
+        if (!this.#auth.isCurrent(ticket)) throw new Error('Oturum değişti')
         if (methods.some(method => method.kind === 'link' && method.id === alias)) {
           this.#publish('ready', methods)
           return this.#state
@@ -268,6 +269,7 @@ export class SignInMethods {
         const action = 'idp_link:' + alias
         const before = this.#auth.lastAction
         await this.#account.link(alias, {redirectUri: this.#returnTo})
+        if (!this.#auth.isCurrent(ticket)) throw new Error('Oturum değişti')
         const result = this.#auth.lastAction
         // A browser adapter leaves the page and reports nothing here. linkResult() reads the return.
         if (result === before) {
