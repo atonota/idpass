@@ -22,5 +22,9 @@ class IdpassAddonSubscription(Document):
             frappe.throw("Kurum bulunamadı.")
         rows = frappe.get_all(self.doctype, filters={"organization": self.organization},
                               fields=["addon", "period_end"])
-        if any(row.addon == self.addon or row.period_end != self.period_end for row in rows):
+        now = datetime.now(UTC)
+        if end <= now:
+            frappe.throw("Dönem sonu geçmiş olamaz.")
+        active = (row for row in rows if datetime.fromisoformat(row.period_end) > now)
+        if any(row.addon == self.addon or row.period_end != self.period_end for row in active):
             frappe.throw("Bu ek hizmet zaten kayıtlı veya dönem sonu farklı.")

@@ -220,6 +220,7 @@ class FrappeSubscriptions:
             return None
         addons = {}
         end = None
+        now = datetime.now(UTC)
         for name in sorted(names):
             row = get(SUBSCRIPTION_DOCTYPE, name,
                       ["organization", "addon", "monthly", "period_end", "cancel_at"],
@@ -228,6 +229,8 @@ class FrappeSubscriptions:
                 raise ValueError("organization")
             addon = row["addon"]
             period = _moment(datetime.fromisoformat(row["period_end"]))
+            if period <= now:
+                continue
             if addon in addons or (end is not None and end != period):
                 raise ValueError("ambiguous subscription")
             end = period
@@ -236,6 +239,8 @@ class FrappeSubscriptions:
                 raise ValueError("cancel_at")
             addons[addon] = {"monthly": row["monthly"], "cancel_at": cancelled}
             self._names[organization, addon] = name
+        if end is None:
+            return None
         return {"organization": organization, "period_end": end, "addons": addons}
 
     def schedule_cancel(self, organization, addon, cancel_at):

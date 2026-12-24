@@ -9,19 +9,19 @@
   <p>{{ _("İptal ettiğiniz ek hizmet dönem sonuna kadar açık kalır.") }}</p>
 
   {% if cancelled %}
-  <p role="status">{{ _("İptal kaydedildi. Ek hizmet {0} tarihinde kapanır.").format(frappe.format_datetime(cancelled.cancel_at, "d MMMM y HH:mm")) }}</p>
+  <p role="status">{{ _("İptal kaydedildi. Ek hizmet {0} tarihinde kapanır.").format(frappe.utils.format_datetime(cancelled.cancel_at, "d MMMM y HH:mm")) }}</p>
   {% endif %}
 
   {% if not cancel.addons %}
   <p>{{ _("İptal edilecek ek hizmet bulunamadı.") }}</p>
   {% else %}
-  <p>{{ _("Dönem sonu") }} <time datetime="{{ period_end | e }}">{{ frappe.format_datetime(cancel.period_end, "d MMMM y HH:mm") }}</time></p>
+  <p>{{ _("Dönem sonu") }} <time datetime="{{ period_end | e }}">{{ frappe.utils.format_datetime(cancel.period_end, "d MMMM y HH:mm") }}</time></p>
   <ul>
     {% for item in cancel.addons %}
     <li>
       <h2>{{ item.name }}</h2>
       {% if item.cancel_at %}
-      <p>{{ _("Bu ek hizmet {0} tarihinde kapanır.").format(frappe.format_datetime(item.cancel_at, "d MMMM y HH:mm")) }}</p>
+      <p>{{ _("Bu ek hizmet {0} tarihinde kapanır.").format(frappe.utils.format_datetime(item.cancel_at, "d MMMM y HH:mm")) }}</p>
       {% elif item.can_cancel %}
       <form method="post" action="/idpass-cancel">
         <input type="hidden" name="csrf_token" value="{{ csrf_token | e }}">

@@ -214,6 +214,24 @@ class FrappeWiring(unittest.TestCase):
         self.assertEqual(context.cancel["addons"], [])
         self.assertEqual(context.csrf_token, "deneme-csrf")
 
+    def test_expired_row_does_not_hide_new_term_and_template_formats_dates(self):
+        import jinja2
+        f = self.fake(OWNER, "GET", {})
+        item = {"organization": ACCOUNT, "addon": "branding", "monthly": 400,
+                "period_end": "2099-01-01T00:00:00+00:00", "cancel_at": ""}
+        f.rows.update(old={**item, "period_end": "2000-01-01T00:00:00+00:00"}, current=item)
+        context = page.get_context(SimpleNamespace(), f)
+        self.assertEqual(context.cancel["next_total"], 400)
+        env = jinja2.Environment(loader=jinja2.DictLoader({
+            "templates/web.html": "{% block page_content %}{% endblock %}",
+            "index.html": (ROOT / "index.html").read_text(),
+        }))
+        f.utils = SimpleNamespace(format_datetime=lambda value, fmt: str(value.year))
+        html = env.get_template("index.html").render(**vars(context), frappe=f, _=str)
+        self.assertIn("2099", html)
+        self.assertNotIn("2000", html)
+
+
     def test_owner_cancels_existing_addon_once_and_only_for_the_displayed_period(self):
         end = datetime(2099, 1, 1, tzinfo=UTC)
         form = {"organization": ACCOUNT, "addon": "branding", "period_end": end.isoformat()}
