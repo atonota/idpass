@@ -58,6 +58,8 @@ export class TrialBrowser {
   #realm
   #client
   #form = null
+  #idToken = null
+  #settings
 
   constructor({origin, realm, clientId, redirectUri, fetch = globalThis.fetch}) {
     const public_ = new URL(origin)
@@ -69,6 +71,15 @@ export class TrialBrowser {
     this.#realm = realm
     this.#client = {id: clientId, redirectUri: new URL(redirectUri).href}
     this.#fetch = fetch
+    this.#settings = {origin, realm, clientId, redirectUri, fetch}
+  }
+
+  // A second browser with a copy of this cookie store. It lets the trial keep the cookie of a
+  // session it then closes, so the check reaches the server even after the browser drops it.
+  copy() {
+    const twin = new TrialBrowser(this.#settings)
+    for (const [name, value] of this.#cookies) twin.#cookies.set(name, value)
+    return twin
   }
 
   // True while the browser still carries a Keycloak sign-in cookie.
@@ -155,12 +166,15 @@ export class TrialBrowser {
       await response.body?.cancel?.()
       return Object.freeze({status: 'error', node: node.name, code: response.status})
     }
-    const claims = decodePayload((await response.json()).id_token)
+    const tokens = await response.json()
+    const claims = decodePayload(tokens.id_token)
     const audience = [claims?.aud].flat()
     if (!claims || claims.iss !== this.#issuer() || !audience.includes(this.#client.id) ||
         claims.nonce !== pkce.nonce || typeof claims.sub !== 'string') {
       return Object.freeze({status: 'error', node: node.name, code: 'token'})
     }
+    // Kept in memory only, as the hint for a later sign-out.
+    this.#idToken = tokens.id_token
     return Object.freeze({status: 'page', node: node.name, subject: claims.sub})
   }
 
@@ -189,6 +203,28 @@ export class TrialBrowser {
     const result = await this.#follow(node, response, pkce)
     return result.status === 'login' ? Object.freeze({status: 'rejected', node: node.name}) : result
   }
+
+  // Ends the Keycloak session on the chosen node, as the application's sign-out button does.
+  // Keycloak 26 skips its confirmation page when the request carries the ID token as a hint.
+  async signOut(node) {
+    if (!this.#idToken) return Object.freeze({status: 'error', node: node.name, code: 'no-session'})
+    const query = new URLSearchParams({
+      client_id: this.#client.id, id_token_hint: this.#idToken, post_logout_redirect_uri: this.#client.redirectUri,
+    })
+    let response = await this.#send(node, `${this.#issuer()}/protocol/openid-connect/logout?${query}`)
+    for (let hops = 0; hops <= MAX_REDIRECTS; hops++) {
+      const location = response.status >= 300 && response.status < 400 ? response.headers.get('location') : null
+      await response.body?.cancel?.()
+      if (!location) return Object.freeze({status: 'error', node: node.name, code: response.status})
+      const next = new URL(location, this.#origin)
+      if (next.href.startsWith(this.#client.redirectUri)) {
+        this.#idToken = null
+        return Object.freeze({status: this.signedIn ? 'error' : 'signed-out', node: node.name, ...(this.signedIn ? {code: 'cookie-kept'} : {})})
+      }
+      response = await this.#send(node, next.href)
+    }
+    return Object.freeze({status: 'error', node: node.name, code: 'redirect-loop'})
+  }
 }
 
 // The failover check itself. `cluster` gives the nodes and stops one of them.
@@ -196,19 +232,49 @@ export class TrialBrowser {
 export class SessionFailoverTrial {
   #cluster
   #browser
+  #now
+  #sleep
+  #retryMs
+  #maxLossMs
 
-  constructor(cluster, browser) {
+  // `retryMs` is the wait between tries on the ready node. `maxLossMs` is the longest loss the trial waits for.
+  constructor(cluster, browser, {
+    now = () => performance.now(), sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
+    retryMs = 1000, maxLossMs = 60_000,
+  } = {}) {
     if (!cluster || !Array.isArray(cluster.nodes) || cluster.nodes.length < 2 ||
         cluster.nodes.some(node => !(node instanceof ClusterNode)) || typeof cluster.stop !== 'function') {
       throw new TypeError('Deneme için en az iki sunucu gerekir')
     }
     if (new Set(cluster.nodes.map(node => node.name)).size !== cluster.nodes.length) throw new TypeError('Sunucu adları ayrı olmalıdır')
     if (typeof browser !== 'function') throw new TypeError('Geçersiz tarayıcı')
+    if (!(retryMs > 0) || !(maxLossMs >= retryMs)) throw new TypeError('Geçersiz bekleme süresi')
     this.#cluster = cluster
     this.#browser = browser
+    this.#now = now
+    this.#sleep = sleep
+    this.#retryMs = retryMs
+    this.#maxLossMs = maxLossMs
   }
 
-  async run(credentials, {home = this.#cluster.nodes[0].name} = {}) {
+  // Opens the protected page on the ready node until it answers. A network error or a 5xx answer
+  // counts as loss and is tried again. A sign-in form is an answer: the session is gone.
+  async #reach(browser, node, since) {
+    let attempts = 0
+    for (;;) {
+      attempts++
+      const opened = await browser.openProtected(node).catch(() => null)
+      const answered = opened && !(opened.status === 'error' && typeof opened.code === 'number' && opened.code >= 500)
+      const lossMs = Math.round(this.#now() - since)
+      if (answered) return {opened, lossMs, attempts}
+      if (lossMs + this.#retryMs > this.#maxLossMs) return {opened: null, lossMs: this.#maxLossMs, attempts}
+      await this.#sleep(this.#retryMs)
+    }
+  }
+
+  // `checkClosed` also signs a second browser in and out before the loss.
+  // That closed session must not come back on the ready node.
+  async run(credentials, {home = this.#cluster.nodes[0].name, checkClosed = false} = {}) {
     const fail = (reason, extra = {}) => Object.freeze({ok: false, reason, ...extra})
     const origin = this.#cluster.nodes.find(node => node.name === home)
     if (!origin) return fail('home-unknown')
@@ -219,13 +285,30 @@ export class SessionFailoverTrial {
     const signed = await returning.signIn(origin, credentials)
     if (signed.status !== 'page') return fail('sign-in', {home: origin.name, signIn: signed.status})
 
-    // 2. Only the home node goes away.
+    let leaving = null
+    if (checkClosed) {
+      leaving = this.#browser()
+      const opened = await leaving.signIn(origin, credentials)
+      if (opened.status !== 'page') return fail('sign-in', {home: origin.name, signIn: opened.status})
+      const old = leaving.copy()
+      const closed = await leaving.signOut(origin)
+      if (closed.status !== 'signed-out') return fail('sign-out', {home: origin.name, signOut: closed.code})
+      // The old cookie must not reopen the closed session either.
+      leaving = old
+    }
+
+    // 2. Only the home node goes away. The loss is counted from the stop request.
+    const since = this.#now()
     await this.#cluster.stop(origin.name)
     const probe = await this.#browser().openProtected(origin).then(() => 'up', () => 'down')
     if (probe !== 'down') return fail('home-still-up', {home: origin.name})
 
     // ID-19-A: the same browser refreshes the protected page on the other node.
-    const again = await returning.openProtected(survivor)
+    const reached = await this.#reach(returning, survivor, since)
+    if (!reached.opened) {
+      return fail('survivor-unreachable', {home: origin.name, survivor: survivor.name, lossMs: reached.lossMs, attempts: reached.attempts})
+    }
+    const again = reached.opened
     const sameUser = again.status === 'page' && again.subject === signed.subject
 
     // ID-19-B: a browser without session data must sign in first.
@@ -236,9 +319,14 @@ export class SessionFailoverTrial {
       survivor: survivor.name,
       returning: Object.freeze({status: again.status, sameUser}),
       fresh: Object.freeze({status: fresh.status}),
+      lossMs: reached.lossMs,
+      attempts: reached.attempts,
     }
+    // IP-S02: the session closed before the loss stays closed on the ready node.
+    if (leaving) result.closed = Object.freeze({status: (await leaving.openProtected(survivor)).status})
     if (!sameUser) return fail('session-lost', result)
     if (fresh.status !== 'login') return fail('fresh-not-asked', result)
+    if (leaving && result.closed.status !== 'login') return fail('closed-returned', result)
     return Object.freeze({ok: true, ...result})
   }
 }
@@ -376,7 +464,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     await cluster.start()
     const credentials = await cluster.createUser()
     const trial = new SessionFailoverTrial(cluster, () => new TrialBrowser({origin: cluster.origin, ...client}))
-    const result = await trial.run(credentials)
+    const result = await trial.run(credentials, {checkClosed: true})
     console.log(JSON.stringify(result))
     process.exitCode = result.ok ? 0 : 1
   } finally {
