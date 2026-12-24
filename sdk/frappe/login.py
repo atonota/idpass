@@ -5,7 +5,7 @@ Register its HTTPS /api/method/idpass_cloud.login.callback URL as a public clien
 Set site_config.idpass to issuer, client_id, redirect_uri and users, a
 server-owned {issuer: {subject: "enabled Frappe user"}} mapping. Start with
 /api/method/idpass_cloud.login.start. Redis 6.2+ atomically consumes each attempt.
-For single sign-out, submit a CSRF-protected browser form via POST to
+For single sign-out, submit a browser form with the Frappe csrf_token via POST to
 /api/method/idpass_cloud.login.sign_out and confirm on Keycloak. The ordinary
 Frappe logout remains local. Cancelling at Keycloak leaves its session active.
 """
@@ -163,6 +163,17 @@ def callback():
 @frappe.whitelist(allow_guest=False, methods=["POST"])
 def sign_out():
     """End this Frappe session and ask Keycloak to confirm browser sign-out."""
+    # Frappe 16 can skip its default check before the first page issues a token.
+    expected = frappe.session.data.csrf_token
+    supplied = frappe.request.headers.get(
+        "X-Frappe-CSRF-Token"
+    ) or frappe.request.form.get("csrf_token")
+    if (
+        not expected
+        or not supplied
+        or not secrets.compare_digest(expected.encode(), supplied.encode())
+    ):
+        raise frappe.CSRFTokenError
     cfg = _settings()
     query = urlencode({"client_id": cfg["client_id"]})
     target = cfg["issuer"] + "/protocol/openid-connect/logout?" + query

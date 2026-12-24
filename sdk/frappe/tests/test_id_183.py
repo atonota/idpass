@@ -91,6 +91,8 @@ def flow(monkeypatch):
     frappe = SimpleNamespace(
         whitelist=whitelist,
         AuthenticationError=PermissionError,
+        CSRFTokenError=PermissionError,
+        session=SimpleNamespace(data=SimpleNamespace(csrf_token="test-csrf")),
         conf={
             "idpass": {
                 "issuer": ISSUER,
@@ -99,7 +101,9 @@ def flow(monkeypatch):
                 "users": {ISSUER: {"account-a": "user@example.com"}},
             }
         },
-        request=SimpleNamespace(cookies=cookies, base_url=CALLBACK),
+        request=SimpleNamespace(
+            cookies=cookies, base_url=CALLBACK, headers={}, form=MultiDict()
+        ),
         db=SimpleNamespace(get_value=Mock(return_value=1)),
         local=local,
         response={},
@@ -177,6 +181,7 @@ def test_explicit_sign_out_hands_the_browser_to_keycloak(flow):
     assert ctx["routes"]["sign_out"] == {"allow_guest": False, "methods": ["POST"]}
     frappe.request.args["next"] = "https://wrong.invalid/"
     frappe.conf["idpass"]["client_id"] = "frappe&post_logout_redirect_uri=bad"
+    frappe.request.form["csrf_token"] = "test-csrf"
     response = login.sign_out()
     frappe.local.login_manager.logout.assert_called_once_with()
     assert response.status_code == 303
@@ -195,7 +200,22 @@ def test_explicit_sign_out_hands_the_browser_to_keycloak(flow):
 
 def test_sign_out_rejects_an_untrusted_issuer(flow):
     login, frappe, _ = flow
+    frappe.request.headers["X-Frappe-CSRF-Token"] = "test-csrf"
     frappe.conf["idpass"]["issuer"] = "http://wrong.invalid/"
     with pytest.raises(ValueError):
+        login.sign_out()
+    frappe.local.login_manager.logout.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "saved,supplied",
+    [(None, None), (None, "token"), ("token", None), ("token", "wrong")],
+)
+def test_sign_out_requires_valid_csrf_even_before_desk_boot(flow, saved, supplied):
+    login, frappe, _ = flow
+    frappe.session.data.csrf_token = saved
+    if supplied:
+        frappe.request.form["csrf_token"] = supplied
+    with pytest.raises(frappe.CSRFTokenError):
         login.sign_out()
     frappe.local.login_manager.logout.assert_not_called()
