@@ -1,5 +1,5 @@
 import {accountOrigin} from './account-origin.mjs'
-import {LoginTimings} from './timings.mjs'
+import {LoginTimings, LoginLoadTrial} from './timings.mjs'
 import {ProviderOutages} from './outages.mjs'
 import {LoginLimit} from './login-limit.mjs'
 import {RefreshRate} from './refresh-rate.mjs'
@@ -19,6 +19,7 @@ import {
 } from './config-audit.mjs'
 export {
   LoginTimings,
+  LoginLoadTrial,
   LoginLimit,
   RefreshRate,
   SecondFactorPolicy,

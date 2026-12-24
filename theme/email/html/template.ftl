@@ -14,6 +14,7 @@
   linkInk = "#006f86"
   brandDot = "#00aacc"
   fontStack = "Outfit, 'Segoe UI', Helvetica, Arial, sans-serif"
+  monoStack = "ui-monospace, Menlo, Consolas, 'Courier New', monospace"
   cardRadius = "16px"
   buttonRadius = "10px"
   textBody = "font-family:${fontStack};font-size:16px;line-height:24px;color:${ink};"
@@ -94,6 +95,35 @@
 <p style="margin:0 0 4px 0;${textQuiet}">${msg("atCopyHint")}</p>
 <#-- Açık istisna: bu satır yalnız adres taşır. Adres sözcük değildir ve tablo hücresinde başka yolla 320 piksele sığmaz. -->
 <p style="margin:0;${textQuiet}word-break:break-all;"><a href="${link}" style="color:${quiet};text-decoration:none;">${link}</a></p>
+</#macro>
+
+<#-- Bilgi e-postası: başlık, açıklama (iç içerik) ve güvenlik notu. Düğme yoktur. -->
+<#macro noticeEmail title note="">
+<@frame title=title>
+<@heading text=title />
+<#nested>
+<#if note?has_content>
+<p style="margin:8px 0 0 0;${textBody}">${note}</p>
+</#if>
+</@frame>
+</#macro>
+
+<#-- Güvenlik bildiriminin zamanı ve isteğin geldiği ağ adresi. Bütün bildirimler aynı biçimi kullanır. -->
+<#macro eventFacts event>
+<p style="margin:0 0 4px 0;${textQuiet}">${msg("atWhen", event.date)}</p>
+<#if event.ipAddress?has_content>
+<p style="margin:0 0 16px 0;${textQuiet}">${msg("atIp", event.ipAddress)}</p>
+</#if>
+</#macro>
+
+<#-- Kod e-postası: kullanıcı kodu açık olan ekrana yazar. Kod büyük ve aralıklı durur. -->
+<#macro codeEmail title code note>
+<@frame title=title>
+<@heading text=title />
+<#nested>
+<p style="margin:8px 0 20px 0;padding:16px 8px;background-color:${pageBg};border-radius:${buttonRadius};text-align:center;font-family:${monoStack};font-size:28px;line-height:36px;letter-spacing:6px;font-weight:600;color:${ink};">${code}</p>
+<p style="margin:0;${textBody}">${note}</p>
+</@frame>
 </#macro>
 
 <#-- İşlem e-postası: başlık, açıklama (iç içerik), düğme, süre ve güvenlik notu. -->

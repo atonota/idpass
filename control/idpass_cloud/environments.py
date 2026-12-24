@@ -11,8 +11,13 @@ can never reach live users. Live settings are never copied to the test environme
 
 Only a SHA-256 hash of the key is looked up. The key itself is not stored or returned.
 
-Standalone use: connection_for() takes injected keys, applications, realms and directory.
-Production use: the connection() endpoint wires the Frappe records and Keycloak.
+ID-P271: The organization owner issues, inspects, rotates and closes management keys.
+The secret key value is returned only once at creation or rotation, never stored in
+plaintext and never readable again. Replacing a key closes the old one immediately.
+
+Standalone use: connection_for(), issue_key(), list_keys(), rotate_key() and revoke_key()
+take injected dependencies.
+Production use: connection(), create_key(), keys(), rotate() and revoke() wire Frappe.
 """
 
 from __future__ import annotations
@@ -21,6 +26,7 @@ import hashlib
 import hmac
 import json
 import re
+import secrets
 import urllib.parse
 import urllib.request
 from collections.abc import Mapping
@@ -29,20 +35,28 @@ from dataclasses import dataclass
 try:  # Frappe is only present on a real site. The core logic runs without it.
     import frappe as _frappe
 except ImportError:  # pragma: no cover - depends on the environment
+    from contextlib import nullcontext as _allow_record
+
     _frappe = None
     BACKEND_ERRORS = (LookupError, OSError, RuntimeError, TypeError, ValueError)
 else:
-    from .records import BACKEND_ERRORS
+    from .records import BACKEND_ERRORS, _allow_record
 
+ORGANIZATION_DOCTYPE = "Idpass Organization"
 API_KEY_DOCTYPE = "Idpass API Key"
 APPLICATION_DOCTYPE = "Idpass Application"
 ENVIRONMENTS = ("test", "live")
 ALLOWED_FIELDS = frozenset({"client_id"})
+ISSUE_FIELDS = frozenset({"organization", "environment"})
+KEY_TARGET_FIELDS = frozenset({"organization", "key_id"})
+LIST_KEY_FIELDS = frozenset({"organization", "key_id"})
 API_KEY = re.compile(r"^idp_[A-Za-z0-9_-]{24,200}$")
+KEY_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,139}$")
 CLIENT_ID = re.compile(r"^idpass-[0-9a-f]{32}$")
 ORGANIZATION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,139}$")
 REALM_NAME = re.compile(r"^[A-Za-z0-9._-]{1,255}$")
 HASH = re.compile(r"^[0-9a-f]{64}$")
+KEY_ATTEMPTS = 5
 
 
 class ConnectionRefused(Exception):
@@ -66,6 +80,22 @@ class EnvironmentMismatch(ConnectionRefused):
 
 
 class Unavailable(ConnectionRefused):
+    pass
+
+
+class NotSignedIn(ConnectionRefused):
+    pass
+
+
+class PermissionDenied(ConnectionRefused):
+    pass
+
+
+class Conflict(ConnectionRefused):
+    pass
+
+
+class SaveFailed(ConnectionRefused):
     pass
 
 
@@ -216,6 +246,305 @@ def connection_for(
     return {"environment": environment, "issuer": realm.issuer, "client_id": client_id}
 
 
+def _default_api_key() -> str:
+    return "idp_" + secrets.token_urlsafe(32)
+
+
+def _exact_fields(body: object, allowed: frozenset) -> Mapping:
+    if not isinstance(body, Mapping):
+        raise InvalidRequest("İstek geçersiz")
+    if set(body) != allowed:
+        raise InvalidRequest("İstekte izin verilmeyen ya da eksik alan var")
+    return body
+
+
+def _clean_organization(value: object) -> str:
+    if (
+        not isinstance(value, str)
+        or not ORGANIZATION_ID.fullmatch(value)
+        or value != value.strip()
+    ):
+        raise InvalidRequest("Kurum numarası geçersiz")
+    return value
+
+
+def _clean_key_id(value: object) -> str:
+    if (
+        not isinstance(value, str)
+        or not KEY_ID.fullmatch(value)
+        or API_KEY.fullmatch(value)
+        or HASH.fullmatch(value)
+    ):
+        raise InvalidRequest("Anahtar numarası geçersiz")
+    return value
+
+
+def _valid_stored_key_id(value: object) -> str:
+    if (
+        not isinstance(value, str)
+        or not KEY_ID.fullmatch(value)
+        or API_KEY.fullmatch(value)
+        or HASH.fullmatch(value)
+    ):
+        raise SaveFailed("Anahtar bilgisi doğrulanamadı")
+    return value
+
+
+def _session_user(session) -> str:
+    from .team import NotSignedIn as TeamNotSignedIn
+
+    try:
+        user = session.current_user()
+    except NotSignedIn:
+        raise
+    except (TeamNotSignedIn, *BACKEND_ERRORS):
+        raise NotSignedIn("Oturum doğrulanamadı") from None
+    if not isinstance(user, str) or user.strip() in ("", "Guest"):
+        raise NotSignedIn("Oturum doğrulanamadı")
+    return user
+
+
+def _require_owner(session, access, keys, organization: str, *, write: bool) -> str:
+    user = _session_user(session)
+    denied = PermissionDenied("Kurum anahtarlarını yalnız kurum sahibi yönetebilir")
+    lock = getattr(keys, "lock_organization", None) if write else None
+    try:
+        allowed = access.is_owner(user, organization) is True
+        if allowed and lock is not None:
+            allowed = lock(organization) is True and access.is_owner(user, organization) is True
+    except BACKEND_ERRORS:
+        raise denied from None
+    if not allowed:
+        raise denied
+    return user
+
+
+def _mint_key(keys, token, *, exclude_hash: str | None = None) -> tuple[str, str]:
+    for _ in range(KEY_ATTEMPTS):
+        candidate = token()
+        if not isinstance(candidate, str) or not API_KEY.fullmatch(candidate):
+            raise SaveFailed("Anahtar üretilemedi")
+        digest = hash_key(candidate)
+        if exclude_hash is not None and hmac.compare_digest(digest, exclude_hash):
+            continue
+        try:
+            existing = keys.find_key(digest)
+        except BACKEND_ERRORS:
+            raise SaveFailed("Anahtar üretilemedi") from None
+        if existing is None:
+            return candidate, digest
+    raise SaveFailed("Anahtar üretilemedi")
+
+
+def _clean_key_summary(row: object, organization: str) -> dict:
+    if not isinstance(row, Mapping) or row.get("organization") != organization:
+        raise SaveFailed("Anahtar listesi okunamadı")
+    key_id = _valid_stored_key_id(row.get("key_id"))
+    environment = row.get("environment")
+    enabled = row.get("enabled")
+    if environment not in ENVIRONMENTS or enabled not in (True, False, 0, 1):
+        raise SaveFailed("Anahtar listesi okunamadı")
+    return {
+        "key_id": key_id,
+        "environment": environment,
+        "enabled": bool(enabled),
+    }
+
+
+def issue_key(
+    body: object, *, session, access, keys, token=_default_api_key
+) -> dict:
+    """Create one active management key for an organization and return its secret once."""
+    body = _exact_fields(body, ISSUE_FIELDS)
+    organization = _clean_organization(body.get("organization"))
+    environment = body.get("environment")
+    if environment not in ENVIRONMENTS:
+        raise InvalidRequest("Anahtar ortamı geçersiz")
+
+    _require_owner(session, access, keys, organization, write=True)
+    raw_key, digest = _mint_key(keys, token)
+
+    try:
+        record = keys.create_key(
+            organization=organization, environment=environment, key_hash=digest
+        )
+        saved = keys.find_key(digest)
+    except BACKEND_ERRORS:
+        raise SaveFailed("Anahtar kaydedilemedi") from None
+    if (
+        not isinstance(record, Mapping)
+        or record.get("organization") != organization
+        or record.get("environment") != environment
+        or record.get("enabled") not in (True, 1)
+        or not isinstance(saved, Mapping)
+        or not isinstance(saved.get("key_hash"), str)
+        or not hmac.compare_digest(saved["key_hash"], digest)
+        or saved.get("organization") != organization
+        or saved.get("environment") != environment
+        or saved.get("enabled") not in (True, 1)
+    ):
+        raise SaveFailed("Anahtar kaydedilemedi")
+    key_id = _valid_stored_key_id(record.get("key_id"))
+    return {
+        "key_id": key_id,
+        "organization": organization,
+        "environment": environment,
+        "api_key": raw_key,
+        "enabled": True,
+    }
+
+
+def rotate_key(
+    body: object, *, session, access, keys, token=_default_api_key
+) -> dict:
+    """Replace an active organization key with a new one and close the old key."""
+    body = _exact_fields(body, KEY_TARGET_FIELDS)
+    organization = _clean_organization(body.get("organization"))
+    key_id = _clean_key_id(body.get("key_id"))
+
+    _require_owner(session, access, keys, organization, write=True)
+
+    try:
+        current = keys.get_key(organization, key_id)
+    except BACKEND_ERRORS:
+        raise SaveFailed("Anahtar bilgisi okunamadı") from None
+    if (
+        not isinstance(current, Mapping)
+        or current.get("organization") != organization
+        or current.get("key_id") != key_id
+    ):
+        raise NotFound("Anahtar bulunamadı")
+    environment = current.get("environment")
+    if environment not in ENVIRONMENTS:
+        raise SaveFailed("Anahtar bilgisi okunamadı")
+    if current.get("enabled") not in (True, 1):
+        raise Conflict("Kapalı anahtar değiştirilemez")
+    old_hash = current.get("key_hash") if isinstance(current.get("key_hash"), str) else None
+
+    raw_key, digest = _mint_key(keys, token, exclude_hash=old_hash)
+    try:
+        record = keys.replace_key(
+            organization=organization, key_id=key_id, key_hash=digest
+        )
+        old_after = keys.get_key(organization, key_id)
+        new_saved = keys.find_key(digest)
+        old_saved = keys.find_key(old_hash) if old_hash and HASH.fullmatch(old_hash) else None
+    except Conflict:
+        raise
+    except BACKEND_ERRORS:
+        raise SaveFailed("Anahtar değiştirilemedi") from None
+
+    if (
+        not isinstance(record, Mapping)
+        or record.get("organization") != organization
+        or record.get("environment") != environment
+        or record.get("revoked_key_id") != key_id
+        or record.get("enabled") not in (True, 1)
+        or not isinstance(old_after, Mapping)
+        or old_after.get("enabled") not in (False, 0)
+        or (isinstance(old_saved, Mapping) and old_saved.get("enabled") not in (False, 0))
+        or not isinstance(new_saved, Mapping)
+        or not isinstance(new_saved.get("key_hash"), str)
+        or not hmac.compare_digest(new_saved["key_hash"], digest)
+        or new_saved.get("organization") != organization
+        or new_saved.get("environment") != environment
+        or new_saved.get("enabled") not in (True, 1)
+    ):
+        raise SaveFailed("Anahtar değiştirilemedi")
+    new_key_id = _valid_stored_key_id(record.get("key_id"))
+    if new_key_id == key_id:
+        raise SaveFailed("Anahtar değiştirilemedi")
+    return {
+        "organization": organization,
+        "environment": environment,
+        "revoked_key_id": key_id,
+        "key_id": new_key_id,
+        "api_key": raw_key,
+        "enabled": True,
+    }
+
+
+def revoke_key(body: object, *, session, access, keys) -> dict:
+    """Close an organization management key so it can no longer connect."""
+    body = _exact_fields(body, KEY_TARGET_FIELDS)
+    organization = _clean_organization(body.get("organization"))
+    key_id = _clean_key_id(body.get("key_id"))
+
+    _require_owner(session, access, keys, organization, write=True)
+
+    try:
+        current = keys.get_key(organization, key_id)
+    except BACKEND_ERRORS:
+        raise SaveFailed("Anahtar bilgisi okunamadı") from None
+    if (
+        not isinstance(current, Mapping)
+        or current.get("organization") != organization
+        or current.get("key_id") != key_id
+    ):
+        raise NotFound("Anahtar bulunamadı")
+    environment = current.get("environment")
+    if environment not in ENVIRONMENTS:
+        raise SaveFailed("Anahtar bilgisi okunamadı")
+
+    try:
+        disabled = keys.disable_key(organization=organization, key_id=key_id)
+        after = keys.get_key(organization, key_id)
+    except BACKEND_ERRORS:
+        raise SaveFailed("Anahtar kapatılamadı") from None
+    if (
+        disabled is not True
+        or not isinstance(after, Mapping)
+        or after.get("enabled") not in (False, 0)
+    ):
+        raise SaveFailed("Anahtar kapatılamadı")
+    return {
+        "organization": organization,
+        "key_id": key_id,
+        "environment": environment,
+        "enabled": False,
+    }
+
+
+def list_keys(body: object, *, session, access, keys) -> dict:
+    """List key metadata for an organization. Secret values and hashes are never returned."""
+    if not isinstance(body, Mapping):
+        raise InvalidRequest("İstek geçersiz")
+    if set(body) - LIST_KEY_FIELDS or "organization" not in body:
+        raise InvalidRequest("İstekte izin verilmeyen ya da eksik alan var")
+    organization = _clean_organization(body.get("organization"))
+    target_id = _clean_key_id(body["key_id"]) if "key_id" in body else None
+
+    _require_owner(session, access, keys, organization, write=False)
+
+    if target_id is not None:
+        try:
+            row = keys.get_key(organization, target_id)
+        except BACKEND_ERRORS:
+            raise SaveFailed("Anahtar listesi okunamadı") from None
+        if row is None:
+            raise NotFound("Anahtar bulunamadı")
+        return {
+            "organization": organization,
+            "keys": [_clean_key_summary(row, organization)],
+        }
+
+    try:
+        rows = keys.list_keys(organization)
+    except BACKEND_ERRORS:
+        raise SaveFailed("Anahtar listesi okunamadı") from None
+    if not isinstance(rows, (list, tuple)):
+        raise SaveFailed("Anahtar listesi okunamadı")
+    items = []
+    seen = set()
+    for row in rows:
+        item = _clean_key_summary(row, organization)
+        if item["key_id"] in seen:
+            raise SaveFailed("Anahtar listesi okunamadı")
+        seen.add(item["key_id"])
+        items.append(item)
+    return {"organization": organization, "keys": items}
+
+
 def _require_frappe(module):
     module = module if module is not None else _frappe
     if module is None:
@@ -227,6 +556,12 @@ class FrappeKeyStore:
     def __init__(self, frappe_module=None):
         self._frappe = _require_frappe(frappe_module)
 
+    def lock_organization(self, organization: str) -> bool:
+        found = self._frappe.db.get_value(
+            ORGANIZATION_DOCTYPE, organization, "name", for_update=True
+        )
+        return found == organization
+
     def find_key(self, key_hash: str):
         if not HASH.fullmatch(key_hash):
             return None
@@ -236,6 +571,101 @@ class FrappeKeyStore:
             ["key_hash", "organization", "environment", "enabled"],
             as_dict=True,
         )
+
+    def get_key(self, organization: str, key_id: str, *, for_update: bool = False):
+        row = self._frappe.db.get_value(
+            API_KEY_DOCTYPE,
+            {"name": key_id, "organization": organization},
+            ["name", "organization", "environment", "key_hash", "enabled"],
+            as_dict=True,
+            for_update=for_update,
+        )
+        if not row:
+            return None
+        return {
+            "key_id": row.get("name"),
+            "organization": row.get("organization"),
+            "environment": row.get("environment"),
+            "key_hash": row.get("key_hash"),
+            "enabled": row.get("enabled"),
+        }
+
+    def list_keys(self, organization: str) -> list:
+        rows = self._frappe.get_all(
+            API_KEY_DOCTYPE,
+            filters={"organization": organization},
+            fields=["name", "organization", "environment", "enabled"],
+            order_by="creation asc",
+        )
+        return [
+            {
+                "key_id": row.get("name"),
+                "organization": row.get("organization"),
+                "environment": row.get("environment"),
+                "enabled": row.get("enabled"),
+            }
+            for row in rows
+        ]
+
+    def create_key(self, *, organization: str, environment: str, key_hash: str) -> dict:
+        if not HASH.fullmatch(key_hash):
+            raise ValueError("key_hash")
+        doc = self._frappe.get_doc(
+            {
+                "doctype": API_KEY_DOCTYPE,
+                "organization": organization,
+                "environment": environment,
+                "key_hash": key_hash,
+                "enabled": 1,
+            }
+        )
+        with _allow_record(doc):
+            doc.insert(ignore_permissions=True)
+        return {
+            "key_id": doc.name,
+            "organization": doc.get("organization"),
+            "environment": doc.get("environment"),
+            "enabled": bool(doc.get("enabled")),
+        }
+
+    def disable_key(self, *, organization: str, key_id: str) -> bool:
+        row = self.get_key(organization, key_id, for_update=True)
+        if not row:
+            return False
+        if row.get("enabled") in (True, 1):
+            self._frappe.db.set_value(API_KEY_DOCTYPE, key_id, "enabled", 0)
+        return self._frappe.db.get_value(API_KEY_DOCTYPE, key_id, "enabled") in (False, 0)
+
+    def replace_key(self, *, organization: str, key_id: str, key_hash: str) -> dict:
+        if not HASH.fullmatch(key_hash):
+            raise ValueError("key_hash")
+        old = self.get_key(organization, key_id, for_update=True)
+        if not old:
+            raise LookupError("api_key")
+        if old.get("enabled") not in (True, 1):
+            raise Conflict("Kapalı anahtar değiştirilemez")
+        created = self.create_key(
+            organization=organization,
+            environment=old["environment"],
+            key_hash=key_hash,
+        )
+        try:
+            self._frappe.db.set_value(API_KEY_DOCTYPE, key_id, "enabled", 0)
+            if self._frappe.db.get_value(API_KEY_DOCTYPE, key_id, "enabled") not in (
+                False,
+                0,
+            ):
+                raise RuntimeError("disable failed")
+        except Exception:
+            self._frappe.db.set_value(API_KEY_DOCTYPE, created["key_id"], "enabled", 0)
+            raise
+        return {
+            "key_id": created["key_id"],
+            "revoked_key_id": key_id,
+            "organization": organization,
+            "environment": created["environment"],
+            "enabled": created["enabled"],
+        }
 
 
 class FrappeApplicationStore:
@@ -331,6 +761,35 @@ def _key_endpoint(fn):
     return _frappe.whitelist(allow_guest=True, methods=["POST"])(fn)
 
 
+def _session_endpoint(methods):
+    def wrap(fn):
+        if _frappe is None:
+            return fn
+        return _frappe.whitelist(methods=methods)(fn)
+
+    return wrap
+
+
+def _call_owner_key_action(fn, body):
+    from .team import FrappeSessionUser, FrappeTeamAccess
+
+    body.pop("cmd", None)
+    f = _require_frappe(None)
+    try:
+        return fn(
+            body,
+            session=FrappeSessionUser(f),
+            access=FrappeTeamAccess(f),
+            keys=FrappeKeyStore(f),
+        )
+    except (NotSignedIn, PermissionDenied) as error:
+        f.throw(str(error), f.PermissionError)
+    except NotFound as error:
+        f.throw(str(error), f.DoesNotExistError)
+    except ConnectionRefused as error:
+        f.throw(str(error), f.ValidationError)
+
+
 @_key_endpoint
 def connection(**body):
     """Frappe endpoint: idpass_cloud.environments.connection (X-Idpass-Key: <key>)"""
@@ -356,3 +815,27 @@ def connection(**body):
         f.throw(str(error), f.DoesNotExistError)
     except ConnectionRefused as error:
         f.throw(str(error), f.ValidationError)
+
+
+@_session_endpoint(["POST"])
+def create_key(**body):
+    """Frappe endpoint: idpass_cloud.environments.create_key"""
+    return _call_owner_key_action(issue_key, body)
+
+
+@_session_endpoint(["POST"])
+def rotate(**body):
+    """Frappe endpoint: idpass_cloud.environments.rotate"""
+    return _call_owner_key_action(rotate_key, body)
+
+
+@_session_endpoint(["POST"])
+def revoke(**body):
+    """Frappe endpoint: idpass_cloud.environments.revoke"""
+    return _call_owner_key_action(revoke_key, body)
+
+
+@_session_endpoint(["GET"])
+def keys(**body):
+    """Frappe endpoint: idpass_cloud.environments.keys"""
+    return _call_owner_key_action(list_keys, body)
