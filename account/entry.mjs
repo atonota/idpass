@@ -5,7 +5,7 @@
 // The page gets only the screen name and the verified owner. Codes, tokens and proofs stay on the server side.
 // Every sign-in is bound to the browser session that started it. The session id lives only on the server.
 // It is never read from the address, the callback or any value the page sends.
-import {createHash, randomBytes} from 'node:crypto'
+import {createHash, createPublicKey, randomBytes, verify as verifySignature} from 'node:crypto'
 
 const SEGMENT = /^[A-Za-z0-9._~-]{1,255}$/
 const STATE = /^[A-Za-z0-9_-]{43}$/
@@ -323,4 +323,428 @@ export class KeycloakTokenEndpoint {
     if (!response.ok) throw new Error('Kimlik sağlayıcı isteği tamamlamadı')
     return response.json()
   }
+}
+
+const B64URL = /^[A-Za-z0-9_-]+$/
+const BASE_HEADERS = Object.freeze({
+  'Cache-Control': 'no-store',
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+})
+const HTML_HEADERS = Object.freeze({
+  ...BASE_HEADERS,
+  'Content-Type': 'text/html; charset=utf-8',
+  'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+})
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, ch => (
+    {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch]
+  ))
+}
+
+function wantsJson(request) {
+  const accept = String(request.headers.get('accept') ?? '').toLowerCase()
+  return accept.includes('application/json') && !accept.includes('text/html')
+}
+
+// Verifies Keycloak 26 RS256 ID and access tokens for the independent account client using built-in node:crypto
+// against GET /realms/{realm}/protocol/openid-connect/certs. Tokens of any other client or realm are refused.
+export class KeycloakEntryVerifier {
+  #issuer
+  #clientId
+  #fetch
+  #now
+  #cooldownMs
+  #keys = null
+  #pending = null
+  #lastRefresh = -Infinity
+  #validUntil = -Infinity
+
+  constructor({issuer, clientId = 'idpass-account', fetch = globalThis.fetch, now = () => Date.now(), cooldownMs = 30_000} = {}) {
+    this.#issuer = realmIssuer(issuer)
+    if (typeof clientId !== 'string' || !SEGMENT.test(clientId)) throw new TypeError('Geçersiz istemci kimliği')
+    if (typeof fetch !== 'function') throw new TypeError('Geçersiz istek işlevi')
+    if (typeof now !== 'function') throw new TypeError('Geçersiz saat kaynağı')
+    if (!Number.isFinite(cooldownMs) || cooldownMs < 0) throw new TypeError('Geçersiz yenileme aralığı')
+    this.#clientId = clientId
+    this.#fetch = fetch
+    this.#now = now
+    this.#cooldownMs = cooldownMs
+  }
+
+  get issuer() { return this.#issuer }
+  get clientId() { return this.#clientId }
+  get certsUrl() { return this.#issuer + '/protocol/openid-connect/certs' }
+
+  #refresh() {
+    if (this.#pending) return this.#pending
+    this.#pending = this.#download().finally(() => { this.#pending = null })
+    return this.#pending
+  }
+
+  async #download() {
+    this.#lastRefresh = this.#now()
+    const response = await this.#fetch(this.certsUrl, {
+      method: 'GET', redirect: 'error', cache: 'no-store', credentials: 'omit',
+      headers: {Accept: 'application/json'},
+    })
+    if (!response?.ok) throw fail()
+    const body = await response.json()
+    if (!body || typeof body !== 'object' || !Array.isArray(body.keys)) throw fail()
+    const next = new Map()
+    for (const item of body.keys) {
+      if (!item || typeof item !== 'object' || item.kty !== 'RSA') continue
+      if (typeof item.kid !== 'string' || item.kid === '') continue
+      if (item.use !== undefined && item.use !== 'sig') continue
+      if (item.alg !== undefined && item.alg !== 'RS256') continue
+      if (typeof item.n !== 'string' || !item.n || typeof item.e !== 'string' || !item.e) continue
+      next.set(item.kid, createPublicKey({key: {kty: 'RSA', n: item.n, e: item.e}, format: 'jwk'}))
+    }
+    if (next.size === 0) throw fail()
+    this.#keys = next
+    this.#validUntil = this.#now() + 60_000
+    return next
+  }
+
+  async #keyFor(kid) {
+    if (this.#keys === null || this.#now() >= this.#validUntil) {
+      if (!this.#pending && this.#now() - this.#lastRefresh < this.#cooldownMs && this.#keys === null) throw fail()
+      if (this.#pending || this.#now() - this.#lastRefresh >= this.#cooldownMs) await this.#refresh()
+    }
+    let key = this.#keys?.get(kid)
+    if (!key) {
+      if (this.#pending) await this.#pending
+      else if (this.#now() - this.#lastRefresh >= this.#cooldownMs) await this.#refresh()
+      key = this.#keys?.get(kid)
+    }
+    if (!key) throw fail()
+    return key
+  }
+
+  async #verifyJwt(token, expectedTyp) {
+    if (typeof token !== 'string') throw fail()
+    const parts = token.split('.')
+    if (parts.length !== 3 || parts.some(part => !B64URL.test(part))) throw fail()
+    let header
+    let payload
+    try {
+      header = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'))
+      payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'))
+    } catch {
+      throw fail()
+    }
+    if (!header || typeof header !== 'object' || Array.isArray(header) ||
+        header.alg !== 'RS256' || typeof header.kid !== 'string' || header.kid === '') {
+      throw fail()
+    }
+    const key = await this.#keyFor(header.kid)
+    const ok = verifySignature(
+      'RSA-SHA256',
+      Buffer.from(parts[0] + '.' + parts[1], 'utf8'),
+      key,
+      Buffer.from(parts[2], 'base64url'),
+    )
+    if (!ok || !payload || typeof payload !== 'object' || Array.isArray(payload)) throw fail()
+    if (payload.iss !== this.#issuer || payload.typ !== expectedTyp) throw fail()
+    const aud = Array.isArray(payload.aud) ? payload.aud : [payload.aud]
+    if (!aud.includes(this.#clientId)) throw fail()
+    if (expectedTyp === 'Bearer') {
+      if (payload.azp !== this.#clientId) throw fail()
+    } else if ((aud.length > 1 || payload.azp !== undefined) && payload.azp !== this.#clientId) {
+      throw fail()
+    }
+    if (typeof payload.sub !== 'string' || !SEGMENT.test(payload.sub)) throw fail()
+    const nowMs = this.#now()
+    const nowSec = Math.floor(nowMs / 1000)
+    if (!Number.isSafeInteger(payload.exp) || !(payload.exp * 1000 > nowMs)) throw fail()
+    if (!Number.isSafeInteger(payload.iat) || payload.iat > nowSec + 5) throw fail()
+    if (payload.nbf !== undefined && (!Number.isSafeInteger(payload.nbf) || payload.nbf > nowSec + 5)) throw fail()
+    return payload
+  }
+
+  async verifyIdToken(idToken, {nonce} = {}) {
+    const payload = await this.#verifyJwt(idToken, 'ID')
+    if (nonce !== undefined && payload.nonce !== nonce) throw fail()
+    return Object.freeze({issuer: this.#issuer, subject: payload.sub})
+  }
+
+  async verifyAccessToken(token) {
+    const payload = await this.#verifyJwt(token, 'Bearer')
+    return Object.freeze({...payload})
+  }
+}
+
+// Standalone HTTP entry for the independent account center.
+// Direct GET / from a clean browser issues a server-bound HttpOnly SameSite=Lax cookie and redirects to Keycloak.
+// GET <callback> exchanges the authorization code, verifies Keycloak's tokens for this client and redirects to /security.
+// Foreign application cookies, bearer headers, URL parameters and tokens for other clients never open /security.
+export class AccountCenter {
+  #issuer
+  #clientId
+  #origin
+  #callbackPath
+  #cookieName
+  #secureCookie
+  #sessions
+  #entry
+  #verifyAccess
+  #securityCenter
+  #now
+
+  constructor({issuer, clientId = 'idpass-account', redirectUri, sessions = new MemoryBrowserSessions(), transactions,
+    tokens, verifier, verifyIdToken, verifyAccessToken, securityCenter, fetch = globalThis.fetch,
+    now = () => Date.now(), ttlMs = DEFAULT_TTL_MS} = {}) {
+    this.#issuer = realmIssuer(issuer)
+    if (typeof clientId !== 'string' || !SEGMENT.test(clientId)) throw new TypeError('Geçersiz istemci kimliği')
+    const callback = new URL(callbackAddress(redirectUri))
+    if (callback.pathname === '/' || callback.pathname === '/security') throw new TypeError('Geçersiz dönüş adresi')
+    if (securityCenter !== undefined && (!securityCenter || typeof securityCenter.load !== 'function')) {
+      throw new TypeError('Geçersiz güvenlik ekranı')
+    }
+    let checkId = verifyIdToken
+    let checkAccess = verifyAccessToken
+    if (checkId === undefined && checkAccess === undefined) {
+      const activeVerifier = verifier ?? new KeycloakEntryVerifier({issuer: this.#issuer, clientId, fetch, now})
+      if (!activeVerifier || typeof activeVerifier.verifyIdToken !== 'function' ||
+          typeof activeVerifier.verifyAccessToken !== 'function') {
+        throw new TypeError('Geçersiz kimlik doğrulayıcı')
+      }
+      checkId = (idToken, options) => activeVerifier.verifyIdToken(idToken, options)
+      checkAccess = token => activeVerifier.verifyAccessToken(token)
+    }
+    this.#clientId = clientId
+    this.#origin = callback.origin
+    this.#callbackPath = callback.pathname
+    this.#secureCookie = callback.protocol === 'https:'
+    this.#cookieName = this.#secureCookie ? '__Host-idpass-account' : 'idpass-account'
+    this.#sessions = sessions
+    this.#verifyAccess = checkAccess
+    this.#securityCenter = securityCenter
+    this.#now = now
+    this.#entry = new AccountEntry({
+      issuer: this.#issuer,
+      clientId,
+      redirectUri: callback.href,
+      tokens: tokens ?? new KeycloakTokenEndpoint({issuer: this.#issuer, fetch}),
+      verifyIdToken: checkId,
+      verifyAccessToken: checkAccess,
+      sessions,
+      transactions,
+      now,
+      ttlMs,
+    })
+  }
+
+  #sessionFrom(request) {
+    const raw = request.headers.get('cookie')
+    if (typeof raw !== 'string' || raw === '') return null
+    const found = []
+    for (const part of raw.split(';')) {
+      const at = part.indexOf('=')
+      if (at < 1) continue
+      if (part.slice(0, at).trim() === this.#cookieName) found.push(part.slice(at + 1).trim())
+    }
+    if (found.length !== 1) return null
+    return this.#sessions.resolve(found[0])
+  }
+
+  #cookieHeader(cookie) {
+    return `${this.#cookieName}=${cookie}; Path=/;${this.#secureCookie ? ' Secure;' : ''} HttpOnly; SameSite=Lax`
+  }
+
+  async #verifiedGrant(session) {
+    const grant = session ? this.#sessions.access(session) : null
+    if (!grant || typeof grant.token !== 'string' || !(grant.expires > this.#now())) return null
+    try {
+      const claims = await this.#verifyAccess(grant.token)
+      const aud = Array.isArray(claims?.aud) ? claims.aud : [claims?.aud]
+      if (!claims || claims.iss !== this.#issuer || claims.sub !== grant.subject ||
+          claims.azp !== this.#clientId || !aud.includes(this.#clientId) ||
+          !Number.isSafeInteger(claims.exp) || !(claims.exp * 1000 > this.#now())) {
+        return null
+      }
+      return grant
+    } catch {
+      return null
+    }
+  }
+
+  #deny(request, status = 403) {
+    if (wantsJson(request)) {
+      return new Response(JSON.stringify({error: FAILED}), {
+        status,
+        headers: {...BASE_HEADERS, 'Content-Type': 'application/json; charset=utf-8'},
+      })
+    }
+    return new Response(
+      `<!doctype html><html lang="tr"><meta charset="utf-8"><title>idpass</title>` +
+      `<main data-screen="error"><p>${escapeHtml(FAILED)}</p></main></html>`,
+      {status, headers: HTML_HEADERS},
+    )
+  }
+
+  #renderHtml(view) {
+    const devices = Array.isArray(view.devices)
+      ? `<ul>${view.devices.map(d => `<li data-current="${d.current === true}">${escapeHtml(d.label)}</li>`).join('')}</ul>`
+      : ''
+    return (
+      `<!doctype html><html lang="tr"><head><meta charset="utf-8"><title>idpass — Güvenlik ekranı</title></head>` +
+      `<body><main data-screen="security" data-subject="${escapeHtml(view.subject)}">` +
+      `<h1>Güvenlik ekranı</h1>${devices}</main></body></html>`
+    )
+  }
+
+  async respond(request) {
+    if (!request || typeof request.url !== 'string' || typeof request.method !== 'string' ||
+        !request.headers || typeof request.headers.get !== 'function') {
+      throw new TypeError('Geçersiz HTTP isteği')
+    }
+    if (request.method !== 'GET') {
+      return new Response(null, {status: 405, headers: {...BASE_HEADERS, Allow: 'GET'}})
+    }
+    let url
+    try { url = new URL(request.url) } catch { return this.#deny(request, 403) }
+    if (url.origin !== this.#origin) return this.#deny(request, 403)
+    if (request.headers.get('authorization') !== null) return this.#deny(request, 403)
+
+    if (url.pathname === '/') {
+      if (url.search !== '') return this.#deny(request, 403)
+      const existing = this.#sessionFrom(request)
+      if (await this.#verifiedGrant(existing)) {
+        return new Response(null, {status: 303, headers: {...BASE_HEADERS, Location: this.#origin + '/security'}})
+      }
+      const issued = this.#sessions.issue()
+      const started = await this.#entry.start(issued.session)
+      return new Response(null, {
+        status: 303,
+        headers: {...BASE_HEADERS, Location: started.url, 'Set-Cookie': this.#cookieHeader(issued.cookie)},
+      })
+    }
+
+    if (url.pathname === this.#callbackPath) {
+      const session = this.#sessionFrom(request)
+      try {
+        await this.#entry.complete({url: request.url, session, signal: request.signal})
+      } catch {
+        return this.#deny(request, 403)
+      }
+      return new Response(null, {status: 303, headers: {...BASE_HEADERS, Location: this.#origin + '/security'}})
+    }
+
+    if (url.pathname === '/security') {
+      if (url.search !== '') return this.#deny(request, 403)
+      const session = this.#sessionFrom(request)
+      const grant = await this.#verifiedGrant(session)
+      if (!grant) return this.#deny(request, 403)
+      let view
+      if (this.#securityCenter) {
+        let detail
+        try {
+          detail = await this.#securityCenter.load({token: grant.token, subject: grant.subject, signal: request.signal})
+        } catch {
+          return this.#deny(request, 502)
+        }
+        view = Object.freeze({
+          screen: 'security',
+          issuer: this.#issuer,
+          subject: grant.subject,
+          alertsAvailable: detail.alertsAvailable,
+          ...(detail.alertsError ? {alertsError: detail.alertsError} : {}),
+          devices: detail.devices,
+        })
+      } else {
+        view = Object.freeze({screen: 'security', issuer: this.#issuer, subject: grant.subject})
+      }
+      if (wantsJson(request)) {
+        return new Response(JSON.stringify(view), {
+          status: 200,
+          headers: {...BASE_HEADERS, 'Content-Type': 'application/json; charset=utf-8'},
+        })
+      }
+      return new Response(this.#renderHtml(view), {status: 200, headers: HTML_HEADERS})
+    }
+
+    return new Response(null, {status: 404, headers: BASE_HEADERS})
+  }
+}
+
+export const ACCOUNT_CLIENT_ID = 'idpass-account'
+
+// Keycloak 26 public OIDC client representation for the independent account center.
+// Adds the client's own audience to access tokens so AccountEntry and SecurityCenter accept only its grants.
+export function accountClientConfig({clientId = ACCOUNT_CLIENT_ID, redirectUri = 'http://localhost:5175/callback'} = {}) {
+  if (typeof clientId !== 'string' || !SEGMENT.test(clientId)) throw new TypeError('Geçersiz istemci kimliği')
+  const callback = new URL(callbackAddress(redirectUri))
+  if (callback.pathname === '/' || callback.pathname === '/security') throw new TypeError('Geçersiz dönüş adresi')
+  return Object.freeze({
+    clientId,
+    enabled: true,
+    protocol: 'openid-connect',
+    publicClient: true,
+    standardFlowEnabled: true,
+    implicitFlowEnabled: false,
+    directAccessGrantsEnabled: false,
+    redirectUris: Object.freeze([callback.href]),
+    webOrigins: Object.freeze([callback.origin]),
+    attributes: Object.freeze({
+      'pkce.code.challenge.method': 'S256',
+      'post.logout.redirect.uris': callback.origin + '/',
+    }),
+    protocolMappers: Object.freeze([
+      Object.freeze({
+        name: 'account audience',
+        protocol: 'openid-connect',
+        protocolMapper: 'oidc-audience-mapper',
+        consentRequired: false,
+        config: Object.freeze({
+          'included.client.audience': clientId,
+          'id.token.claim': 'false',
+          'access.token.claim': 'true',
+          'introspection.token.claim': 'true',
+        }),
+      }),
+      Object.freeze({
+        name: 'auth_time',
+        protocol: 'openid-connect',
+        protocolMapper: 'oidc-usersessionmodel-note-mapper',
+        consentRequired: false,
+        config: Object.freeze({
+          'user.session.note': 'AUTH_TIME',
+          'claim.name': 'auth_time',
+          'jsonType.label': 'long',
+          'access.token.claim': 'true',
+          'id.token.claim': 'true',
+          'introspection.token.claim': 'true',
+        }),
+      }),
+      Object.freeze({
+        name: 'risk',
+        protocol: 'openid-connect',
+        protocolMapper: 'oidc-usermodel-attribute-mapper',
+        consentRequired: false,
+        config: Object.freeze({
+          'user.attribute': 'idp_risk',
+          'claim.name': 'idp_risk',
+          'jsonType.label': 'String',
+          'id.token.claim': 'true',
+          'access.token.claim': 'true',
+          'introspection.token.claim': 'true',
+        }),
+      }),
+    ]),
+  })
+}
+
+// Registers the independent account center client on a realm configuration without altering other clients.
+export function withAccountClient(realmConfig, options = {}) {
+  if (!realmConfig || typeof realmConfig !== 'object' || Array.isArray(realmConfig) ||
+      typeof realmConfig.realm !== 'string' || realmConfig.realm.trim() === '' ||
+      !Array.isArray(realmConfig.clients)) {
+    throw new TypeError('Geçersiz kimlik alanı yapılandırması')
+  }
+  const client = accountClientConfig(options)
+  const others = realmConfig.clients.filter(entry => entry?.clientId !== client.clientId)
+  return {...realmConfig, clients: [...others, client]}
 }
