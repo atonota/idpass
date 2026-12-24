@@ -3,6 +3,9 @@
 // Two requests at the same moment cannot both spend the same cents.
 // The customer comes from the server's own client table. A request never names its customer or its price.
 // Only the new paid operation is stopped. Sign-in, sessions and security work never call this module.
+// When a charge is refused, the customer's own notice address gets a warning before the refusal is answered.
+// A failed warning never turns the refusal into a charge.
+import {verifiedAddress} from '../alerts.mjs'
 
 const SEGMENT = /^[A-Za-z0-9._~-]+$/
 
@@ -57,18 +60,48 @@ export class SqlBudgets {
 // customerOf(clientId) is the server's trusted client table. It returns the customer id or null.
 // priceOf(service) is the server's trusted price list. It returns cents or null for an unknown service.
 // store is SqlBudgets in production: reserve({customer, cents}).
+// addressOf(customer) is the server's notice address table. mailer is SmtpMailer from alerts.mjs: send({to, subject, text}).
+// Give both or neither. Without them a refusal is answered with no warning.
 export class SpendingLimit {
   #customerOf
   #priceOf
   #store
+  #addressOf
+  #mailer
 
-  constructor({customerOf, priceOf, store} = {}) {
+  constructor({customerOf, priceOf, store, addressOf, mailer} = {}) {
     if (typeof customerOf !== 'function') throw new TypeError('Geçersiz müşteri tablosu')
     if (typeof priceOf !== 'function') throw new TypeError('Geçersiz fiyat listesi')
     if (!store || typeof store.reserve !== 'function') throw new TypeError('Geçersiz bütçe deposu')
+    if ((addressOf === undefined) !== (mailer === undefined)) throw new TypeError('Bildirim adresi ve posta gönderici birlikte verilmeli')
+    if (addressOf !== undefined && typeof addressOf !== 'function') throw new TypeError('Geçersiz bildirim adresi tablosu')
+    if (mailer !== undefined && typeof mailer?.send !== 'function') throw new TypeError('Geçersiz posta gönderici')
     this.#customerOf = customerOf
     this.#priceOf = priceOf
     this.#store = store
+    this.#addressOf = addressOf
+    this.#mailer = mailer
+  }
+
+  // Sends one warning to the customer's own address. Returns 'sent', 'failed' or 'no-address'.
+  async #warn({customer, service, cents: price, remaining}) {
+    let to
+    try {
+      to = verifiedAddress({email: this.#addressOf(customer), emailVerified: true})
+    } catch {
+      to = null
+    }
+    if (!to) return 'no-address'
+    try {
+      await this.#mailer.send({
+        to,
+        subject: 'Harcama sınırına ulaşıldı',
+        text: `${service} hizmeti ${price} sent tutuyor. Kalan bütçeniz ${remaining} sent. İşlem yapılmadı ve borç yazılmadı.`,
+      })
+      return 'sent'
+    } catch {
+      return 'failed'
+    }
   }
 
   // request is {clientId, service}, taken from the server's verified client. Any other field is ignored.
@@ -93,6 +126,8 @@ export class SpendingLimit {
     }
     if (!result || typeof result.accepted !== 'boolean') throw new Error('Bütçe kaydı doğrulanamadı')
     const remaining = cents(result.remaining, 'Bütçe kaydı doğrulanamadı')
-    return Object.freeze({status: result.accepted ? 'accepted' : 'limit-reached', customer, service, cents: price, remaining})
+    const answer = {status: result.accepted ? 'accepted' : 'limit-reached', customer, service, cents: price, remaining}
+    if (!result.accepted && this.#mailer) answer.alert = await this.#warn(answer)
+    return Object.freeze(answer)
   }
 }
