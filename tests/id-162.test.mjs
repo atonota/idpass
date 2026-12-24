@@ -24,6 +24,7 @@ test('ID-162: paketi temiz projede kur, giriş başlat ve uyumsuz ana sürümü 
     capacitor: 'CapacitorLogin',
   }
   const entries = Object.keys(adapters).map(name => 'sdk/' + name + '/login.mjs')
+  entries.push('keys.d.mts', 'sdk/typescript/login.ts')
   assert.ok(files.every(f => entries.includes(f) || /^(?:package\.json|LICENSE|README\.md|(?:(?:sdk|cloud|account|oidc)\/)?[\w-]+\.mjs)$/.test(f)), 'Unexpected files in SDK')
   for (const entry of entries) assert.ok(files.includes(entry), 'Missing SDK entry: ' + entry)
   for (const major of [26, 27]) {
@@ -45,6 +46,7 @@ test('ID-162: paketi temiz projede kur, giriş başlat ve uyumsuz ana sürümü 
     const script = `
       import {Idpass} from '@atonota/idpass'
       import assert from 'node:assert/strict'
+      assert.ok(import.meta.resolve('@atonota/idpass/sdk/typescript/login').endsWith('/sdk/typescript/login.ts'))
       for (const [name, symbol] of Object.entries(${JSON.stringify(adapters)})) {
         const entry = '@atonota/idpass/sdk/' + name + '/login'
         const adapter = await import(entry)
