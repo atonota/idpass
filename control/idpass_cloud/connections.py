@@ -21,7 +21,7 @@ DIRECTORY = "Idpass Directory Connection"
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,139}")
 # Same monthly price per connection as cloud/quote.mjs, in whole cents.
 CONNECTION_CENTS = 4900
-CHARGE_FIELDS = ["verified", "enabled", "charge_approved_by", "charge_approved_at"]
+CHARGE_FIELDS = ["name", "verified", "enabled", "charge_approved_by", "charge_approved_at"]
 
 
 def _now_ms() -> int:

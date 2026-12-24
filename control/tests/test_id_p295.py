@@ -56,7 +56,7 @@ def site(directories):
 
     def get_all(kind, filters, fields):
         return [
-            {"name": key, **{f: row.get(f) for f in fields}}
+            {f: key if f == "name" else row.get(f) for f in fields}
             for key, row in sorted(db.rows[kind].items())
             if all(row.get(f) == v for f, v in filters.items())
         ]
