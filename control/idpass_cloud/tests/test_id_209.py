@@ -55,7 +55,12 @@ def test_storage_is_owner_scoped_and_requires_exact_links():
         meta = loads((root / slug / f"{slug}.json").read_text())
         assert meta["name"] == name
         assert meta["module"] == "Idpass Cloud"
-        assert all(p["if_owner"] and p["role"] != "Guest" for p in meta["permissions"])
+        # ID-P220: only System Manager may read beyond ownership, and only read.
+        assert all(
+            (p.get("if_owner") and p["role"] != "Guest")
+            or (p == {"role": "System Manager", "read": 1} and name in ("Idpass Organization", "Idpass Application"))
+            for p in meta["permissions"]
+        )
         fields = {field["fieldname"]: field for field in meta["fields"]}
         for key, target in links.items():
             assert fields[key]["fieldtype"] == "Link"
