@@ -4,7 +4,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createHmac, randomBytes} from 'node:crypto'
-import {readFileSync} from 'node:fs'
+import {existsSync, readFileSync} from 'node:fs'
+import {readFile} from 'node:fs/promises'
+import {fileURLToPath} from 'node:url'
 import {userAttributeCondition} from './support/keycloak-conditions.mjs'
 import {ADMIN_CONFIG_BASE, createAdminAccessServer} from '../examples/admin-access/server.mjs'
 import {ADMIN_PATH, mountAdminPanel} from '../examples/admin-access/page.mjs'
@@ -469,4 +471,45 @@ test('ID-P227-ORNEK-B Yalnız parola veya istemciden gelen rol ve ikinci adım i
   } finally {
     await running.close()
   }
+})
+
+test('ID-P227 browser loads the adapter from the package root and uses only public settings', async t => {
+  const modulePath = '/node_modules/keycloak-js/lib/keycloak.js'
+  const moduleFile = fileURLToPath(new URL('..' + modulePath, import.meta.url))
+  // The dependency-free CI job runs before peer installation. Supply the peer at its exact path.
+  const peer = new Map()
+  if (!existsSync(moduleFile)) {
+    peer.set(moduleFile, "import './deprecations.js'; export default class Keycloak {}")
+    peer.set(fileURLToPath(new URL('../node_modules/keycloak-js/lib/deprecations.js', import.meta.url)), '')
+  }
+  const server = createAdminAccessServer({
+    url: 'https://trial.invalid', realm: 'trial-admin', clientId: 'browser&admin',
+    serviceToken: async () => 'trial-service-only',
+    readStatic: file => peer.get(file) ?? readFile(file),
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  const base = `http://127.0.0.1:${server.address().port}`
+  const html = await (await fetch(base + '/admin?realm=untrusted')).text()
+  const imports = JSON.parse(/<script type="importmap">([\s\S]*?)<\/script>/.exec(html)[1]).imports
+  assert.equal(imports['keycloak-js'], modulePath)
+  const response = await fetch(base + imports['keycloak-js'])
+  assert.equal(response.status, 200)
+  assert.match(response.headers.get('content-type'), /^text\/javascript/)
+  const code = await response.text()
+  assert.equal(code, peer.get(moduleFile) ?? await readFile(moduleFile, 'utf8'))
+  const asModule = text => 'data:text/javascript;base64,' + Buffer.from(text).toString('base64')
+  let source = code
+  for (const [, relative] of code.matchAll(/(?:import|from) ['"](\.\/[\w-]+\.js)['"]/g)) {
+    const dependency = await fetch(new URL(relative, response.url))
+    assert.equal(dependency.status, 200)
+    source = source.replace(relative, asModule(await dependency.text()))
+  }
+  const imported = await import(asModule(source))
+  assert.equal(typeof imported.default, 'function')
+  assert.equal((await fetch(base + '/node_modules/keycloak-js/package.json')).status, 404)
+  assert.match(html, /name="idpass-url" content="https:\/\/trial.invalid"/)
+  assert.match(html, /name="idpass-realm" content="trial-admin"/)
+  assert.match(html, /name="idpass-client" content="browser&amp;admin"/)
+  assert.doesNotMatch(html, /untrusted|trial-service-only/)
 })

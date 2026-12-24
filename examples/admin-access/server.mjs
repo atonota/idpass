@@ -4,7 +4,7 @@
 import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {fileURLToPath} from 'node:url'
-import {join, normalize, sep} from 'node:path'
+import {join} from 'node:path'
 import {IdentityConfigManager, MemoryConfigChangeLog, identityConfigHandler} from '@atonota/idpass'
 import {KeycloakAdmin} from '@atonota/idpass/alerts'
 
@@ -31,10 +31,15 @@ function resolveStatic(pathname, root) {
   if (files.has(pathname)) return join(root, files.get(pathname))
   const idpassModule = /^\/idpass\/([a-z0-9-]+\.mjs)$/.exec(pathname)
   if (idpassModule) return join(packageRoot, idpassModule[1])
-  let relative
-  try { relative = normalize(decodeURIComponent(pathname).slice(1)).split(sep).join('/') } catch { return null }
-  if (!/\.(m?js)$/.test(relative)) return null
-  return relative.startsWith('node_modules/keycloak-js/') ? join(root, relative) : null
+  if (/^\/node_modules\/keycloak-js\/lib\/[a-zA-Z0-9_-]+\.js$/.test(pathname)) {
+    return join(packageRoot, pathname.slice(1))
+  }
+  return null
+}
+
+function publicPage(template, settings) {
+  return template.toString().replace(/{{(url|realm|clientId)}}/g, (_, key) =>
+    String(settings[key]).replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;'))
 }
 
 function readBody(incoming) {
@@ -77,7 +82,9 @@ export function createAdminAccessServer({
   fetch = globalThis.fetch,
   store,
   timeZone,
+  clientId = 'idpass-local',
   root = here,
+  readStatic = readFile,
 } = {}) {
   const handleConfig = createAdminAccessHandler({url, realm, serviceToken, fetch, store, timeZone})
   const server = createServer(async (incoming, outgoing) => {
@@ -116,7 +123,8 @@ export function createAdminAccessServer({
     const file = incoming.method === 'GET' ? resolveStatic(pathname, root) : null
     try {
       if (!file) throw new Error('not found')
-      const content = await readFile(file)
+      const source = await readStatic(file)
+      const content = pages.has(pathname) ? publicPage(source, {url, realm, clientId}) : source
       outgoing.writeHead(200, {
         ...BASE_HEADERS,
         'content-type': types[file.slice(file.lastIndexOf('.'))],
@@ -134,12 +142,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const {
     IDPASS_URL: baseUrl,
     IDPASS_REALM: realm,
+    IDPASS_PUBLIC_CLIENT: clientId,
     IDPASS_ADMIN_CLIENT: client,
     IDPASS_ADMIN_SECRET: secret,
     PORT,
   } = process.env
-  if (!baseUrl || !realm || !client || !secret) {
-    console.error('IDPASS_URL, IDPASS_REALM, IDPASS_ADMIN_CLIENT ve IDPASS_ADMIN_SECRET değerlerini verin.')
+  if (!baseUrl || !realm || !clientId || !client || !secret) {
+    console.error('IDPASS_URL, IDPASS_REALM, IDPASS_PUBLIC_CLIENT, IDPASS_ADMIN_CLIENT ve IDPASS_ADMIN_SECRET değerlerini verin.')
     process.exit(1)
   }
   const issuer = baseUrl.replace(/\/+$/, '') + '/realms/' + encodeURIComponent(realm)
@@ -154,7 +163,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     if (!response.ok) throw new Error('Hizmet anahtarı alınamadı')
     return (await response.json()).access_token
   }
-  const server = createAdminAccessServer({url: baseUrl, realm, serviceToken})
+  const server = createAdminAccessServer({url: baseUrl, realm, clientId, serviceToken})
   server.listen(Number(PORT ?? 5173), '127.0.0.1', () => {
     console.log('http://127.0.0.1:' + server.address().port + '/admin')
   })

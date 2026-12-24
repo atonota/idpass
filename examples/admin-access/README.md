@@ -23,10 +23,13 @@ Sunucu istemciden gelen hiçbir rol veya ikinci adım iddiasına (`X-Role`, `X-A
 Bu örneği yalnız yalıtılmış bir Keycloak deneme alanıyla çalıştırın. Gerçek müşteri veya üretim hesabı kullanmayın.
 
 1. Deneme alanında `view-realm`, `manage-realm` ve `view-users` yetkili bir hizmet istemcisi tanımlayın.
-2. Tarayıcı denemesi için `keycloak-js@26` paketini kurun.
-3. Ortam değişkenlerini verin: `IDPASS_URL`, `IDPASS_REALM`, `IDPASS_ADMIN_CLIENT`, `IDPASS_ADMIN_SECRET`.
-4. Depo kökünde sunucuyu başlatın: `node examples/admin-access/server.mjs`
-5. Tarayıcıda `http://127.0.0.1:5173/admin` adresini açın.
+2. Aynı alanda tarayıcı için ayrı bir istemci oluşturun. “Client authentication” ayarını kapatın. “Standard flow” ayarını açın. PKCE yöntemini `S256` seçin.
+3. “Valid redirect URIs” alanına `http://127.0.0.1:5173/admin` yazın. “Web origins” alanına `http://127.0.0.1:5173` yazın. Farklı bir bağlantı noktası kullanıyorsanız iki adresi de güncelleyin.
+4. Sunucuda `IDPASS_URL` ve `IDPASS_REALM` değerlerini belirleyin. Tarayıcı da bu adresi ve alanı kullanır. Tarayıcı istemcisinin adını `IDPASS_PUBLIC_CLIENT` değişkenine yazın.
+5. Hizmet istemcisinin adını `IDPASS_ADMIN_CLIENT` değişkenine yazın. Gizli anahtarı yalnız sunucuda `IDPASS_ADMIN_SECRET` değişkeninde tutun.
+6. Depo kökünde `npm install --ignore-scripts --no-save --no-package-lock keycloak-js@26` komutunu çalıştırın.
+7. Depo kökünde `node examples/admin-access/server.mjs` komutunu çalıştırın.
+8. Tarayıcıda `http://127.0.0.1:5173/admin` adresini açın.
 
 ## Doğrulama sınırı
 
