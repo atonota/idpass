@@ -86,6 +86,9 @@ function deviceRow(device) {
   if (device.current) {
     return `<li class="device">${name}<br><span class="note">Bu cihaz. Bu cihazdan çıkış yaparak kapatabilirsiniz.</span></span></li>`
   }
+  if (device.canClose === false) {
+    return `<li class="device">${name}<br><span class="note">Cihaz kimliği eksik. Bu oturumu buradan kapatamazsınız.</span></span></li>`
+  }
   return `<li class="device">${name}</span>
 <form method="post" action="${CLOSE_PATH}"><button type="submit" name="deviceId" value="${escapeHtml(device.id)}">Kapat</button></form></li>`
 }

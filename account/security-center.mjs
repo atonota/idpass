@@ -77,6 +77,8 @@ function readDevices(answer) {
     const label = [browser, device.os].filter(text).join(', ')
     devices.push({
       id,
+      // A position can group alerts for this response, never select a device for deletion.
+      stableId: device.id != null,
       label: label || UNRECOGNIZED_DEVICE,
       recognized: label !== '',
       current: device.current === true || device.sessions.some(session => session.current === true),
@@ -179,7 +181,7 @@ export class SecurityCenter {
     }
     const devices = readDevices(rawDevices)
     const target = devices.find(device => device.id === input.deviceId)
-    if (!target || target.sessions.length === 0) {
+    if (!target?.stableId || target.sessions.length === 0) {
       throw Object.assign(new Error('Cihaz bulunamadı'), {code: 'DEVICE_NOT_FOUND'})
     }
     if (target.current) {
@@ -227,6 +229,7 @@ export class SecurityCenter {
       .sort((a, b) => (b.lastAccess ?? -1) - (a.lastAccess ?? -1) || (a.id < b.id ? -1 : 1))
       .map(device => Object.freeze({
         id: device.id,
+        ...(device.stableId ? {} : {canClose: false}),
         label: device.label,
         recognized: device.recognized,
         current: device.current,

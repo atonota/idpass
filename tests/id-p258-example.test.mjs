@@ -106,7 +106,13 @@ class IsolatedKeycloak {
         row.lastAccess = Math.max(row.lastAccess, session.last)
         devices.set(device.id, row)
       }
-      return Response.json([...devices.values()])
+      const rows = [...devices.values()]
+      if (this.unstableOrder) {
+        const [current, ...others] = rows
+        for (const row of others) delete row.id
+        return Response.json([current, ...this.unstableOrder(others)])
+      }
+      return Response.json(rows)
     }
     const remove = path.match(new RegExp(`^/realms/${REALM}/account/sessions/([^/]+)$`))
     if (remove && method === 'DELETE') {
@@ -147,6 +153,20 @@ function setup() {
 }
 
 const rows = html => [...html.matchAll(/<li class="device"[^>]*>([\s\S]*?)<\/li>/g)].map(match => match[1])
+
+test('ID-P258 kalıcı kimliği olmayan iki telefonun sırası değişince ikisi de açık kalır', async () => {
+  const {keycloak, computer, phone, open, close} = setup()
+  const other = keycloak.signIn(SUBJECT, {...PHONE, id: 'ikinci-telefon', browser: 'Firefox'})
+  keycloak.unstableOrder = devices => devices
+  const original = await (await open(computer.accessToken)).text()
+  assert.equal(rows(original).length, 3)
+  keycloak.unstableOrder = devices => devices.reverse()
+  const response = await close(computer.accessToken, 'device-2')
+  assert.equal(response.status, 404)
+  assert.ok(keycloak.alive(phone.sid))
+  assert.ok(keycloak.alive(other.sid))
+  assert.doesNotMatch(original, /name="deviceId"/)
+})
 
 test('ID-P258 örnek ekranı iki cihazı gösterir ve yalnız seçilen telefonu kapatır', async () => {
   const {keycloak, computer, phone, open, close, refresh} = setup()
