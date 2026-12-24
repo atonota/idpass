@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <!-- Write your idpass app number here. -->
+  <meta name="idpass-app" content="ornek-uygulama">
+  <title>idpass düğmesi örneği</title>
+  <script type="importmap">
+  {
+    "imports": {
+      "@atonota/idpass": "/node_modules/@atonota/idpass/headless.mjs",
+      "@atonota/idpass/sdk/bootstrap": "/node_modules/@atonota/idpass/sdk/bootstrap.mjs",
+      "@atonota/idpass/sdk/button": "/node_modules/@atonota/idpass/sdk/button.mjs",
+      "keycloak-js": "/node_modules/keycloak-js/lib/keycloak.js"
+    }
+  }
+  </script>
+  <style>
+    :root {
+      --font: Outfit, system-ui, sans-serif;
+      --text-size: 1rem;
+      --color-text: #1d2433;
+      --color-muted: #4a5468;
+      --color-page: #f6f7f9;
+      --color-action: #234f9c;
+      --color-action-hover: #1b3f7d;
+      --color-on-action: #ffffff;
+      --space: 1rem;
+      --radius: 0.5rem;
+      --hit: 2.75rem;
+      --motion: 160ms cubic-bezier(.65, 0, .35, 1);
+    }
+    body {
+      margin: 0; padding: var(--space); font: var(--text-size)/1.5 var(--font);
+      color: var(--color-text); background: var(--color-page);
+    }
+    main { max-width: 40rem; margin: 0 auto; }
+    #status { color: var(--color-muted); min-height: 1.5em; }
+    #sign-in button {
+      min-height: var(--hit); padding: 0 calc(var(--space) * 1.25); border: 0; border-radius: var(--radius);
+      font: inherit; color: var(--color-on-action); background: var(--color-action); cursor: pointer;
+      transition: background-color var(--motion);
+    }
+    #sign-in button:hover { background: var(--color-action-hover); }
+    #sign-in button[aria-busy="true"] { cursor: progress; }
+    /* Keyboard focus is an underline, not a ring around the button. */
+    #sign-in button:focus-visible { outline: none; text-decoration: underline; text-decoration-thickness: 0.2em; text-underline-offset: 0.25em; }
+    @media (forced-colors: active) { #sign-in button:focus-visible { outline: 2px solid CanvasText; } }
+    @media (prefers-reduced-motion: reduce) { #sign-in button { transition: none; } }
+  </style>
+  <script type="module" src="/main.mjs"></script>
+</head>
+<body>
+  <main>
+    <h1>Profil</h1>
+    <p id="status" role="status" aria-live="polite"></p>
+    <div id="sign-in"></div>
+    <p id="profile" hidden></p>
+  </main>
+</body>
+</html>
