@@ -44,8 +44,10 @@ export class MemoryOrganizationEvents {
       retained.push({id: event.id, remainingMs})
     }
     const {removed} = this.removeExpired({organization, before: now - days * DAY, ids, holds})
-    this.#deliveries.push({organization, exportedAt: now, count: records.length, removed, retained})
-    return {records}
+    const delivery = {organization, exportedAt: now, count: records.length, removed, retained}
+    this.#deliveries.push(structuredClone(delivery))
+    // The receipt is also returned, so the caller can keep it in a durable store.
+    return {records, delivery}
   }
 
   record(event) {
