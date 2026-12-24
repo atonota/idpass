@@ -1,3 +1,4 @@
+import {createServer} from 'node:http'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {DedicatedServers} from '../cloud/dedicated.mjs'
@@ -138,4 +139,35 @@ test('ID-181 boş sorgu ya da aynı sunucuya ikinci yol ayrı müşteri oluştur
   for (const extra of ['?', '#', '.', '/ayri-yol']) {
     assert.throws(() => trial({servers: {[ADA]: ADA_SERVER, [BORA]: ADA_SERVER + extra}}), TypeError)
   }
+})
+
+test('IP-E09 Özel sunucu kapanınca istek ortak sunucuya gitmez', async t => {
+  const calls = []
+  async function listen(name) {
+    const server = createServer((request, response) => {
+      calls.push([name, request.url])
+      response.end(name)
+    })
+    await new Promise((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(0, '127.0.0.1', resolve)
+    })
+    t.after(() => { if (server.listening) server.close() })
+    return {server, url: 'http://127.0.0.1:' + server.address().port}
+  }
+  const dedicated = await listen('ozel')
+  const shared = await listen('ortak')
+  const {router} = trial({servers: {[ADA]: dedicated.url, [BORA]: shared.url}})
+  async function visit(token) {
+    const {server, customer} = await router.route({token})
+    const response = await fetch(server + '/' + customer, {redirect: 'error'})
+    return response.text()
+  }
+  assert.equal(await visit('ada'), 'ozel')
+  assert.equal(await visit('bora'), 'ortak')
+  await new Promise(resolve => dedicated.server.close(resolve))
+  await assert.rejects(visit('ada'), TypeError)
+  await assert.rejects(router.route({token: 'ada', server: shared.url}), /Başka müşterinin/)
+  assert.equal(await visit('bora'), 'ortak')
+  assert.deepEqual(calls, [['ozel', '/ada'], ['ortak', '/bora'], ['ortak', '/bora']])
 })

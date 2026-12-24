@@ -151,3 +151,22 @@ test('ID-156 dönem sonrası onay önceki ayın faturasına girmez', async () =>
   assert.equal(draft.total, 120000)
   assert.deepEqual(excluded, ['sms-pack'])
 })
+
+test('IP-U08 Ay sonundaki onay bir kez faturaya girer. Yeni ayın onayı toplamı değiştirmez.', async () => {
+  const boundary = Date.UTC(2026, 11, 1)
+  const extras = [
+    {...EXTRAS[0], approval: {by: 'ayse', at: boundary - 1}},
+    {...EXTRAS[1], approval: {by: 'ayse', at: boundary}},
+  ]
+  const {drafts, store} = trial({extras})
+  const closing = {customer: 'acme', month: '2026-11'}
+  const first = await drafts.close(closing)
+  assert.deepEqual(first.excluded, ['support'])
+  assert.equal(first.draft.total, 135000)
+  assert.deepEqual(first.draft.lines.map(row => row.id), ['mau', 'sms-pack'])
+  extras[1].approval.at += 1000
+  const repeated = await drafts.close(closing)
+  assert.deepEqual(repeated.draft, first.draft)
+  assert.equal(store.rows.size, 1)
+  assert.equal(store.saves.length, 1)
+})

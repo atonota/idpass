@@ -238,3 +238,23 @@ test('Kuyruk dolunca gönderen geçici hata alır', async () => {
     await relay.close()
   }
 })
+
+test('IP-S08 Posta sunucusu dönünce yalnız yeni bağlantı bir kez ulaşır', async t => {
+  const run = await trial()
+  t.after(() => run.close())
+  const old = keycloakMessage(actionToken(start))
+  await keycloakSends(run.port, old.data)
+  assert.equal((await run.relay.deliver()).failed, 1)
+  run.state.now = start + lifespan / 2
+  const current = keycloakMessage(actionToken(run.state.now))
+  await keycloakSends(run.port, current.data)
+  assert.equal((await run.relay.deliver()).failed, 2)
+  assert.equal(run.queue.size, 2)
+  run.state.now = start + lifespan + 1000
+  run.state.up = true
+  assert.deepEqual(await run.relay.deliver(), {sent: 1, expired: 1, failed: 0})
+  assert.deepEqual(await run.relay.deliver(), {sent: 0, expired: 0, failed: 0})
+  assert.equal(run.inbox.length, 1)
+  assert.equal(linkDeadline(run.inbox[0]), linkDeadline(current.data))
+  assert.ok(linkDeadline(run.inbox[0]) > run.state.now)
+})

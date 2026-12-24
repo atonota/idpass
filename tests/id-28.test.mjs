@@ -177,3 +177,13 @@ test('Değişiklik sonunda başka hesap dönerse oturum kapanır', async () => {
   assert.equal(app.identity, null)
   assert.equal(app.email, null)
 })
+
+test('IP-B45 adres değişikliği açık kalır ve yeni adres doğrulama ister', () => {
+  const action = realm.requiredActions.find(item => item.alias === 'UPDATE_EMAIL')
+  assert.equal(action?.providerId, 'UPDATE_EMAIL')
+  assert.equal(action.enabled, true)
+  assert.equal(action.defaultAction, false)
+  assert.equal(realm.verifyEmail, true)
+  assert.equal(realm.editUsernameAllowed, false)
+  assert.ok(realm.enabledEventTypes.includes('UPDATE_EMAIL'))
+})
