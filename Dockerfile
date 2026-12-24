@@ -16,7 +16,8 @@ COPY --chown=1000:0 theme/ /opt/keycloak/themes/identity/
 COPY --from=styles --chown=1000:0 /out/ /opt/keycloak/themes/identity/login/resources/
 COPY --from=styles --chown=1000:0 /providers/idpass-session-reset.jar /opt/keycloak/providers/idpass-session-reset.jar
 # Admin console and admin API answer only callers on IDPASS_ADMIN_NETWORKS (CIDR list).
-# Without the setting only loopback and private address ranges may reach them.
+# Without the setting only loopback may reach them.
+# Keep public proxies outside the allowed networks and deny admin paths at the public edge.
 COPY --chown=1000:0 keycloak.json /opt/keycloak/data/import/idpass-local-realm.json
 # update-email: a new address is used only after its link is opened.
 CMD ["start-dev", "--import-realm", "--features=update-email,recovery-codes"]

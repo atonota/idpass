@@ -21,7 +21,6 @@ const CLIENT_IMAGE = 'alpine:3'
 const NET = Object.freeze({public: `${PREFIX}-genel`, private: `${PREFIX}-yonetim`})
 const SUBNET = Object.freeze({public: '10.216.32.0/24', private: '10.216.16.0/24'})
 const KC = `${PREFIX}-kc`
-const BASE = `http://${KC}:8080`
 const ADMIN_USER = 'deneme-yonetici'
 const ADMIN_PASSWORD = randomBytes(18).toString('hex')
 const SKIP = 'Gerçek sunucu istenmedi. Bu sınama geçmiş sayılmaz.'
@@ -38,13 +37,13 @@ async function docker(args, {env = {}, allowFail = false} = {}) {
 
 // Sends one request from a throwaway client container on the given network.
 // The token travels in the environment, so it never appears in a command line.
-async function request(network, path, {token, form} = {}) {
+async function request(network, path, {token, form, host = KC} = {}) {
   const env = {P216_TOKEN: token ?? '', P216_FORM: form ?? ''}
   const script = [
     'set -- -S -q -T 20 -O /tmp/body',
     '[ -n "$P216_TOKEN" ] && set -- "$@" --header "Authorization: Bearer $P216_TOKEN"',
     '[ -n "$P216_FORM" ] && set -- "$@" --post-data "$P216_FORM"',
-    `wget "$@" "${BASE}${path}" 2>/tmp/head`,
+    `wget "$@" "http://${host}:8080${path}" 2>/tmp/head`,
     'grep -m1 "HTTP/" /tmp/head | awk \'{print $2}\'',
     'echo ---',
     'cat /tmp/body 2>/dev/null || true',
@@ -131,4 +130,24 @@ test('ID-P216-B genel giriş adresi yönetim ekranını sunmaz', {timeout: 5 * 6
   const realm = await request(NET.public, '/admin/realms/idpass-local', {token})
   assert.equal(realm.status, 404)
   assert.doesNotMatch(realm.body, /idpass-local/)
+})
+
+test('ID-P216-C izin listesi yoksa başka bir özel ağ da yönetimi açamaz', {timeout: 5 * 60_000}, async t => {
+  if (!ENABLED) { t.skip(SKIP); return }
+  const isolated = KC + '-default'
+  await docker(['run', '-d', '--name', isolated, '--network', NET.public, IMAGE])
+  try {
+    for (let attempt = 0; attempt < 60; attempt++) {
+      const ready = await request(NET.public, '/realms/idpass-local/.well-known/openid-configuration', {host: isolated})
+      if (ready.status === 200) {
+        const response = await request(NET.public, '/admin/master/console/', {host: isolated})
+        assert.equal(response.status, 404)
+        return
+      }
+      await new Promise(resolve => setTimeout(resolve, 2000))
+    }
+    assert.fail('İkinci deneme sunucusu açılmadı.')
+  } finally {
+    await docker(['rm', '-f', isolated])
+  }
 })

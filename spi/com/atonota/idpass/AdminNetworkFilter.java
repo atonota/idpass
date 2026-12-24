@@ -23,7 +23,7 @@ import org.jboss.resteasy.reactive.server.spi.ServerHttpRequest;
  * <p>The same Keycloak listener serves customers and admins. A caller whose TCP address is outside
  * IDPASS_ADMIN_NETWORKS gets 404 for every admin path. Customer paths are not touched.
  * IDPASS_ADMIN_NETWORKS is a comma separated list of CIDR ranges, for example 10.20.0.0/24.
- * Without the setting only loopback and private address ranges may reach the admin paths.
+ * Without the setting only loopback may reach the admin paths.
  * A broken setting closes the admin paths for everyone.
  */
 @Provider
@@ -33,7 +33,7 @@ public class AdminNetworkFilter implements ContainerRequestFilter {
 
   static final String SETTING = "IDPASS_ADMIN_NETWORKS";
   static final String DEFAULT_NETWORKS =
-      "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,::1/128,fc00::/7";
+      "127.0.0.0/8,::1/128";
 
   private static final Logger LOG = Logger.getLogger(AdminNetworkFilter.class.getName());
   private static final List<Network> NETWORKS = load(System.getenv(SETTING));
