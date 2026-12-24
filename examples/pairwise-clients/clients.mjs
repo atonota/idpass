@@ -28,7 +28,15 @@ export function pairwiseClients(apps, saltOf) {
       directAccessGrantsEnabled: false, redirectUris: [`https://${app.host}/cb`], webOrigins: [`https://${app.host}`],
     }
     if (client.clientId !== app.clientId) throw new Error('Kayıtlı uygulama kimliği değiştirilemez')
-    return withPairwiseSubject(client, app.host, salt)
+    // Pairwise sub alone does not remove profile claims inherited from the realm.
+    // Do not silently discard custom mappers or let them expose a shared identifier.
+    if (client.protocolMappers?.some(item => item.protocolMapper !== mapper)) {
+      throw new Error('Ek kimlik eşlemelerini ayrı inceleyin')
+    }
+    return withPairwiseSubject({
+      ...client, defaultClientScopes: [], optionalClientScopes: [],
+      attributes: {...client.attributes, 'exclude.session.state.from.auth.response': 'true'},
+    }, app.host, salt)
   })
 }
 

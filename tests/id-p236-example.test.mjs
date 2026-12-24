@@ -32,6 +32,23 @@ test('id-p236-example.test.mjs#olumlu: iki uygulama ayrı sektör alır, aynı u
   assert.deepEqual(pairwiseClients([{...exampleApps[0], existing: ada}], app => salts[app.clientId]), [ada])
 })
 
+test('ID-P236 yeni ve kayıtlı uygulamalar ortak kişisel bilgileri istemez', () => {
+  const salt = newSalt()
+  const [client] = pairwiseClients([exampleApps[0]], () => salt)
+  const existing = {...client, defaultClientScopes: ['profile', 'email'], optionalClientScopes: ['address', 'phone'],
+    attributes: {'pkce.code.challenge.method': 'S256'}}
+  const [updated] = pairwiseClients([{...exampleApps[0], existing}], () => salt)
+  for (const entry of [client, updated]) {
+    assert.deepEqual(entry.defaultClientScopes, [])
+    assert.deepEqual(entry.optionalClientScopes, [])
+    assert.equal(entry.attributes['exclude.session.state.from.auth.response'], 'true')
+  }
+  assert.equal(updated.attributes['pkce.code.challenge.method'], 'S256')
+  assert.deepEqual(existing.defaultClientScopes, ['profile', 'email'])
+  const custom = {...existing, protocolMappers: [...client.protocolMappers, {protocolMapper: 'oidc-usermodel-property-mapper'}]}
+  assert.throws(() => pairwiseClients([{...exampleApps[0], existing: custom}], () => salt), /eşleme/)
+})
+
 test('id-p236-example.test.mjs#olumsuz: ortak sektör, ortak tuz ve tuz değişimi reddedilir', () => {
   const [first, second] = exampleApps
   const salts = saltsFor(exampleApps)
@@ -87,7 +104,17 @@ test('id-p236-example.test.mjs#canli: örnek istemciler yerel Keycloak’ta ayr�
         const body = await (await ok(await fetch(`${base}/realms/${realm}/protocol/openid-connect/token`, {method: 'POST',
           body: form({grant_type: 'password', client_id: clientId, client_secret: secret, username: 'deneme-kisi', password, scope: 'openid'})}))).json()
         const [access, id] = [body.access_token, body.id_token].map(jwt => JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url')))
+        const info = await (await ok(await fetch(`${base}/realms/${realm}/protocol/openid-connect/userinfo`, {
+          headers: {authorization: `Bearer ${body.access_token}`},
+        }))).json()
+        assert.ok(access.sub)
         assert.equal(access.sub, id.sub)
+        assert.equal(info.sub, id.sub)
+        for (const claims of [id, access, info]) {
+          for (const field of ['email', 'name', 'given_name', 'family_name', 'preferred_username', 'phone_number', 'address']) {
+            assert.equal(Object.hasOwn(claims, field), false, field)
+          }
+        }
         return access.sub
       }
       const [ada, bora] = exampleApps.map(app => app.clientId)
