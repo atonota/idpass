@@ -11,7 +11,9 @@ export const MESSAGES = Object.freeze({
   cancelled: 'Doğrulamayı iptal ettiniz. İzin kaldırılmadı.',
   mismatch: 'Başka bir hesapla doğrulandınız. İzin kaldırılmadı.',
   missing: 'Bu izin artık yok. Liste yenilendi.',
-  failed: 'İşlem tamamlanmadı. İzin listesi değişmedi.',
+  failed: 'İzin listesi yüklenemedi. Sayfayı yenileyin.',
+  unknown: 'İşlemin sonucu doğrulanamadı. Güncel izin listesini kontrol edin.',
+  unavailable: 'İşlemin sonucu doğrulanamadı. İzin listesini görmek için sayfayı yenileyin.',
 })
 
 const BUSY = new Set(['loading', 'verifying', 'revoking'])
@@ -30,6 +32,10 @@ export function mountConsentScreen(root, {auth, adapter, fetch = globalThis.fetc
     const busy = BUSY.has(state.status)
     const empty = state.status === 'ready' && state.apps.length === 0 ? MESSAGES.empty : ''
     status.textContent = busy ? MESSAGES[state.status] : note || empty
+    if (state.status === 'error' && note === MESSAGES.unavailable) {
+      list.replaceChildren()
+      return
+    }
     list.replaceChildren(...state.apps.map(app => {
       const item = document.createElement('li')
       const name = document.createElement('span')
@@ -55,7 +61,11 @@ export function mountConsentScreen(root, {auth, adapter, fetch = globalThis.fetc
         REAUTH_CANCELLED: MESSAGES.cancelled,
         IDENTITY_MISMATCH: MESSAGES.mismatch,
         CONSENT_NOT_FOUND: MESSAGES.missing,
-      }[error?.code] ?? MESSAGES.failed
+      }[error?.code] ?? MESSAGES.unknown
+      // The removal may have succeeded. Retry the read once, never the removal.
+      if (note === MESSAGES.unknown && apps.state.status === 'error' && auth.state.authenticated) {
+        try { await apps.load() } catch { note = MESSAGES.unavailable }
+      }
     }
     render(apps.state)
   }

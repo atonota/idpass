@@ -108,6 +108,10 @@ class TrialKeycloak {
     if (!subject) return new Response(null, {status: 401})
     const consents = this.consents.get(subject)
     if (init.method === 'GET' && pathname === APPLICATIONS) {
+      if (this.deletes.length && this.readFailures > 0) {
+        this.readFailures--
+        return new Response(null, {status: 503})
+      }
       return Response.json([...consents].map(([clientId, name]) => ({
         clientId, clientName: name, consent: {grantedScopes: [{name: 'profile'}]},
       })))
@@ -174,6 +178,22 @@ async function openScreen() {
   // The sign-in is now 10 minutes old. Removing a consent needs one from the last 5 minutes.
   clock.advance(600)
   return {keycloak, auth, root, screen, password, takvimToken}
+}
+
+for (const count of [1, 2]) {
+  test(`İzin kaldırıldıktan sonra liste ${count} kez okunamazsa ekran eski sonucu bildirmez`, async t => {
+    const s = await openScreen()
+    t.after(() => { s.screen.close(); s.auth.close() })
+    s.keycloak.readFailures = count
+    const pending = s.screen.revoke('takvim')
+    await tick()
+    s.keycloak.finishPrompt({email: 'ece@id-p259-ornek.example.test', password: s.password})
+    await pending
+    assert.deepEqual(s.keycloak.deletes, [`${APPLICATIONS}/takvim/consent`])
+    assert.match(statusText(s.root), /doğrulanamadı/)
+    assert.equal(s.keycloak.readFailures, 0)
+    assert.deepEqual(rows(s.root), count === 1 ? [{name: 'Muhasebe', disabled: false}] : [])
+  })
 }
 
 test('id-p259-consents.test.mjs#bir: IP-B47 örnek ekran yeniden doğrulamadan sonra izni kaldırır ve listeyi günceller', async () => {
