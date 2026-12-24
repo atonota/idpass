@@ -8,7 +8,9 @@
   "directory_alias",
   "organization",
   "verified",
-  "enabled"
+  "enabled",
+  "charge_approved_by",
+  "charge_approved_at"
  ],
  "fields": [
   {
@@ -39,6 +41,19 @@
    "label": "Enabled",
    "default": "0",
    "read_only": 1
+  },
+  {
+   "fieldname": "charge_approved_by",
+   "fieldtype": "Data",
+   "label": "Charge approved by (member)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "charge_approved_at",
+   "fieldtype": "Long Int",
+   "label": "Charge approved at (epoch ms)",
+   "read_only": 1,
+   "non_negative": 1
   }
  ],
  "permissions": [
