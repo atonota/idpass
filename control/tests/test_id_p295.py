@@ -6,8 +6,6 @@ so a repeated request sees what the first one wrote. No real account or money is
 
 from types import SimpleNamespace
 
-import pytest
-
 from control.idpass_cloud.connections import (
     CONNECTION_CENTS,
     activate_for_admin,
@@ -97,6 +95,8 @@ def test_approved_connection_is_billed_once_after_repeat():
 
 
 def test_connection_that_is_not_set_up_is_never_billed():
+    import pytest
+
     f = site({"ada-sso": directory(verified=0), "ada-ldap": directory()})
     with pytest.raises(PermissionError):
         activate_for_admin(f, "ada", "ada-sso", now=lambda: APPROVED_AT)

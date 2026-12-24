@@ -15,12 +15,8 @@ const NOW = Date.parse('2026-12-02T09:00:00.000Z')
 // "ada" approves one working connection twice. "bora" has a connection that was enabled
 // without approval and one that was never set up. Prints connection_charges() per organization.
 const PRODUCER = String.raw`
-import json, sys, types
+import json, sys
 sys.path.insert(0, sys.argv[1])
-try:
-    import pytest
-except ImportError:
-    sys.modules["pytest"] = types.ModuleType("pytest")
 from control.idpass_cloud.connections import activate_for_admin, connection_charges
 from control.tests.test_id_p295 import APPROVED_AT, directory, site
 
