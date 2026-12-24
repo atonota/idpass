@@ -194,3 +194,19 @@ test('ID-175 yetki başlığı büyük ve küçük harfle aynı sınırı kullan
   assert.equal((await send('ada-token')).status, 429)
   assert.equal((await send(undefined, {authorization: 'Bearer ada-token other'})).status, 401)
 })
+
+test('IP-S04 Yoğun istekler diğer kurumun hakkını tüketmez', async () => {
+  const max = 16
+  const {send, calls} = setup({max})
+  const load = Array.from({length: 128}, () => send('ada-token'))
+  const regular = Array.from({length: max}, () => send('bora-token'))
+  const [ada, bora] = await Promise.all([Promise.all(load), Promise.all(regular)])
+  assert.equal(ada.filter(response => response.status === 429).length, 112)
+  assert.equal(ada.filter(response => response.status === 200).length, max)
+  assert.ok(bora.every(response => response.status === 200))
+  for (const tenant of ['ada', 'bora']) {
+    const records = calls.filter(entry => entry.tenant === tenant)
+    assert.equal(records.length, max)
+    assert.ok(records.every(entry => entry.subject === tenant + '-user' && entry.client === tenant + '-app'))
+  }
+})
