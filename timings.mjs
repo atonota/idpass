@@ -53,7 +53,7 @@ const positive = value => Number.isFinite(value) && value > 0
 // Applies the promised sign-in load to a trial set and checks it against approved limits.
 // traffic: {perSecond, seconds}. Starts are open-loop, so a slow server does not lower the load.
 // limits: {p95Ms, maxErrorRate, minPerSecond}. All three are required.
-// attempt(index) runs one sign-in through Idpass with the same timings. Idpass records each result.
+// attempt(index, timings) supplies the per-attempt recorder to Idpass. Idpass records each result.
 // An attempt that leaves no record counts as missing and as an error. Nothing is left out.
 export class LoginLoadTrial {
   #version
@@ -90,38 +90,42 @@ export class LoginLoadTrial {
   async run(attempt) {
     if (typeof attempt !== 'function') throw new TypeError('Geçersiz giriş denemesi')
     const {perSecond, seconds, total} = this.#traffic
-    const before = this.#timings.entries.length
     const gap = 1000 / perSecond
     const starts = []
     const first = this.#clock.now()
     const runs = Array.from({length: total}, (_, index) => new Promise(resolve => {
       this.#clock.setTimeout(() => {
         starts.push(this.#clock.now())
-        let work
-        try { work = Promise.resolve(attempt(index)) } catch (error) { work = Promise.reject(error) }
-        work.then(resolve, resolve)
+        const entry = new LoginTimings({target: this.#timings.target})
+        const finish = rejected => {
+          const rows = entry.entries
+          if (rows.length !== 1) return resolve(null)
+          const [row] = rows
+          if (rejected && row.outcome === 'success') row.outcome = 'failure'
+          this.#timings.record(row.outcome, row.ms)
+          resolve(row)
+        }
+        Promise.resolve().then(() => attempt(index, entry)).then(() => finish(false), () => finish(true))
       }, Math.round(index * gap))
     }))
-    await Promise.all(runs)
-
-    const entries = this.#timings.entries.slice(before)
+    const entries = (await Promise.all(runs)).filter(Boolean)
     const count = outcome => entries.filter(entry => entry.outcome === outcome).length
     const missing = Math.max(0, total - entries.length)
     const success = count('success'), failure = count('failure'), timeout = count('timeout')
     const sorted = entries.map(entry => entry.ms).sort((a, b) => a - b)
     // Starts per second over the start window. One gap is added for the last start's own second.
-    const window = (Math.max(...starts) - first) + gap
+    const window = (starts.at(-1) - first) + gap
     const observed = Object.freeze({
       total, success, failure, timeout, missing,
-      errorRate: Math.round(((failure + timeout + missing) / total) * 1e6) / 1e6,
-      perSecond: Math.round((starts.length / (window / 1000)) * 1000) / 1000,
+      errorRate: (failure + timeout + missing) / total,
+      perSecond: starts.length / (window / 1000),
       p50Ms: percentile(sorted, 0.5),
       p95Ms: percentile(sorted, 0.95),
       p99Ms: percentile(sorted, 0.99),
       maxMs: sorted.at(-1) ?? 0,
     })
     const reasons = []
-    if (missing > 0 || entries.length > total) reasons.push('missing')
+    if (missing > 0) reasons.push('missing')
     if (observed.p95Ms > this.#limits.p95Ms) reasons.push('p95')
     if (observed.errorRate > this.#limits.maxErrorRate) reasons.push('error-rate')
     if (observed.perSecond < this.#limits.minPerSecond) reasons.push('rate')

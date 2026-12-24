@@ -91,8 +91,8 @@ function localKeycloak(clock, {workers, serviceMs, outcomeOf}) {
 const TRAFFIC = {perSecond: 20, seconds: 10}
 const LIMITS = {p95Ms: 800, maxErrorRate: 0.05, minPerSecond: 19}
 
-function signIn(clock, timings, keycloak, apps) {
-  return async index => {
+function signIn(clock, keycloak, apps) {
+  return async (index, timings) => {
     const app = new Idpass(keycloak.adapterFor(index), {returnTo, clock, timings, loginTimeout: 2000})
     apps.push(app)
     return app.login().then(state => state.status)
@@ -111,7 +111,7 @@ test('id-p326.test.mjs#bir: söz verilen yük onaylı sınırlar içinde kalır'
   })
   const apps = []
   const trial = new LoginLoadTrial({version, environment: 'yerel deneme kümesi', traffic: TRAFFIC, limits: LIMITS, timings, clock})
-  const evidence = await clock.drive(trial.run(signIn(clock, timings, keycloak, apps)))
+  const evidence = await clock.drive(trial.run(signIn(clock, keycloak, apps)))
   for (const app of apps) app.close()
 
   assert.equal(evidence.passed, true)
@@ -147,7 +147,7 @@ test('id-p326.test.mjs#iki: yavaş ve başarısız istekler hesaptan çıkmaz, a
   const keycloak = localKeycloak(clock, {workers: 2, serviceMs: i => 120 + (i % 5) * 40, outcomeOf: () => 'success'})
   const apps = []
   const trial = new LoginLoadTrial({version, environment: 'yerel deneme kümesi', traffic: TRAFFIC, limits: LIMITS, timings, clock})
-  const evidence = await clock.drive(trial.run(signIn(clock, timings, keycloak, apps)))
+  const evidence = await clock.drive(trial.run(signIn(clock, keycloak, apps)))
 
   assert.equal(evidence.passed, false)
   assert.deepEqual(evidence.reasons, ['p95', 'error-rate'])
@@ -172,10 +172,10 @@ test('Ölçülmeyen giriş eksik ölçüm sayılır ve deneme geçmez', async ()
   const timings = new LoginTimings({target: 500})
   const keycloak = localKeycloak(clock, {workers: 8, serviceMs: () => 100, outcomeOf: () => 'success'})
   const apps = []
-  const run = signIn(clock, timings, keycloak, apps)
+  const run = signIn(clock, keycloak, apps)
   const trial = new LoginLoadTrial({version, environment: 'yerel deneme kümesi', traffic: {perSecond: 10, seconds: 2}, limits: LIMITS, timings, clock})
   // One attempt breaks before it reaches Idpass. It leaves no measurement.
-  const evidence = await clock.drive(trial.run(index => index === 5 ? Promise.reject(new Error('bozuk')) : run(index)))
+  const evidence = await clock.drive(trial.run((index, entry) => index === 5 ? Promise.reject(new Error('bozuk')) : run(index, entry)))
   for (const app of apps) app.close()
   assert.equal(evidence.passed, false)
   assert.ok(evidence.reasons.includes('missing'))
@@ -192,4 +192,30 @@ test('Deneme üretim ortamında ve eksik sınırla başlamaz', () => {
   assert.throws(() => new LoginLoadTrial({...base, limits: {p95Ms: 800}}), /sınır/)
   assert.throws(() => new LoginLoadTrial({...base, traffic: {perSecond: 0, seconds: 10}}), /trafik/)
   assert.throws(() => new LoginLoadTrial({...base, version: ''}), /sürüm/)
+})
+
+test('İki kayıt eksik denemeyi gizleyemez, reddedilen giriş başarı sayılmaz', async () => {
+  const clock = new Clock()
+  const timings = new LoginTimings({target: 500})
+  const trial = new LoginLoadTrial({version, environment: 'test', traffic: {perSecond: 3, seconds: 1},
+    limits: {minPerSecond: 1, maxErrorRate: 0, p95Ms: 500}, timings, clock})
+  const result = await clock.drive(trial.run((index, entry) => {
+    if (index === 1) throw new Error('eksik')
+    entry.record('success', 42)
+    if (index === 0) entry.record('success', 43)
+    if (index === 2) return Promise.reject(new Error('iptal'))
+  }))
+  assert.equal(result.passed, false)
+  assert.equal(result.observed.success, 0)
+  assert.equal(result.observed.errorRate, 1)
+})
+
+test('Üçte bir hata oranı yuvarlamayla onay sınırına düşmez', async () => {
+  const clock = new Clock()
+  const timings = new LoginTimings({target: 500})
+  const trial = new LoginLoadTrial({version, environment: 'test', traffic: {perSecond: 3, seconds: 1},
+    limits: {minPerSecond: 1, maxErrorRate: 0.333333, p95Ms: 500}, timings, clock})
+  const result = await clock.drive(trial.run((index, entry) => entry.record(index ? 'success' : 'failure', 50)))
+  assert.equal(result.passed, false)
+  assert.ok(result.reasons.includes('error-rate'))
 })
