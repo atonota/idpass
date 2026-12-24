@@ -99,7 +99,11 @@ export class FileContractDeliveries {
   }
 
   // Adds the receipt that MemoryOrganizationEvents.closeContract returns.
-  async add(delivery, commit = publish => publish()) {
+  async add(delivery) {
+    return this.addWithCommit(delivery, publish => publish())
+  }
+
+  async addWithCommit(delivery, commit) {
     const {organization, exportedAt} = delivery ?? {}
     if (typeof organization !== 'string' || !ORGANIZATION.test(organization) || !timeOf(exportedAt) ||
         !Array.isArray(delivery.retained)) throw new TypeError('Geçersiz teslim kaydı')
@@ -173,7 +177,7 @@ export class RecordRetentionLimit {
     if (typeof events?.older !== 'function' || typeof events?.removeExpired !== 'function') throw new TypeError('Eksik kayıt deposu')
     if (typeof holds?.active !== 'function') throw new TypeError('Eksik koruma kararları')
     if (typeof now !== 'function') throw new TypeError('Geçersiz saat')
-    if (deliveries !== undefined && (typeof deliveries?.add !== 'function' || typeof deliveries?.list !== 'function')) {
+    if (deliveries !== undefined && (typeof deliveries?.addWithCommit !== 'function' || typeof deliveries?.list !== 'function')) {
       throw new TypeError('Eksik teslim kayıt deposu')
     }
     if (typeof authorizeRetention !== 'function') throw new TypeError('Kurum yetkisi denetlenemedi')
@@ -245,11 +249,11 @@ export class RecordRetentionLimit {
       if (typeof this.#events.prepareContract !== 'function') throw new Error('Güvenli teslim desteklenmiyor')
       const pending = this.#events.prepareContract(options)
       let result
-      await this.#deliveries.add(pending.delivery, publish => {
+      await this.#deliveries.addWithCommit(pending.delivery, publish => {
         result = pending.commit(publish)
       })
-      // A simple adapter may only implement add(delivery). Recheck after it succeeds.
-      return result ?? pending.commit()
+      if (!result) throw new Error('Teslim kaydı doğrulanamadı')
+      return result
     })
   }
 

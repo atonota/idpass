@@ -99,12 +99,12 @@ test('ID-P346 Teslim kaydı yazılamazsa olaylar yeniden denenmek üzere kalır.
   const deliveries = new FileContractDeliveries({directory})
   const {service, events} = server({deliveries, clock: {now}})
   const before = events.list()
-  const add = deliveries.add.bind(deliveries)
-  deliveries.add = async () => { throw new Error('Disk dolu') }
+  const add = deliveries.addWithCommit.bind(deliveries)
+  deliveries.addWithCommit = async () => { throw new Error('Disk dolu') }
   await assert.rejects(service.closeContract(request), /Disk dolu/)
   assert.deepEqual(events.list(), before)
   assert.deepEqual(events.deliveries('ada'), [])
-  deliveries.add = add
+  deliveries.addWithCommit = add
   assert.deepEqual((await service.closeContract(request)).delivery.removed, ['old'])
   assert.equal((await deliveries.list('ada')).length, 1)
 })
@@ -114,15 +114,15 @@ test('ID-P346 Yazım sırasında gelen koruma kararı silmeyi ve yanlış teslim
   const deliveries = new FileContractDeliveries({directory})
   const {service, events, holds} = server({deliveries, clock: {now}})
   const before = events.list()
-  const add = deliveries.add.bind(deliveries)
-  deliveries.add = async (...args) => {
+  const add = deliveries.addWithCommit.bind(deliveries)
+  deliveries.addWithCommit = async (...args) => {
     holds.add({organization: 'ada', events: ['old']})
     return add(...args)
   }
   await assert.rejects(service.closeContract(request))
   assert.deepEqual(events.list(), before)
   assert.deepEqual(await deliveries.list('ada'), [])
-  deliveries.add = add
+  deliveries.addWithCommit = add
   assert.deepEqual((await service.closeContract(request)).delivery.removed, [])
 })
 
@@ -149,4 +149,11 @@ test('ID-P346 Sunucu yalnız izin verilen teslim alanlarını gösterir.', async
   await writeFile(file, JSON.stringify(data))
   assert.equal(JSON.stringify(await deliveries.list('ada')).includes('private'), false)
   assert.deepEqual(await service.deliveries(request), expected)
+})
+
+test('ID-P346 Sistem tek adımlı depoya teslim kaydı yazmaz.', () => {
+  const receipts = []
+  const deliveries = {add: entry => receipts.push(entry), list: () => receipts}
+  assert.throws(() => server({deliveries, clock: {now}}), /teslim kayıt deposu/)
+  assert.deepEqual(receipts, [])
 })
