@@ -143,3 +143,11 @@ test('ID-156: the SQL store keeps one draft per customer and month', async () =>
   const broken = new SqlDrafts({query: async () => ({rowCount: 2, rows: []})})
   await assert.rejects(trial({store: broken}).drafts.close({customer: 'acme', month: '2026-11'}), /Taslak kaydı doğrulanamadı/)
 })
+
+test('ID-156 dönem sonrası onay önceki ayın faturasına girmez', async () => {
+  const approval = {by: 'ayse', at: Date.parse('2026-12-01T00:00:00Z')}
+  const {drafts} = trial({extras: [{...EXTRAS[0], approval}]})
+  const {draft, excluded} = await drafts.close({customer: 'acme', month: '2026-11'})
+  assert.equal(draft.total, 120000)
+  assert.deepEqual(excluded, ['sms-pack'])
+})

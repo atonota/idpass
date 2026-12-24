@@ -206,7 +206,8 @@ export class MonthlyDrafts {
       const approval = item.approval
       const approved = approval && typeof approval === 'object' &&
         typeof approval.by === 'string' && SEGMENT.test(approval.by) && approval.by.length <= 128 &&
-        Number.isSafeInteger(approval.at) && approval.at > 0 && approval.at <= now
+        Number.isSafeInteger(approval.at) && approval.at > 0 && approval.at <= MAX_MS &&
+        new Date(approval.at).toISOString().slice(0, 7) <= closing
       if (!approved) {
         excluded.push(id)
         continue
