@@ -89,9 +89,14 @@ export class RecognizedDevices {
   #pending = null
   #loaded = false
 
-  constructor(auth, devices, {verify = false, operation = 'remove-device', policy, authorize} = {}) {
+  #alerts
+
+  // alerts is optional: {forget(sessionIds)} tells the new-device alert server which sessions are forgotten.
+  constructor(auth, devices, {verify = false, operation = 'remove-device', policy, authorize, alerts} = {}) {
+    if (alerts !== undefined && typeof alerts?.forget !== 'function') throw new TypeError('Geçersiz uyarı bağlantısı')
     this.#auth = auth
     this.#devices = devices
+    this.#alerts = alerts
     this.#operation = operation
     if (verify === true || policy !== undefined || authorize !== undefined) {
       this.#guard = new SensitiveActionGuard(auth, {policy, authorize})
@@ -200,6 +205,11 @@ export class RecognizedDevices {
           this.#publish('ready', devices)
           throw Object.assign(new Error('Kullandığınız cihaz için çıkış yapın'), {code: 'CURRENT_DEVICE'})
         }
+        // The alert server forgets first. If that fails, no session ends and the person can retry.
+        if (this.#alerts) {
+          await this.#alerts.forget([...target.sessions])
+          if (!this.#auth.isCurrent(ticket)) throw new Error('Oturum değişti')
+        }
         for (const sessionId of target.sessions) {
           if (!this.#auth.isCurrent(ticket)) throw new Error('Oturum değişti')
           await this.#devices.endSession(sessionId)
@@ -218,5 +228,83 @@ export class RecognizedDevices {
   #fail() {
     if (this.#auth.state.authenticated) this.#publish('error')
     else this.#publish('idle', [])
+  }
+}
+
+// Server side, next to NewDeviceAlerts. Wraps its registry so a forgotten device counts as new again.
+// Forgotten marks stay in memory, like MemoryDeviceRegistry.
+export class ForgettingDeviceRegistry {
+  #inner
+  #forgotten = new Set()
+
+  constructor(inner) {
+    for (const name of ['hasDevices', 'knows', 'remember', 'seen', 'markSeen']) {
+      if (typeof inner?.[name] !== 'function') throw new TypeError('Geçersiz cihaz kaydı')
+    }
+    this.#inner = inner
+  }
+
+  hasDevices(account) { return this.#inner.hasDevices(account) }
+  async knows(account, device) {
+    return !this.#forgotten.has(account + '\n' + device) && await this.#inner.knows(account, device)
+  }
+  async remember(account, device) {
+    await this.#inner.remember(account, device)
+    this.#forgotten.delete(account + '\n' + device)
+  }
+  seen(event) { return this.#inner.seen(event) }
+  markSeen(event) { return this.#inner.markSeen(event) }
+  async forget(account, device) { this.#forgotten.add(account + '\n' + device) }
+}
+
+const plain = (value, limit) => typeof value === 'string'
+  ? value.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, limit)
+  : ''
+
+// Same device key as NewDeviceAlerts: SHA-256 of the cleaned user agent and IP address.
+async function deviceKey(event) {
+  const text = plain(event.details?.user_agent, 200) + '\n' + plain(event.ipAddress, 64)
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
+}
+
+// Server side. Keycloak names the account from the person's own token.
+// Only that account's sign-ins are read, so no other account's device can be forgotten.
+export class AlertDeviceForgetting {
+  #keycloak
+  #registry
+
+  constructor({keycloak, registry}) {
+    if (typeof keycloak?.accountOf !== 'function' || typeof keycloak?.loginEvents !== 'function' ||
+        typeof keycloak?.issuer !== 'string' || typeof registry?.forget !== 'function') {
+      throw new TypeError('Eksik uyarı bağlantısı')
+    }
+    this.#keycloak = keycloak
+    this.#registry = registry
+  }
+
+  // Returns how many device keys were marked as forgotten.
+  async forget(accessToken, sessionIds) {
+    if (!Array.isArray(sessionIds) || sessionIds.length > 100 ||
+        !sessionIds.every(id => typeof id === 'string' && id && id.length <= 128)) {
+      throw new TypeError('Geçersiz oturum listesi')
+    }
+    const user = await this.#keycloak.accountOf(accessToken)
+    if (!user) throw Object.assign(new Error('Giriş gerekli'), {code: 'FORBIDDEN'})
+    const wanted = new Set(sessionIds)
+    const keys = new Set()
+    const max = 100
+    for (let first = 0; wanted.size > 0 && first < 10000; first += max) {
+      const events = await this.#keycloak.loginEvents({user, first, max})
+      for (const event of events) {
+        if (event?.userId !== user || !wanted.has(event.sessionId)) continue
+        if (!plain(event.details?.user_agent, 200) && !plain(event.ipAddress, 64)) continue
+        keys.add(await deviceKey(event))
+      }
+      if (events.length < max) break
+    }
+    const account = this.#keycloak.issuer + '\n' + user
+    for (const key of keys) await this.#registry.forget(account, key)
+    return keys.size
   }
 }
