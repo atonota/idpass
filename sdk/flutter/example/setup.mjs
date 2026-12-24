@@ -170,6 +170,39 @@ function xmlEscape(value) {
     .replaceAll("'", '&apos;')
 }
 
+function runnerSigning(appDir) {
+  const project = join(appDir, 'ios', 'Runner.xcodeproj', 'project.pbxproj')
+  const source = readFileSync(project, 'utf8')
+  const unsupported = new Error('Runner imzalama ayarları güvenle güncellenemedi.')
+  // Only edit the known Flutter scaffold. Follow the target's own configuration
+  // references, since the project and RunnerTests have the same build names.
+  const blocks = [...source.matchAll(/^([ \t]+)([A-F0-9]{24}) \/\* [^\n]*? \*\/ = \{\r?\n[\s\S]*?^\1\};/gm)]
+  function one(matches) {
+    if (matches.length !== 1) throw unsupported
+    return matches[0][0]
+  }
+  const target = one(blocks.filter(([body]) => body.includes('isa = PBXNativeTarget;')
+    && /^\s*name = Runner;/m.test(body) && body.includes('productType = "com.apple.product-type.application";')))
+  const listId = target.match(/buildConfigurationList = ([A-F0-9]{24}) /)?.[1]
+  const list = one(blocks.filter(([body, , id]) => id === listId && body.includes('isa = XCConfigurationList;')))
+  const entries = list.match(/buildConfigurations = \(([^)]*)\);/)?.[1] ?? ''
+  const ids = entries.split(',').filter(row => row.trim()).map(row => row.trim().split(/\s/)[0])
+  if (ids.length !== 3 || new Set(ids).size !== 3) throw unsupported
+  let result = source
+  for (const id of ids) {
+    const config = one(blocks.filter(([, , key]) => key === id))
+    if (!config.includes('isa = XCBuildConfiguration;') || config.includes('CODE_SIGN_ENTITLEMENTS')
+        || blocks.some(([body]) => body !== list && body.includes('isa = XCConfigurationList;') && body.includes(id))) {
+      throw unsupported
+    }
+    const info = /^([ \t]+)INFOPLIST_FILE = Runner\/Info\.plist;/m
+    if (!info.test(config)) throw unsupported
+    const eol = config.includes('\r\n') ? '\r\n' : '\n'
+    result = result.replace(config, () => config.replace(info, `$1CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements;${eol}$&`))
+  }
+  return {project, result}
+}
+
 function buildPlatformFiles(redirectUrl, appDir, generated) {
   const url = new URL(redirectUrl)
   const https = url.protocol === 'https:'
@@ -203,6 +236,7 @@ function buildPlatformFiles(redirectUrl, appDir, generated) {
       || (!https && ios.includes('<key>CFBundleURLTypes</key>'))) {
     throw new Error('Flutter şablonundaki dönüş ayarları korunamadı.')
   }
+  const signing = https && generated ? runnerSigning(appDir) : null
   const receiver = `
     <activity xmlns:tools="http://schemas.android.com/tools"
       tools:node="replace"
@@ -230,6 +264,7 @@ function buildPlatformFiles(redirectUrl, appDir, generated) {
 </dict>
 </plist>
 `, {flag: 'wx'})
+    if (signing) writeFileSync(signing.project, signing.result)
   } else {
     const types = `  <key>CFBundleURLTypes</key>
   <array>

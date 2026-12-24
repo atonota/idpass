@@ -165,6 +165,36 @@ test('ID-P312-B: başka isteğin yanıtı ve yanlış kurulum istekleri reddedil
   assert.equal(existsSync(join(workspace, 'cli-bad')), false)
 })
 
+function runnerProject(https = false) {
+  const config = (index, name) => `        ${String(index).padStart(24, '0')} /* ${name} */ = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                ${https && index < 4 ? 'CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements;\n                ' : ''}INFOPLIST_FILE = Runner/Info.plist;
+                PRODUCT_NAME = "$(TARGET_NAME)";
+            };
+            name = ${name};
+        };`
+  return `        000000000000000000000010 /* Runner */ = {
+            isa = PBXNativeTarget;
+            buildConfigurationList = 000000000000000000000011 /* Runner */;
+            name = Runner;
+            productType = "com.apple.product-type.application";
+        };
+        000000000000000000000011 /* Runner */ = {
+            isa = XCConfigurationList;
+            buildConfigurations = (
+                000000000000000000000001 /* Debug */,
+                000000000000000000000002 /* Release */,
+                000000000000000000000003 /* Profile */,
+            );
+        };
+${config(1, 'Debug')}
+${config(2, 'Release')}
+${config(3, 'Profile')}
+${config(4, 'Debug')}
+`
+}
+
 test('Flutter kurulumunda açılış ekranı, uygulama kimliği ve paketler korunur', t => {
   const workspace = mkdtempSync(join(tmpdir(), 'idpass-p312-cli-'))
   t.after(() => rmSync(workspace, {recursive: true, force: true}))
@@ -181,6 +211,10 @@ if (args[0] === 'create') {
   for (const dir of ['lib', 'test', 'android/app/src/main', 'ios/Runner']) mkdirSync(dir, {recursive: true})
   writeFileSync('android/app/src/main/AndroidManifest.xml',
     '<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application><activity android:name=".MainActivity"><intent-filter><category android:name="android.intent.category.LAUNCHER" /></intent-filter></activity><meta-data android:name="flutterEmbedding" android:value="2"/></application></manifest>')
+  mkdirSync('ios/Runner.xcodeproj')
+  const project = ${JSON.stringify(runnerProject())}
+  writeFileSync('ios/Runner.xcodeproj/project.pbxproj', process.cwd().endsWith('unsupported/app')
+    ? project.replace('name = Profile;', 'CODE_SIGN_ENTITLEMENTS = Custom.entitlements;') : project)
   writeFileSync('ios/Runner/Info.plist',
     '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string><key>Nested</key><dict></dict></dict></plist>')
 } else if (args.join(' ') === 'pub get') {
@@ -206,9 +240,18 @@ if (args[0] === 'create') {
     assert.ok(plist.includes('<key>Nested</key><dict></dict>'))
     if (name === 'custom') assert.match(plist, /<string>com\.atonota\.idpass<\/string>/)
     else assert.doesNotMatch(plist, /CFBundleURLTypes/)
+    const project = readFileSync(join(appDir, 'ios/Runner.xcodeproj/project.pbxproj'), 'utf8')
+    assert.equal(project, runnerProject(name === 'https'))
     const config = JSON.parse(readFileSync(join(appDir, '.dart_tool/package_config.json'), 'utf8'))
     assert.ok(config.packages.some(p => p.name === 'flutter'))
   }
+  const unsupported = join(workspace, 'unsupported')
+  assert.throws(() => installFlutterExample({
+    ...options, targetDir: unsupported, redirectUrl: 'https://telefon.idpass.test/giris/donus',
+  }), /Runner/)
+  const project = readFileSync(join(unsupported, 'app/ios/Runner.xcodeproj/project.pbxproj'), 'utf8')
+  assert.match(project, /CODE_SIGN_ENTITLEMENTS = Custom.entitlements;/)
+  assert.doesNotMatch(project, /Runner\/Runner.entitlements/)
   assert.throws(() => installFlutterExample({
     ...options, targetDir: join(workspace, 'bad'), redirectUrl: 'com.atonota.idpass:/oauth2redirect',
   }), /pub get/)
