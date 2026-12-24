@@ -187,3 +187,10 @@ test('Eksik veya geçersiz ayar kabul edilmez', () => {
   assert.throws(() => isolatedHandler(traffic), TypeError)
   assert.throws(() => isolatedHandler({}, async () => new Response('ok')), TypeError)
 })
+
+test('ID-175 yetki başlığı büyük ve küçük harfle aynı sınırı kullanır', async () => {
+  const {send} = setup({max: 1})
+  assert.equal((await send(undefined, {authorization: 'bEaReR  ada-token'})).status, 200)
+  assert.equal((await send('ada-token')).status, 429)
+  assert.equal((await send(undefined, {authorization: 'Bearer ada-token other'})).status, 401)
+})

@@ -10,7 +10,7 @@ export const TENANT_HEADER = 'x-idpass-tenant'
 
 // Same rule for an organization number as in org-admin.mjs.
 const ORGANIZATION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
-const BEARER = /^Bearer ([^\s]+)$/
+const BEARER = /^Bearer +([^\s]+)$/i
 
 const tenantOf = claims => {
   const value = claims?.idp_tenant
