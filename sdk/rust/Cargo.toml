@@ -1,0 +1,17 @@
+[package]
+name = "idpass-rust-login"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "login.rs"
+
+[dependencies]
+chrono = "0.4"
+openidconnect = { version = "4.1.0", features = ["reqwest-blocking"] }
+
+[dev-dependencies]
+rand = "0.8"
+rsa = "0.9"
+serde_json = "1"
