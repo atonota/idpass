@@ -72,11 +72,15 @@ export class OverageGrace {
   }
 
   // customer is resolved by the server. overageCents is the server's own overage total for the period.
-  async evaluate({customer, overageCents} = {}) {
+  // An overage can round to zero cents and still start the grace period.
+  async evaluate({customer, overageCents, exceeded = false, usageMonth} = {}) {
     const name = segment(customer, 'Geçersiz müşteri')
     if (!Number.isSafeInteger(overageCents) || overageCents < 0) throw new Error('Geçersiz aşım tutarı')
     const now = moment(this.#now(), 'Geçersiz saat')
-    if (overageCents === 0) return Object.freeze({status: 'within-limit', customer: name, chargeCents: 0})
+    if (usageMonth !== undefined && new Date(now).toISOString().slice(0, 7) !== usageMonth) {
+      throw new Error('Kullanım dönemi değişti')
+    }
+    if (overageCents === 0 && exceeded !== true) return Object.freeze({status: 'within-limit', customer: name, chargeCents: 0})
 
     let row
     try {
