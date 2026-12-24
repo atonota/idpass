@@ -1241,6 +1241,32 @@ Yol verilmezse komut `keycloak.json` dosyasını yedek olarak kullanır.
 11. Komut en sonda açtığı sunucuyu ve ağı siler.
 
 Sonuçta yalnız realm adı, sunucu adı, sağlayıcı adları ve durumlar yazılır. Parola, çerez ve anahtar yazılmaz.
+
+### Şifreli yedeği geri yükleme
+
+Komut şifreli yedeği de açar. Yedek, Keycloak realm dışa aktarımının AES-256-GCM ile şifrelenmiş hâlidir.
+Şifreli yedeği `sealBackup` işlevi üretir. Anahtar 32 bayttır ve yedek dosyasına yazılmaz.
+Anahtar verirseniz komut yalnız şifreli yedeği kabul eder.
+Anahtar dosyasının yolunu `IDPASS_BACKUP_KEY_FILE` değişkenine verin.
+
+```sh
+IDPASS_BACKUP_KEY_FILE=deneme.key npm run trial:restore -- yedek.idpass
+```
+
+1. Anahtar yanlışsa ya da dosya bozulmuşsa sonuç `backup-unreadable` olur. Bu durumda sunucu açılmaz.
+2. Komut yedeği yalnız bellekte açar. Açık kopya yalnız deneme sunucusuna aktarılırken diskte kısa süre durur.
+3. Komut her kişinin geri gelip gelmediğini denetler. Hizmet hesapları bu denetime girmez.
+4. Kişinin grupları yedektekiyle aynı olmalıdır. Kişi fazladan bir grup kazanırsa sonuç `restore-incomplete` olur.
+5. Yedekte kapalı olan hesap sunucuda da kapalı kalmalıdır. Hesap açılırsa sonuç `restore-incomplete` olur.
+6. Komut kapalı hesaba yeni bir parola verir ve giriş dener. Giriş olursa sonuç `revoked-reopened` olur.
+7. Sonuç `members` alanında kişi sayısını yazar. `revoked` alanında denenen kapalı hesap sayısını yazar.
+8. Sonuç `durationMs` alanında geri yükleme süresini milisaniye olarak yazar.
+
+Giriş sunucusu hata verirse komut `revoked-unverified` sonucunu döndürür.
+Bu durumda hesap kontrolü başarısız sayılır.
+
+Kişiler sonuçta yedekteki sırasıyla anılır. Örneğin `users.5.enabled` yazılır. Kullanıcı adı yazılmaz.
+
 ## Kesintisiz sürüm geçişini sınama
 
 `upgrade.mjs` iki Keycloak sunucusunda tek tek sürüm geçişi yapar ve yeni girişlerin kesilmediğini sınar.
