@@ -29,6 +29,10 @@ jobs:
         with:
           sdk: '3.14.5'
       - run: node --test tests/*.test.mjs
+      - run: npm ci --ignore-scripts
+        working-directory: providers/trial
+      - run: npm test
+        working-directory: providers/trial
 
   python:
     runs-on: ubuntu-latest
