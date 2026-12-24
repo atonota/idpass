@@ -1142,15 +1142,18 @@ Kullanıcı bir geçiş anahtarını kaybederse anahtarı Keycloak hesabından k
 2. `await auth.removePasskey(anahtarNumarası)` çağırın. İstemci kullanıcıyı Keycloak'a gönderir.
 3. Keycloak kullanıcıdan yeniden giriş ister. Eski oturum silme için yetmez.
 4. Dönüşte `await auth.completePasskeyRemoval({confirm})` çağırın. Onay işlevi kullanıcıya hesabı ve anahtar numarasını göstersin. Kullanıcı silmeyi onaylarsa true döndürsün. Onay yoksa istemci anahtarı korur.
+5. Kullanıcı onay verirse Keycloak kendi silme ekranını açar.
+6. Keycloak dönüşünde tekrar `await auth.completePasskeyRemoval()` çağırın. İstemci hesaptaki anahtarları yeniden okur.
 
 Dönüş değeri şunlardan biridir:
 
+- Keycloak onayı bekleniyorsa değer `pending` olur. Uygulama dönüşü beklemelidir.
 - Seçilen anahtar silinince değer `removed` olur. Bu anahtarla artık giriş yapılamaz.
-- Yeni giriş yapılmadıysa değer `kept` olur. Anahtar silinmez.
+- Giriş yenilenmediyse veya kullanıcı vazgeçtiyse değer `kept` olur.
 - Anahtar tek giriş yoluysa değer `last` olur. Anahtar silinmez.
 - Bekleyen silme isteği yoksa değer `none` olur.
 
-İstemci yalnız seçilen anahtarı siler. Parola ya da başka bir geçiş anahtarı kalmalıdır. Tek giriş yolu varsa `removePasskey` "Son giriş yolu silinemez" hatası verir. Oturum açık kalır. Bekleyen istek yalnız anahtar numarasını ve kullanıcı numarasını saklar. Oturum anahtarı saklanmaz.
+Keycloak yalnız seçilen anahtarı siler. Parola ya da başka bir geçiş anahtarı kalmalıdır. Tek giriş yolu varsa `removePasskey` "Son giriş yolu silinemez" hatası verir. Oturum açık kalır. Bekleyen istek hesap, istemci, anahtar, zaman ve onay adımını saklar. Oturum anahtarı saklanmaz.
 
 ## Hazır sunucuya giriş
 

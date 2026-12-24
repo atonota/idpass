@@ -46,11 +46,6 @@ function sandbox(credentials) {
         userCredentialMetadatas: [...store].filter(([, t]) => t === type).map(([id]) => ({credential: {id, type}})),
       }))}
     }
-    if (method === 'DELETE') {
-      const id = decodeURIComponent(url.slice(prefix.length + 1))
-      if (!store.delete(id)) return {ok: false, status: 404}
-      return {ok: true}
-    }
     return {ok: false, status: 405}
   }
   const memory = new Map()
@@ -80,18 +75,24 @@ test('ID-86-A ikinci doğrulama yolu olan hesapta silinen anahtar yeniden kullan
   // Keycloak'tan dönüşte sayfa yeniden açılır.
   app.close()
   const back = box.open()
-  assert.equal(await back.completePasskeyRemoval({confirm: async ({credentialId}) => credentialId === 'lost-1'}), 'removed')
-  assert.equal(back.state.authenticated, true)
+  assert.equal(await back.completePasskeyRemoval({confirm: async ({credentialId}) => credentialId === 'lost-1'}), 'pending')
+  assert.deepEqual(box.logins[1], {redirectUri: 'http://localhost:5173/', action: 'delete_credential:lost-1'})
+  assert.equal(box.store.has('lost-1'), true)
+  // Kullanıcı Keycloak'ta silmeyi onaylar. Dönüşte sunucu listesini yeniden oku.
+  back.close()
+  box.store.delete('lost-1')
+  const returned = box.open()
+  assert.equal(await returned.completePasskeyRemoval(), 'removed')
+  assert.equal(returned.state.authenticated, true)
 
   // Yalnız seçilen anahtar gider. Öteki anahtar ve parola kalır.
-  assert.deepEqual(box.requests.filter(r => r.method === 'DELETE').map(r => r.url),
-    ['http://localhost:8080/realms/idpass-local/account/credentials/lost-1'])
+  assert.equal(box.requests.some(r => r.method === 'DELETE'), false)
   assert.deepEqual([...box.store.keys()].sort(), ['password-1', 'phone-2'])
   assert.equal(box.provider.signInWithPasskey('lost-1'), false)
   assert.equal(box.provider.signInWithPasskey('phone-2'), true)
 
   // Bekleyen istek bir kez tüketilir. Aynı dönüş ikinci kez silme yapmaz.
-  assert.equal(await back.completePasskeyRemoval(), 'none')
+  assert.equal(await returned.completePasskeyRemoval(), 'none')
   assert.equal(box.memory.size, 0)
 })
 
@@ -150,4 +151,21 @@ test('Yeni girişten sonra açık onay verilmezse eski talep silme yapmaz', asyn
   assert.equal(await back.completePasskeyRemoval(), 'kept')
   assert.equal(await back.completePasskeyRemoval({confirm: async () => true}), 'none')
   assert.equal(box.store.has('lost-1'), true)
+})
+
+test('ID-P298 Keycloak onayından vazgeçilirse anahtar korunur ve işlem tekrarlanmaz', async () => {
+  const box = sandbox([['password-1', 'password'], ['lost-1', 'webauthn-passwordless']])
+  const app = box.open()
+  await app.start()
+  await app.removePasskey('lost-1')
+  app.close()
+  const back = box.open()
+  assert.equal(await back.completePasskeyRemoval({confirm: async () => true}), 'pending')
+  back.close()
+  const returned = box.open()
+  assert.equal(await returned.completePasskeyRemoval({confirm: async () => assert.fail()}), 'kept')
+  assert.equal(await returned.completePasskeyRemoval(), 'none')
+  assert.equal(box.logins.length, 2)
+  assert.equal(box.provider.signInWithPasskey('lost-1'), true)
+  assert.equal(box.requests.some(r => r.method !== 'GET'), false)
 })
