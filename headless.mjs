@@ -2287,8 +2287,10 @@ export class Idpass {
 
   // With a shared session, Keycloak checks its own sign-in without showing a page (prompt=none).
   // Another app of the same realm then opens without asking for the password again.
+  // The keycloak-js login iframe stays off. Idpass checks the session with a forced refresh instead.
+  // An iframe check sent while offline can get no answer, and then every later updateToken waits forever.
   #initOptions() {
-    const options = {flow: 'standard', pkceMethod: 'S256', redirectUri: this.#returnTo}
+    const options = {flow: 'standard', pkceMethod: 'S256', redirectUri: this.#returnTo, checkLoginIframe: false}
     if (this.#desktop || this.#emailLink) options.responseMode = 'query'
     if (!this.#sharedSession) return options
     options.onLoad = 'check-sso'
