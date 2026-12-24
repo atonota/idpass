@@ -191,7 +191,7 @@ class FrappeOrganizationStore:
         )
         return dict(found) if found else None
 
-    def insert(self, *, title: str, owner: Owner) -> dict:
+    def insert(self, *, title: str, owner: Owner) -> dict | None:
         doc = self._frappe.get_doc(
             {
                 "doctype": self._doctype,
