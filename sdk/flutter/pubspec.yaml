@@ -1,0 +1,19 @@
+name: idpass_flutter
+description: idpass ile Flutter uygulamasında oturum açma.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ">=3.3.0 <4.0.0"
+  flutter: ">=3.19.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_appauth: ^9.0.0
+  http: ^1.2.0
+  jose: ^0.3.8
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
