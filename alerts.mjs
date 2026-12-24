@@ -89,6 +89,24 @@ export class KeycloakAdmin {
     return typeof info?.sub === 'string' && info.sub ? info.sub : null
   }
 
+  // Sign-in methods (RFC 8176 amr) of a session Keycloak still accepts. Returns null when it refuses.
+  // Keycloak checks the token at userinfo first. Only then the amr claim of the same token is read.
+  async signInMethods(accessToken, subject) {
+    const account = await this.accountOf(accessToken)
+    if (account === null || (subject !== undefined && account !== subject)) return null
+    const parts = accessToken.split('.')
+    if (parts.length !== 3) return null
+    let claims
+    try {
+      claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'))
+    } catch {
+      return null
+    }
+    if (!claims || typeof claims !== 'object' || claims.sub !== account || claims.iss !== this.issuer) return null
+    if (!Array.isArray(claims.amr)) return []
+    return Object.freeze(claims.amr.filter(item => typeof item === 'string'))
+  }
+
   // Successful and failed sign-ins of the whole realm, newest first. Keycloak cannot filter by organization.
   async signInEvents({first = 0, max = 100} = {}) {
     if (!Number.isInteger(first) || first < 0 || !Number.isInteger(max) || max < 1) throw new TypeError('Geçersiz sayfa')
