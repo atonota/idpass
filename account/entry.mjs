@@ -158,7 +158,7 @@ export class MemoryEntryTransactions {
 }
 
 // Shared stores for several servers that answer the same account address.
-// client is a Redis client with set(key, value, {PX}), get(key), getDel(key) and del(key), like node-redis 4.
+// client is a Redis client with set(key, value, {PX} or {XX, KEEPTTL}), get(key), getDel(key) and del(key), like node-redis 4.
 // Values are JSON text and every key expires by itself (PX). Cookies are kept only as SHA-256 hashes.
 function redisClient(client) {
   for (const name of ['set', 'get', 'getDel', 'del']) {
@@ -239,9 +239,11 @@ export class SharedBrowserSessions {
   async bind(session, grant) {
     if (!this.idOf(session)) throw fail()
     const item = this.#handles.get(session)
-    const left = item.expires - this.#now()
     const saved = Object.freeze({token: grant.token, subject: grant.subject, expires: grant.expires})
-    await this.#client.set(item.key, JSON.stringify({id: item.id, expires: item.expires, grant: saved}), {PX: left})
+    // A callback cannot recreate a revoked session or extend its original lifetime.
+    const result = await this.#client.set(item.key,
+      JSON.stringify({id: item.id, expires: item.expires, grant: saved}), {XX: true, KEEPTTL: true})
+    if (result !== 'OK') throw fail()
     item.grant = saved
   }
 

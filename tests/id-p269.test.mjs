@@ -26,8 +26,11 @@ class IsolatedRedis {
     if (item && item.expires <= this.time()) { this.#items.delete(key); return undefined }
     return item
   }
-  async set(key, value, {PX} = {}) {
+  async set(key, value, {PX, XX, KEEPTTL} = {}) {
     if (typeof key !== 'string' || typeof value !== 'string') throw new TypeError('Redis yalnız metin kabul eder')
+    const current = this.#live(key)
+    if (XX && !current) return null
+    if (KEEPTTL) PX = current.expires - this.time()
     if (!Number.isSafeInteger(PX) || PX < 1) throw new TypeError('PX gerekli')
     this.calls.push('SET')
     this.#items.set(key, {value, expires: this.time() + PX})
@@ -152,4 +155,17 @@ test('ID-P269-C ortak depo olmadan B sunucusu A sunucusunun girişini tanımaz',
   const begin = await get(serverA, '/')
   const back = idp.approve(begin.headers.get('location'), 'user-p269')
   assert.equal((await get(serverB, back, cookieOf(begin))).status, 403)
+})
+
+test('ID-P269-D diğer sunucuda kapanan oturumu geç gelen yanıt açamaz', async () => {
+  const now = () => NOW
+  const client = new IsolatedRedis(now)
+  const a = new SharedBrowserSessions({client, now})
+  const b = new SharedBrowserSessions({client, now})
+  const {cookie, session} = await a.issue()
+  const waiting = await b.resolve(cookie)
+  await a.end(session)
+  await assert.rejects(b.bind(waiting, {token: 'late', subject: 'test', expires: NOW + 5000}))
+  assert.equal(b.access(waiting), null)
+  assert.equal(await a.resolve(cookie), null)
 })
