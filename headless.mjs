@@ -2842,6 +2842,15 @@ export class Idpass {
     return Object.freeze({label: visible.get(alias), action: 'idp:' + alias})
   }
 
+  // The provider list carries the organization's panel choice. A listed but closed provider stays closed,
+  // also when the app names it in its own provider list. A failed list read refuses the login.
+  async #closedOnPanel(alias) {
+    if (!this.#identityProviders) return false
+    const records = await this.#providerRecords()
+    if (!records.some(item => item?.alias === alias)) return false
+    return !(await this.#visibleProviders(records)).has(alias)
+  }
+
   // No request goes to a paused provider. Only this provider is refused. The others stay open.
   #admitProvider(alias) {
     if (this.#outages && !this.#outages.allows(alias)) throw new Error('Sağlayıcı geçici olarak durduruldu')
@@ -2912,6 +2921,7 @@ export class Idpass {
         const allowed = this.#organizations.get(target)
         if (allowed && !allowed.has(requestedOrganization)) throw new Error('Geçersiz kuruluş')
       }
+      if (await this.#closedOnPanel(target)) throw new Error('Sağlayıcı kullanılamıyor')
       this.#admitProvider(target)
       return this.#run('login', async () => {
         this.#expectedProvider = target
