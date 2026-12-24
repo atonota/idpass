@@ -1,4 +1,5 @@
 // Application consents of the current account. The view never sees tokens.
+import {SensitiveActionGuard} from './headless.mjs'
 
 // Talks to the Keycloak 26 Account REST API with the user's own access token.
 export class KeycloakConsents {
@@ -70,11 +71,20 @@ export class ConnectedApps {
   #listeners = new Set()
   #state = Object.freeze({status: 'idle', apps: Object.freeze([])})
   #pending = null
+  #guard = null
+  #operation
 
-  constructor(auth, consents) {
+  // With {verify: true} an old sign-in must prove itself again before a consent is revoked.
+  constructor(auth, consents, {verify = false, operation = 'revoke-consent', policy, authorize} = {}) {
     this.#auth = auth
     this.#consents = consents
+    this.#operation = operation
+    if (verify === true || policy !== undefined || authorize !== undefined) {
+      this.#guard = new SensitiveActionGuard(auth, {policy, authorize})
+      this.#guard.levelFor(operation)
+    }
     auth.subscribe(state => {
+      if (state.status === 'reauthenticate') return
       if (!state.authenticated && this.#state.status !== 'idle') this.#publish('idle', [])
     })
   }
@@ -124,10 +134,28 @@ export class ConnectedApps {
 
   // Finds the consent by client id on the server, then revokes only that one.
   revoke(clientId) {
+    if (arguments.length > 1) return Promise.reject(new TypeError('Doğrudan parola girişi kapalı'))
     return this.#exclusive(async () => {
+      let verified
+      if (this.#guard) {
+        const before = this.#state
+        this.#publish('verifying')
+        try {
+          verified = await this.#guard.verifySession(this.#operation)
+          if (!this.#auth.isCurrent(verified.ticket)) throw new Error('Oturum değişti')
+        } catch (error) {
+          if ((error?.code === 'REAUTH_CANCELLED' || error?.code === 'FORBIDDEN') && this.#auth.state.authenticated) {
+            this.#publish(before.status === 'ready' ? 'ready' : 'idle', before.status === 'ready' ? before.apps : [])
+          } else {
+            this.#fail()
+          }
+          throw error
+        }
+      }
       this.#publish('revoking')
       try {
         const {ticket, apps} = await this.#fresh()
+        if (verified && verified.ticket !== ticket) throw new Error('Oturum değişti')
         if (!this.#auth.isCurrent(ticket)) throw new Error('Oturum değişti')
         if (!apps.some(app => app.clientId === clientId)) {
           this.#publish('ready', apps)
