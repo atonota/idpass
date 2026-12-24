@@ -1,0 +1,29 @@
+{% extends "templates/web.html" %}
+
+{% block title %}{{ _("Aylık teklif") }}{% endblock %}
+
+{% block page_content %}
+{% set labels = {"usage": _("Kullanıcı ücreti"), "branding": _("Marka"), "connections": _("Kurumsal bağlantı")} %}
+<main class="idpass-quote">
+  <h1>{{ _("Aylık teklif") }}</h1>
+
+  {% if quote.status == "valid" %}
+  <p>{{ _("Teklif numarası") }}: {{ quote.quote_id }}</p>
+
+  <dl>
+    {% for line in quote.lines %}
+    <dt>{{ labels[line.kind] }}</dt>
+    <dd>{{ line.amount }} {{ quote.currency }}</dd>
+    {% endfor %}
+    <dt>{{ _("Aylık toplam") }}</dt>
+    <dd><strong>{{ quote.total }} {{ quote.currency }}</strong></dd>
+  </dl>
+
+  <p>{{ _("Tutarlara vergi dahil değildir.") }}</p>
+  <p>{{ _("Teklif şu zamana kadar geçerlidir:") }} {{ quote.expires_text }}</p>
+  <p>{{ _("Bu sayfa ödeme başlatmaz.") }}</p>
+  {% else %}
+  <p>{{ quote.message }}</p>
+  {% endif %}
+</main>
+{% endblock %}
