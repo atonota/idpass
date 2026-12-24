@@ -92,7 +92,7 @@ async function localRealm() {
   const sign = async (claims, {forge = false, kid = 'k1'} = {}) => {
     const now = Math.floor(Date.now() / 1000)
     const head = b64(JSON.stringify({alg: 'RS256', typ: 'JWT', kid}))
-    const body = b64(JSON.stringify({typ: 'Bearer', iss: issuer, aud: 'account', azp: client.clientId, sub: 'user-1',
+    const body = b64(JSON.stringify({typ: 'Bearer', iss: issuer, aud: client.clientId, azp: client.clientId, sub: 'user-1',
       iat: now, exp: now + 300, jti: crypto.randomUUID(), ...claims}))
     const signature = await crypto.subtle.sign(RS256, forge ? other.privateKey : pair.privateKey, new TextEncoder().encode(`${head}.${body}`))
     return `${head}.${body}.${b64(new Uint8Array(signature))}`
@@ -127,6 +127,10 @@ test('ID-P231-B sunucu başka isteğe ait veya geçersiz jetonla oturum açmaz',
   assert.deepEqual(await api.call(), refused)
   // A token that another client asked for.
   assert.deepEqual(await api.call(await kc.sign({azp: 'idpass-portal'})), refused)
+  // The client that requested the token does not select its recipient.
+  for (const aud of ['account', undefined, ['account', 'idpass-portal']]) {
+    assert.deepEqual(await api.call(await kc.sign({aud})), refused)
+  }
   // An ID token is not a key to the server.
   assert.deepEqual(await api.call(await kc.sign({typ: 'ID', aud: client.clientId})), refused)
   assert.deepEqual(await api.call(await kc.sign({exp: Math.floor(Date.now() / 1000) - 1})), refused)

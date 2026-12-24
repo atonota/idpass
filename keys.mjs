@@ -184,7 +184,7 @@ export class IdentityTokenVerifier {
   }
 
   // Checks the Bearer access token of a protected request to the application's own server.
-  // Keycloak names the client that asked for the token in azp. The audience lists other services, so it is not used.
+  // Keycloak names the client that asked for the token in azp. The same application must be an intended audience.
   // An ID token or a token of another client is refused. Returns the provider address and the persistent user id.
   async verifyAccessToken(token) {
     if (typeof token !== 'string' || token.split('.').length !== 3) throw new Error(INVALID)
@@ -192,6 +192,7 @@ export class IdentityTokenVerifier {
     try {
       const result = await this.#jwtVerify(token, (header, part) => this.#resolveKey(header, part), {
         issuer: this.#issuer,
+        audience: this.#clientId,
         algorithms: [...this.#algorithms],
       })
       payload = result?.payload
@@ -200,7 +201,8 @@ export class IdentityTokenVerifier {
       throw new Error(INVALID)
     }
     if (!isPlainObject(payload) || payload.iss !== this.#issuer || payload.typ !== 'Bearer') throw new Error(INVALID)
-    if (payload.azp !== this.#clientId) throw new Error(INVALID)
+    const audience = Array.isArray(payload.aud) ? payload.aud : [payload.aud]
+    if (payload.azp !== this.#clientId || !audience.includes(this.#clientId)) throw new Error(INVALID)
     if (typeof payload.sub !== 'string' || payload.sub === '') throw new Error(INVALID)
     const now = Math.floor(this.#now() / 1000)
     if (!Number.isFinite(payload.iat) || payload.iat > now) throw new Error(INVALID)

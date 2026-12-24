@@ -617,6 +617,10 @@ Görünüm yalnız `status` ve `authenticated` değerlerini alır. Kişiyi eşle
 
 ### Sunucuya korumalı istek
 
+Keycloak’ta uygulama için bir “Audience” eşlemesi ekleyin.
+Erişim jetonundaki `aud` listesine uygulamanın istemci kimliğini ekleyin.
+Sunucu hem hedefi hem isteği yapan istemciyi (`azp`) doğrular.
+
 Uygulama her korumalı istekte erişim jetonunu sunucuya gönderir. Jeton `Authorization: Bearer` başlığında gider. Örneğin keycloak-js jetonu `keycloak.token` alanında tutar. İstekten önce `auth.authorize()` çağırın. Bu çağrı jetonu Keycloak'ta yeniler.
 
 Sunucu jetonu `IdentityTokenVerifier` ile doğrular:
