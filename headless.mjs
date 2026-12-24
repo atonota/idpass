@@ -1082,6 +1082,8 @@ function projectAllowedProfile(account) {
 // Live owner of each adapter. Two live applications must never share one adapter's session.
 const owners = new WeakMap()
 const timedOutClients = new WeakSet()
+// keycloak-js mutates the adapter before updateToken settles. Never reuse it mid-check.
+const reconnectingClients = new WeakSet()
 const HOOKS = ['onAuthError', 'onAuthLogout', 'onAuthRefreshError', 'onTokenExpired', 'onActionUpdate']
 const ATTACH = Symbol('idpass.extension.attach')
 const CLEAR = Symbol('idpass.extension.clear')
@@ -1323,6 +1325,7 @@ export class Idpass {
   #network
   #onNetwork
   #offline
+  #reconnectTimer
   #sessionStore
   #onSessionStore
   #unknownSession = null
@@ -1454,6 +1457,7 @@ export class Idpass {
     this.#disclosure = new Disclosure(scopes)
     if (app !== undefined) this.#app = Idpass.#mobileApp(app, home)
     // A new application on the same adapter, for example after a reopen, replaces the old one.
+    if (reconnectingClients.has(client)) throw new Error('Oturum denetimi sürüyor. Sayfayı yenileyin.')
     if (timedOutClients.has(client)) throw new Error('Önceki giriş henüz bitmedi')
     if (extension !== undefined) {
       extension[ATTACH](this)
@@ -2287,10 +2291,8 @@ export class Idpass {
 
   // With a shared session, Keycloak checks its own sign-in without showing a page (prompt=none).
   // Another app of the same realm then opens without asking for the password again.
-  // The keycloak-js login iframe stays off. Idpass checks the session with a forced refresh instead.
-  // An iframe check sent while offline can get no answer, and then every later updateToken waits forever.
   #initOptions() {
-    const options = {flow: 'standard', pkceMethod: 'S256', redirectUri: this.#returnTo, checkLoginIframe: false}
+    const options = {flow: 'standard', pkceMethod: 'S256', redirectUri: this.#returnTo}
     if (this.#desktop || this.#emailLink) options.responseMode = 'query'
     if (!this.#sharedSession) return options
     options.onLoad = 'check-sso'
@@ -2362,7 +2364,8 @@ export class Idpass {
       if (reason !== 'token-expired' && this.#offline) this.#offline.ended ??= reason
       return
     }
-    if (state.status === 'unavailable' && reason === 'token-expired') return
+    // A local access-token expiry cannot decide a pending server-side session check.
+    if ((state.status === 'unavailable' || state.status === 'reconnecting') && reason === 'token-expired') return
     if (reason === 'signed-out') {
       const live = state.authenticated || state.status === 'unverified' || state.status === 'unavailable' ||
         (state.status === 'expired' && state.reason === 'token-expired')
@@ -2444,6 +2447,9 @@ export class Idpass {
   }
 
   #run(action, call, after, initiator) {
+    if (action !== 'logout' && reconnectingClients.has(this.#client)) {
+      return Promise.reject(new Error('Oturum denetimi sürüyor. Sayfayı yenileyin.'))
+    }
     if (timedOutClients.has(this.#client)) return Promise.reject(new Error('Önceki giriş henüz bitmedi'))
     if (this.#closed) return Promise.reject(new Error('İstemci kapalı'))
     if (this.#pending) {
@@ -3942,6 +3948,12 @@ export class Idpass {
     this.#publish('offline')
   }
 
+  #clearReconnectTimer() {
+    if (this.#reconnectTimer === undefined) return
+    this.#clock.clearTimeout(this.#reconnectTimer)
+    this.#reconnectTimer = undefined
+  }
+
   // The connection is back. Only Keycloak's answer to a forced refresh restores the session.
   // A session ended or revoked during the outage never comes back from the local token.
   async #reconnect() {
@@ -3960,8 +3972,20 @@ export class Idpass {
       }
       return this.state
     }
+    reconnectingClients.add(this.#client)
     this.#publish('reconnecting')
     const generation = this.#session
+    // keycloak-js can wait indefinitely for its session iframe after a network loss.
+    // Keep logout polling enabled. If the session cannot be checked, require a fresh login.
+    this.#clearReconnectTimer()
+    const timer = this.#clock.setTimeout(() => {
+      if (this.#reconnectTimer !== timer) return
+      this.#clearReconnectTimer()
+      if (this.#closed || generation !== this.#session) return
+      this.#end('session-expired')
+      this.#dropToken()
+    }, 10000)
+    this.#reconnectTimer = timer
     try {
       await this.#callUpdateToken(-1)
     } catch (reason) {
@@ -3974,11 +3998,12 @@ export class Idpass {
       this.#end('session-expired')
       this.#dropToken()
       return this.state
+    } finally {
+      if (this.#reconnectTimer === timer) this.#clearReconnectTimer()
+      if (this.#closed || this.#signedOut || this.#reauth) this.#dropToken()
+      reconnectingClients.delete(this.#client)
     }
-    if (this.#closed || generation !== this.#session) {
-      if (!this.#closed && this.#signedOut && owners.get(this.#client) === this) this.#dropToken()
-      return this.state
-    }
+    if (this.#closed || generation !== this.#session) return this.state
     const identity = this.#verified()
     if (identity && before.subject !== undefined &&
         (identity.subject !== before.subject || identity.issuer !== before.issuer)) {
@@ -4019,6 +4044,7 @@ export class Idpass {
     this.#navigate = undefined
     this.#page?.removeEventListener('visibilitychange', this.#onVisible)
     this.#page = undefined
+    this.#clearReconnectTimer()
     this.#network?.removeEventListener('offline', this.#onNetwork)
     this.#network?.removeEventListener('online', this.#onNetwork)
     this.#network = undefined

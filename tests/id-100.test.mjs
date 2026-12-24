@@ -189,7 +189,6 @@ test('ID-100-A izinli eklenti kimliği ile giriş sonucu aynı eklentiye ulaşı
     flow: 'standard',
     pkceMethod: 'S256',
     redirectUri: selectedPath,
-    checkLoginIframe: false,
   })
   assert.equal(launched.length, 1)
   const authUrl = new URL(launched[0])

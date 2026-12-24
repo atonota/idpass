@@ -43,7 +43,7 @@ test('id-92.test.mjs#bir: tam tanımlı web uygulamasının istemci yapılandır
   assert.equal((await auth.start()).status, 'guest')
   await auth.login()
   assert.deepEqual(network, [
-    ['init', adapters[0].config, {flow: 'standard', pkceMethod: 'S256', redirectUri: 'http://localhost:5173/', checkLoginIframe: false}],
+    ['init', adapters[0].config, {flow: 'standard', pkceMethod: 'S256', redirectUri: 'http://localhost:5173/'}],
     ['login', {redirectUri: 'http://localhost:5173/'}],
   ])
   auth.close()

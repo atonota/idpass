@@ -1,3 +1,4 @@
+import {claims} from './provider.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {execFileSync, spawn, spawnSync} from 'node:child_process'
@@ -30,18 +31,14 @@ const DEPENDENCIES = ['keycloak-js@26.2.5', 'esbuild@0.28.2']
 const TOKEN_SECONDS = 8
 const SESSION_SECONDS = 40
 
-// Runs everywhere. The live trial showed why: with the keycloak-js login iframe on, an iframe check
-// sent while offline gets no answer. Every later updateToken then waits for it, so the page stays in
-// "reconnecting" and never learns that the session has ended. Idpass checks the session with a
-// forced refresh instead, like the sdk samples, so it turns the iframe off on every start.
-test('id-p234.test.mjs#init: Idpass keycloak-js oturum çerçevesini kapatarak başlar', async () => {
+test('ID-P234: Idpass uzaktan çıkış denetimini açık tutar', async () => {
   for (const options of [{}, {sharedSession: true, silentCheckUri: 'http://localhost:5173/sessiz.html'}]) {
     const seen = []
     const adapter = {init: async init => { seen.push(init); return false }, login: async () => {}, clearToken() {}}
     const app = new Idpass(adapter, {returnTo: 'http://localhost:5173/', ...options})
     assert.equal((await app.start()).status, 'guest')
     assert.equal(seen.length, 1)
-    assert.equal(seen[0].checkLoginIframe, false)
+    assert.notEqual(seen[0].checkLoginIframe, false)
     assert.equal(seen[0].pkceMethod, 'S256')
     app.close()
   }
@@ -185,6 +182,7 @@ async function launchChrome(work) {
         evaluate,
         refreshes: () => [...refreshes.values()].map(entry => entry.status),
         go: url => call('Page.navigate', {url}),
+        forgetSession: () => call('Network.deleteCookies', {name: 'KEYCLOAK_SESSION', url: trial.keycloak + '/realms/' + trial.realm + '/'}),
         network: offline => call('Network.emulateNetworkConditions', {offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1}),
         close: () => send('Target.disposeBrowserContext', {browserContextId}).catch(() => {}),
       }
@@ -319,6 +317,7 @@ test('id-p234.test.mjs#iki: süresi dolan oturum çevrimdışı dönüşte açı
     // The whole session ends at Keycloak while the browser is offline.
     await wait(Math.max(0, started + (SESSION_SECONDS + 3) * 1000 - Date.now()))
     const mark = (await tab.evaluate(STATE)).statuses.length
+    const reconnected = Date.now()
     await tab.network(false)
     await until(async () => !['offline', 'reconnecting'].includes((await tab.evaluate(STATE)).status), 'bağlantı dönüşü')
       .catch(async error => { throw new Error(`${error.message}: ${JSON.stringify({...(await tab.evaluate(STATE)), token: undefined,
@@ -332,12 +331,97 @@ test('id-p234.test.mjs#iki: süresi dolan oturum çevrimdışı dönüşte açı
     assert.equal(back.adapter, false, 'eski anahtar istemcide kalmadı')
     assert.equal(back.token, null)
     assert.equal(afterReturn.includes('authenticated'), false, 'oturum bir an bile açılmadı')
-    assert.deepEqual(tab.refreshes(), [400], 'Keycloak yenilemeyi reddetti')
+    // With the session iframe enabled, a lost reply can prevent the HTTP request.
+    // Either Keycloak rejected the refresh or the bounded wait forced a fresh login.
+    const refreshes = tab.refreshes()
+    if (refreshes.length) assert.deepEqual(refreshes, [400], 'Keycloak yenilemeyi reddetti')
+    else assert.ok(Date.now() - reconnected >= 9900 && Date.now() - reconnected < 15000, 'oturum denetimi zamanında sonlandı')
     const blocked = await tab.evaluate(`trial.app.authorize().then(() => 'açıldı', error => error.message)`)
     assert.equal(blocked, 'Yeniden giriş gerekli')
-    assert.deepEqual(tab.refreshes(), [400], 'kapalı oturum için yeni yenileme gönderilmedi')
+    assert.deepEqual(tab.refreshes(), refreshes, 'kapalı oturum için yeni yenileme gönderilmedi')
     console.log(`ID-P234 iki: ${JSON.stringify({offline: offline.status, afterReturn, refreshes: tab.refreshes(),
       status: back.status, reason: back.reason, blocked})}`)
+  } finally {
+    await tab.close()
+  }
+})
+
+test('ID-P234: Keycloak oturum çerezi silinince istemci çıkış yapar', {skip}, async () => {
+  const tab = await trial.browser.tab()
+  try {
+    await signIn(tab, 'ayse')
+    assert.equal((await tab.evaluate(STATE)).status, 'authenticated')
+    await tab.forgetSession()
+    await until(async () => (await tab.evaluate(STATE)).status === 'guest', 'uzaktan çıkış', 125)
+    const after = await tab.evaluate(STATE)
+    assert.equal(after.authenticated, false)
+    assert.equal(after.adapter, false)
+    assert.equal(after.token, null)
+    assert.equal(after.reason, 'signed-out')
+    assert.deepEqual(tab.refreshes(), [])
+  } finally {
+    await tab.close()
+  }
+})
+
+test('ID-P234: yanıtsız oturum denetimi eski yetkiyi geri vermez', async () => {
+  const network = new EventTarget()
+  let expire, finish
+  const clock = {setTimeout(fn) { expire = fn; return 1 }, clearTimeout() { expire = undefined }}
+  const client = {
+    ...claims('user'), authenticated: true, init: async () => true, login() {},
+    clearToken() { this.authenticated = false },
+    async updateToken(validity) {
+      assert.equal(validity, -1)
+      await new Promise(resolve => { finish = resolve })
+      this.authenticated = true
+      return true
+    },
+  }
+  const app = new Idpass(client, {returnTo: 'http://localhost:5173/', network, clock})
+  await app.start()
+  network.dispatchEvent(new Event('offline'))
+  network.dispatchEvent(new Event('online'))
+  await wait(0)
+  assert.equal(app.state.status, 'reconnecting')
+  assert.equal(typeof expire, 'function')
+  client.onTokenExpired()
+  assert.equal(app.state.status, 'reconnecting')
+  expire()
+  await wait(0)
+  assert.equal(app.state.reason, 'session-expired')
+  assert.equal(client.authenticated, false)
+  await assert.rejects(app.login(), /Sayfayı yenileyin/)
+  assert.throws(() => new Idpass(client, {returnTo: 'http://localhost:5173/'}), /Sayfayı yenileyin/)
+  const fresh = {...claims('new-user'), authenticated: true, init: async () => true, login() {}}
+  const next = new Idpass(fresh, {returnTo: 'http://localhost:5173/'})
+  await next.start()
+  assert.equal(next.identity.subject, 'new-user')
+  finish()
+  await wait(0)
+  assert.equal(client.authenticated, false)
+  await assert.rejects(app.authorize(), /Yeniden giriş gerekli/)
+  assert.equal(next.identity.subject, 'new-user')
+  next.close()
+  app.close()
+  assert.equal(expire, undefined)
+})
+
+test('ID-P234: bağlantı dönünce geçerli oturumu Keycloak yeniden doğrular', {skip}, async () => {
+  const tab = await trial.browser.tab()
+  try {
+    await signIn(tab, 'berk')
+    const before = await tab.evaluate(STATE)
+    assert.equal(before.status, 'authenticated')
+    await tab.network(true)
+    await until(async () => (await tab.evaluate(STATE)).status === 'offline', 'çevrimdışı durumu')
+    assert.deepEqual(tab.refreshes(), [])
+    await tab.network(false)
+    await until(async () => (await tab.evaluate(STATE)).status === 'authenticated', 'oturumu doğrulama')
+    const after = await tab.evaluate(STATE)
+    assert.equal(after.authenticated, true)
+    assert.notEqual(after.token, before.token)
+    assert.deepEqual(tab.refreshes(), [200])
   } finally {
     await tab.close()
   }

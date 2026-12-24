@@ -26,7 +26,7 @@ test('ID-138-A doğrulanmış alanla kod akışını başlatır', async t => {
   await auth.login()
   assert.deepEqual(calls, [
     {url: 'https://login.example.org/auth', realm: 'demo', clientId: 'portal'},
-    {flow: 'standard', pkceMethod: 'S256', redirectUri: app.redirectUri, checkLoginIframe: false},
+    {flow: 'standard', pkceMethod: 'S256', redirectUri: app.redirectUri},
     {redirectUri: app.redirectUri},
   ])
   auth.close()
