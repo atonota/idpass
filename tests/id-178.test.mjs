@@ -333,3 +333,15 @@ test('ID-178: Keycloak yönetim adresinde sırlar ve güvensiz bağlantılar red
     assert.throws(() => keycloakTrial({baseUrl}), /Geçersiz Keycloak adresi/)
   }
 })
+
+test('IP-E03 Aynı üyelik olayı başka kurumda kayıt açmaz', async () => {
+  const {members, stored, sync} = trial()
+  const request = {token: 'bora-dir', event: {organization: 'bora', person: 'bora-0002', status: 'active', version: 1}}
+  await sync.apply(request)
+  const before = [...stored]
+  await sync.apply(request)
+  assert.deepEqual([...stored], before)
+  assert.deepEqual(stored.get(`bora\n${ELIF}`), {status: 'active', version: 1})
+  assert.deepEqual([...members].filter(k => k.endsWith(ELIF)), [`bora\n${ELIF}`])
+  assert.equal(stored.has(`ada\n${ELIF}`), false)
+})

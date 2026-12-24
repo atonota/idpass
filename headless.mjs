@@ -1082,6 +1082,8 @@ function projectAllowedProfile(account) {
 // Live owner of each adapter. Two live applications must never share one adapter's session.
 const owners = new WeakMap()
 const timedOutClients = new WeakSet()
+// keycloak-js mutates the adapter before updateToken settles. Never reuse it mid-check.
+const reconnectingClients = new WeakSet()
 const HOOKS = ['onAuthError', 'onAuthLogout', 'onAuthRefreshError', 'onTokenExpired', 'onActionUpdate']
 const ATTACH = Symbol('idpass.extension.attach')
 const CLEAR = Symbol('idpass.extension.clear')
@@ -1323,6 +1325,7 @@ export class Idpass {
   #network
   #onNetwork
   #offline
+  #reconnectTimer
   #sessionStore
   #onSessionStore
   #unknownSession = null
@@ -1454,6 +1457,7 @@ export class Idpass {
     this.#disclosure = new Disclosure(scopes)
     if (app !== undefined) this.#app = Idpass.#mobileApp(app, home)
     // A new application on the same adapter, for example after a reopen, replaces the old one.
+    if (reconnectingClients.has(client)) throw new Error('Oturum denetimi sürüyor. Sayfayı yenileyin.')
     if (timedOutClients.has(client)) throw new Error('Önceki giriş henüz bitmedi')
     if (extension !== undefined) {
       extension[ATTACH](this)
@@ -2193,7 +2197,7 @@ export class Idpass {
     if (!Number.isFinite(at) || at > Date.now() || Date.now() - at > 600000 ||
         typeof alias !== 'string' || !alias) throw new Error('Geçersiz giriş dönüşü')
     this.#expectedProvider = alias
-    if (this.#providers.has(alias)) return
+    if (!this.#identityProviders && this.#providers.has(alias)) return
     if (!(await this.#visibleProviders()).has(alias)) throw new Error('Sağlayıcı kullanılamıyor')
     this.#brokeredProvider = alias
   }
@@ -2360,7 +2364,8 @@ export class Idpass {
       if (reason !== 'token-expired' && this.#offline) this.#offline.ended ??= reason
       return
     }
-    if (state.status === 'unavailable' && reason === 'token-expired') return
+    // A local access-token expiry cannot decide a pending server-side session check.
+    if ((state.status === 'unavailable' || state.status === 'reconnecting') && reason === 'token-expired') return
     if (reason === 'signed-out') {
       const live = state.authenticated || state.status === 'unverified' || state.status === 'unavailable' ||
         (state.status === 'expired' && state.reason === 'token-expired')
@@ -2442,6 +2447,9 @@ export class Idpass {
   }
 
   #run(action, call, after, initiator) {
+    if (action !== 'logout' && reconnectingClients.has(this.#client)) {
+      return Promise.reject(new Error('Oturum denetimi sürüyor. Sayfayı yenileyin.'))
+    }
     if (timedOutClients.has(this.#client)) return Promise.reject(new Error('Önceki giriş henüz bitmedi'))
     if (this.#closed) return Promise.reject(new Error('İstemci kapalı'))
     if (this.#pending) {
@@ -2933,6 +2941,9 @@ export class Idpass {
         const allowed = this.#organizations.get(target)
         if (allowed && !allowed.has(requestedOrganization)) throw new Error('Geçersiz kuruluş')
       }
+      if (this.#identityProviders && !(await this.#visibleProviders()).has(target)) {
+        throw new Error('Sağlayıcı kullanılamıyor')
+      }
       this.#admitProvider(target)
       return this.#run('login', async () => {
         this.#expectedProvider = target
@@ -3366,6 +3377,9 @@ export class Idpass {
       const priorId = this.#client.idTokenParsed
       const providerHint = expectedIdentity.provider ?? this.#lastProvider ?? undefined
 
+      if (providerHint && this.#identityProviders && !(await this.#visibleProviders()).has(providerHint)) {
+        throw new Error('Sağlayıcı kullanılamıyor')
+      }
       await this.#run('reauthenticate', async () => {
         const riskLevel = policyOnly && (this.#verified() ? this.#readRisk() : this.#lastRisk) === 'low'
           ? effectiveLevel
@@ -3940,6 +3954,12 @@ export class Idpass {
     this.#publish('offline')
   }
 
+  #clearReconnectTimer() {
+    if (this.#reconnectTimer === undefined) return
+    this.#clock.clearTimeout(this.#reconnectTimer)
+    this.#reconnectTimer = undefined
+  }
+
   // The connection is back. Only Keycloak's answer to a forced refresh restores the session.
   // A session ended or revoked during the outage never comes back from the local token.
   async #reconnect() {
@@ -3958,8 +3978,20 @@ export class Idpass {
       }
       return this.state
     }
+    reconnectingClients.add(this.#client)
     this.#publish('reconnecting')
     const generation = this.#session
+    // keycloak-js can wait indefinitely for its session iframe after a network loss.
+    // Keep logout polling enabled. If the session cannot be checked, require a fresh login.
+    this.#clearReconnectTimer()
+    const timer = this.#clock.setTimeout(() => {
+      if (this.#reconnectTimer !== timer) return
+      this.#clearReconnectTimer()
+      if (this.#closed || generation !== this.#session) return
+      this.#end('session-expired')
+      this.#dropToken()
+    }, 10000)
+    this.#reconnectTimer = timer
     try {
       await this.#callUpdateToken(-1)
     } catch (reason) {
@@ -3972,11 +4004,12 @@ export class Idpass {
       this.#end('session-expired')
       this.#dropToken()
       return this.state
+    } finally {
+      if (this.#reconnectTimer === timer) this.#clearReconnectTimer()
+      if (this.#closed || this.#signedOut || this.#reauth) this.#dropToken()
+      reconnectingClients.delete(this.#client)
     }
-    if (this.#closed || generation !== this.#session) {
-      if (!this.#closed && this.#signedOut && owners.get(this.#client) === this) this.#dropToken()
-      return this.state
-    }
+    if (this.#closed || generation !== this.#session) return this.state
     const identity = this.#verified()
     if (identity && before.subject !== undefined &&
         (identity.subject !== before.subject || identity.issuer !== before.issuer)) {
@@ -4017,6 +4050,7 @@ export class Idpass {
     this.#navigate = undefined
     this.#page?.removeEventListener('visibilitychange', this.#onVisible)
     this.#page = undefined
+    this.#clearReconnectTimer()
     this.#network?.removeEventListener('offline', this.#onNetwork)
     this.#network?.removeEventListener('online', this.#onNetwork)
     this.#network = undefined
