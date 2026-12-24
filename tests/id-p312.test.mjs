@@ -164,3 +164,52 @@ test('ID-P312-B: başka isteğin yanıtı ve yanlış kurulum istekleri reddedil
   assert.notEqual(badCli.status, 0)
   assert.equal(existsSync(join(workspace, 'cli-bad')), false)
 })
+
+test('Flutter kurulumunda açılış ekranı, uygulama kimliği ve paketler korunur', t => {
+  const workspace = mkdtempSync(join(tmpdir(), 'idpass-p312-cli-'))
+  t.after(() => rmSync(workspace, {recursive: true, force: true}))
+  const flutterBin = join(workspace, 'flutter.mjs')
+  // Only model the local Flutter CLI file contract. This is not a device test.
+  writeFileSync(flutterBin, `#!/usr/bin/env node
+import {mkdirSync, writeFileSync} from 'node:fs'
+import {join} from 'node:path'
+const args = process.argv.slice(2)
+if (args[0] === '--version') process.exit(0)
+if (args[0] === 'create') {
+  mkdirSync(args.at(-1))
+  process.chdir(args.at(-1))
+  for (const dir of ['lib', 'test', 'android/app/src/main', 'ios/Runner']) mkdirSync(dir, {recursive: true})
+  writeFileSync('android/app/src/main/AndroidManifest.xml',
+    '<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application><activity android:name=".MainActivity"><intent-filter><category android:name="android.intent.category.LAUNCHER" /></intent-filter></activity><meta-data android:name="flutterEmbedding" android:value="2"/></application></manifest>')
+  writeFileSync('ios/Runner/Info.plist',
+    '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string><key>Nested</key><dict></dict></dict></plist>')
+} else if (args.join(' ') === 'pub get') {
+  if (process.cwd().endsWith('bad/app')) process.exit(2)
+  mkdirSync('.dart_tool', {recursive: true})
+  writeFileSync(join('.dart_tool', 'package_config.json'), JSON.stringify({packages: [{name: 'flutter'}]}))
+} else process.exit(3)
+`, {mode: 0o700})
+  const options = {issuer: 'https://id.idpass.test/realms/trial', clientId: 'example', flutterBin}
+  for (const [name, redirectUrl] of [
+    ['custom', 'com.atonota.idpass:/oauth2redirect'],
+    ['https', 'https://telefon.idpass.test/giris/donus'],
+  ]) {
+    const {appDir, mode} = installFlutterExample({...options, targetDir: join(workspace, name), redirectUrl})
+    assert.equal(mode, 'flutter_cli')
+    const manifest = readFileSync(join(appDir, 'android/app/src/main/AndroidManifest.xml'), 'utf8')
+    assert.match(manifest, /MainActivity/)
+    assert.match(manifest, /android.intent.category.LAUNCHER/)
+    assert.match(manifest, /flutterEmbedding/)
+    assert.match(manifest, /net\.openid\.appauth\.RedirectUriReceiverActivity/)
+    const plist = readFileSync(join(appDir, 'ios/Runner/Info.plist'), 'utf8')
+    assert.ok(plist.includes('$(PRODUCT_BUNDLE_IDENTIFIER)'))
+    assert.ok(plist.includes('<key>Nested</key><dict></dict>'))
+    if (name === 'custom') assert.match(plist, /<string>com\.atonota\.idpass<\/string>/)
+    else assert.doesNotMatch(plist, /CFBundleURLTypes/)
+    const config = JSON.parse(readFileSync(join(appDir, '.dart_tool/package_config.json'), 'utf8'))
+    assert.ok(config.packages.some(p => p.name === 'flutter'))
+  }
+  assert.throws(() => installFlutterExample({
+    ...options, targetDir: join(workspace, 'bad'), redirectUrl: 'com.atonota.idpass:/oauth2redirect',
+  }), /pub get/)
+})

@@ -170,28 +170,23 @@ function xmlEscape(value) {
     .replaceAll("'", '&apos;')
 }
 
-function buildPlatformFiles(redirectUrl) {
-  if (redirectUrl.startsWith('https://')) {
-    const url = new URL(redirectUrl)
-    const host = xmlEscape(url.hostname)
-    const path = xmlEscape(url.pathname)
-    return {
-      androidManifest: `<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+function buildPlatformFiles(redirectUrl, appDir, generated) {
+  const url = new URL(redirectUrl)
+  const https = url.protocol === 'https:'
+  const host = xmlEscape(url.hostname)
+  const scheme = xmlEscape(url.protocol.slice(0, -1))
+  const path = xmlEscape(url.pathname)
+  const manifest = join(appDir, 'android', 'app', 'src', 'main', 'AndroidManifest.xml')
+  const plist = join(appDir, 'ios', 'Runner', 'Info.plist')
+
+  // Only insert the callback into the fresh Flutter scaffold. Never replace
+  // launcher activities, bundle identifiers or nested platform settings.
+  const android = generated ? readFileSync(manifest, 'utf8') : `<manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <application android:label="idpass_flutter_example">
-    <activity
-      android:name="net.openid.appauth.RedirectUriReceiverActivity"
-      android:exported="true">
-      <intent-filter android:autoVerify="true">
-        <action android:name="android.intent.action.VIEW" />
-        <category android:name="android.intent.category.DEFAULT" />
-        <category android:name="android.intent.category.BROWSABLE" />
-        <data android:scheme="https" android:host="${host}" android:path="${path}" />
-      </intent-filter>
-    </activity>
   </application>
 </manifest>
-`,
-      iosInfoPlist: `<?xml version="1.0" encoding="UTF-8"?>
+`
+  const ios = generated ? readFileSync(plist, 'utf8') : `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
@@ -201,8 +196,30 @@ function buildPlatformFiles(redirectUrl) {
   <string>idpass_flutter_example</string>
 </dict>
 </plist>
-`,
-      iosEntitlements: `<?xml version="1.0" encoding="UTF-8"?>
+`
+  const appEnd = android.lastIndexOf('</application>')
+  const dictEnd = ios.lastIndexOf('</dict>')
+  if (appEnd < 0 || dictEnd < 0 || android.includes('net.openid.appauth.RedirectUriReceiverActivity')
+      || (!https && ios.includes('<key>CFBundleURLTypes</key>'))) {
+    throw new Error('Flutter şablonundaki dönüş ayarları korunamadı.')
+  }
+  const receiver = `
+    <activity xmlns:tools="http://schemas.android.com/tools"
+      tools:node="replace"
+      android:name="net.openid.appauth.RedirectUriReceiverActivity"
+      android:exported="true">
+      <intent-filter${https ? ' android:autoVerify="true"' : ''}>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="${scheme}"${https ? ` android:host="${host}"` : ''} android:path="${path}" />
+      </intent-filter>
+    </activity>
+  `
+  writeFileSync(manifest, android.slice(0, appEnd) + receiver + android.slice(appEnd))
+  if (https) {
+    if (!generated) writeFileSync(plist, ios)
+    writeFileSync(join(appDir, 'ios', 'Runner', 'Runner.entitlements'), `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
@@ -212,38 +229,9 @@ function buildPlatformFiles(redirectUrl) {
   </array>
 </dict>
 </plist>
-`,
-    }
-  }
-
-  const [, schemeRaw, pathRaw] = /^([^:]+):(\/.+)$/.exec(redirectUrl)
-  const scheme = xmlEscape(schemeRaw)
-  const path = xmlEscape(pathRaw)
-  return {
-    androidManifest: `<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-  <application android:label="idpass_flutter_example">
-    <activity
-      android:name="net.openid.appauth.RedirectUriReceiverActivity"
-      android:exported="true">
-      <intent-filter>
-        <action android:name="android.intent.action.VIEW" />
-        <category android:name="android.intent.category.DEFAULT" />
-        <category android:name="android.intent.category.BROWSABLE" />
-        <data android:scheme="${scheme}" android:path="${path}" />
-      </intent-filter>
-    </activity>
-  </application>
-</manifest>
-`,
-    iosInfoPlist: `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleIdentifier</key>
-  <string>com.atonota.idpass.example</string>
-  <key>CFBundleName</key>
-  <string>idpass_flutter_example</string>
-  <key>CFBundleURLTypes</key>
+`, {flag: 'wx'})
+  } else {
+    const types = `  <key>CFBundleURLTypes</key>
   <array>
     <dict>
       <key>CFBundleTypeRole</key>
@@ -254,10 +242,8 @@ function buildPlatformFiles(redirectUrl) {
       </array>
     </dict>
   </array>
-</dict>
-</plist>
-`,
-    iosEntitlements: null,
+`
+    writeFileSync(plist, ios.slice(0, dictEnd) + types + ios.slice(dictEnd))
   }
 }
 
@@ -315,43 +301,43 @@ export function installFlutterExample({
     copyFileSync(join(EXAMPLE_DIR, 'lib', 'main.dart'), join(appDir, 'lib', 'main.dart'))
     copyFileSync(join(EXAMPLE_DIR, 'test', 'widget_test.dart'), join(appDir, 'test', 'widget_test.dart'))
 
-    const platform = buildPlatformFiles(redirectUrl)
-    mkdirSync(join(appDir, 'android', 'app', 'src', 'main'), {recursive: true})
-    mkdirSync(join(appDir, 'ios', 'Runner'), {recursive: true})
-    writeFileSync(
-      join(appDir, 'android', 'app', 'src', 'main', 'AndroidManifest.xml'),
-      platform.androidManifest,
-    )
-    writeFileSync(join(appDir, 'ios', 'Runner', 'Info.plist'), platform.iosInfoPlist)
-    if (platform.iosEntitlements) {
-      writeFileSync(join(appDir, 'ios', 'Runner', 'Runner.entitlements'), platform.iosEntitlements)
+    buildPlatformFiles(redirectUrl, appDir, Boolean(resolvedFlutter))
+    if (resolvedFlutter) {
+      // Keep the Pub cache alive after the temporary Flutter home is removed.
+      const result = spawnSync(resolvedFlutter, ['pub', 'get'], {
+        cwd: appDir, encoding: 'utf8', timeout: 120_000,
+      })
+      if (result.status !== 0 || !existsSync(join(appDir, '.dart_tool', 'package_config.json'))) {
+        throw new Error('Flutter paketleri kurulamadı. flutter pub get komutunu denetleyin.')
+      }
+    } else {
+      // Only the isolated Dart harness needs a hand-built, two-package map.
+      mkdirSync(join(appDir, '.dart_tool'), {recursive: true})
+      writeFileSync(
+        join(appDir, '.dart_tool', 'package_config.json'),
+        JSON.stringify(
+          {
+            configVersion: 2,
+            packages: [
+              {
+                name: 'idpass_flutter',
+                rootUri: '../../packages/idpass_flutter',
+                packageUri: 'lib/',
+                languageVersion: '3.3',
+              },
+              {
+                name: 'idpass_flutter_example',
+                rootUri: '../',
+                packageUri: 'lib/',
+                languageVersion: '3.3',
+              },
+            ],
+          },
+          null,
+          2,
+        ) + '\n',
+      )
     }
-
-    mkdirSync(join(appDir, '.dart_tool'), {recursive: true})
-    writeFileSync(
-      join(appDir, '.dart_tool', 'package_config.json'),
-      JSON.stringify(
-        {
-          configVersion: 2,
-          packages: [
-            {
-              name: 'idpass_flutter',
-              rootUri: '../../packages/idpass_flutter',
-              packageUri: 'lib/',
-              languageVersion: '3.3',
-            },
-            {
-              name: 'idpass_flutter_example',
-              rootUri: '../',
-              packageUri: 'lib/',
-              languageVersion: '3.3',
-            },
-          ],
-        },
-        null,
-        2,
-      ) + '\n',
-    )
 
     return {
       targetDir: root,
