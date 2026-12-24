@@ -200,13 +200,27 @@ class Browser {
   #next = 0
   #waiting = new Map()
   #buffer = ''
+  #timer
+  #failure
+  #closed
 
-  constructor(binary, profile) {
-    this.#proc = spawn(binary, [
+  static launch(binary, profile) {
+    return new Browser(spawn(binary, [
       '--headless=new', '--remote-debugging-pipe', '--enable-unsafe-extension-debugging',
       `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-gpu',
       ...(process.platform === 'linux' ? ['--no-sandbox'] : []), 'about:blank',
-    ], {stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe']})
+    ], {stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe']}))
+  }
+
+  constructor(proc, timeoutMs = 45_000) {
+    this.#proc = proc
+    this.#closed = new Promise(resolve => proc.once('close', resolve))
+    // Bound the entire browser session, including a stalled extension login.
+    this.#timer = setTimeout(() => this.close(new Error('Tarayıcı yanıt vermedi, süre doldu.')), timeoutMs)
+    proc.once('exit', () => this.close(new Error('Tarayıcı beklenmedik şekilde kapandı.')))
+    for (const source of [proc, proc.stdio[3], proc.stdio[4]]) {
+      source.on('error', error => this.close(error))
+    }
     this.#proc.stderr.resume()
     this.#proc.stdio[4].on('data', chunk => {
       this.#buffer += chunk
@@ -223,9 +237,12 @@ class Browser {
   }
 
   send(method, params = {}, sessionId) {
+    if (this.#failure) return Promise.reject(this.#failure)
     const id = ++this.#next
-    this.#proc.stdio[3].write(JSON.stringify({id, method, params, sessionId}) + '\0')
-    return new Promise((resolve, reject) => this.#waiting.set(id, {resolve, reject}))
+    return new Promise((resolve, reject) => {
+      this.#waiting.set(id, {resolve, reject})
+      this.#proc.stdio[3].write(JSON.stringify({id, method, params, sessionId}) + '\0')
+    })
   }
 
   // Opens one extension page (one real document) and returns a function that runs code inside it.
@@ -245,8 +262,29 @@ class Browser {
     }
   }
 
-  close() { this.#proc.kill('SIGKILL') }
+  close(error = new Error('Tarayıcı kapandı.')) {
+    if (this.#failure) return this.#closed
+    this.#failure = error
+    clearTimeout(this.#timer)
+    for (const waiter of this.#waiting.values()) waiter.reject(error)
+    this.#waiting.clear()
+    if (this.#proc.pid && this.#proc.exitCode === null && this.#proc.signalCode === null) {
+      this.#proc.kill('SIGKILL')
+    }
+    return this.#closed
+  }
 }
+
+test('ID-P303 yanıt vermeyen tarayıcıyı kapatır ve bekleyen istekleri reddeder', {timeout: 5000}, async t => {
+  const proc = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'],
+    {stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe']})
+  t.after(() => { if (proc.exitCode === null && proc.signalCode === null) proc.kill('SIGKILL') })
+  const browser = new Browser(proc, 100)
+  await Promise.all(['Target.createTarget', 'Runtime.evaluate'].map(method =>
+    assert.rejects(browser.send(method), /süre doldu/)))
+  await browser.close()
+  assert.equal(proc.signalCode, 'SIGKILL')
+})
 
 async function setupSpace(t) {
   const binary = findChrome()
@@ -271,10 +309,11 @@ async function setupSpace(t) {
     writeExtension(ext.dir, {name: `ID-P303 ${name}`, key: ext.key,
       worker: worker({authServerUrl, clientId, registered: {[a.id]: returnA}})})
   }
-  const browser = new Browser(binary, join(work, 'profile'))
-  t.after(() => {
-    browser.close()
+  const browser = Browser.launch(binary, join(work, 'profile'))
+  t.after(async () => {
+    await browser.close()
     provider.server.close()
+    provider.server.closeAllConnections()
     rmSync(work, {recursive: true, force: true})
   })
   for (const ext of [a, b]) {
