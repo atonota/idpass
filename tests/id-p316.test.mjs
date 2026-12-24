@@ -1,27 +1,524 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {execFileSync, spawn, spawnSync} from 'node:child_process'
-import {randomBytes} from 'node:crypto'
-import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs'
+import {createHash, randomBytes, randomUUID} from 'node:crypto'
+import {cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs'
 import {createServer} from 'node:http'
 import {homedir, tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {fileURLToPath} from 'node:url'
+import {fileURLToPath, pathToFileURL} from 'node:url'
 import {KEYCLOAK_IMAGE} from '../cluster.mjs'
 
-// ID-P316 (IP-P21): the packed @atonota/idpass is installed into a clean Vue project.
-// The sdk/vue sample is bundled there and opened in a real Chromium against a real Keycloak.
-// Keycloak runs in a throwaway local container. Every realm, person and password is made for this run.
-// No production service, real account or customer data is used.
+// ID-P316 (IP-P21): sdk/vue/example is copied into a clean project outside the repository
+// and installs only the packed @atonota/idpass tarball.
 //
-// IDPASS_P316_CANLI=1     runs the live trial. Without it both tests are skipped, never passed.
-// IDPASS_KEYCLOAK_IMAGE   optional Keycloak image, for example the one built from this repository
-// IDPASS_CHROME           optional Chromium path
+// Two offline clean-project tests always run in CI with local stand-in adapters so they verify
+// packaging, dependency resolution, page transition to a new page, and closed-component disposal.
+// Offline adapter runs are never counted as live Keycloak or browser acceptance.
+//
+// Two live tests (IDPASS_P316_CANLI=1) build sdk/vue/example with real Vue, keycloak-js, jose and
+// esbuild and run it in a real Chromium against a real throwaway Keycloak container.
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
+const EXAMPLE = fileURLToPath(new URL('../sdk/vue/example', import.meta.url))
 const IMAGE = process.env.IDPASS_KEYCLOAK_IMAGE || KEYCLOAK_IMAGE
-// Exact versions, so the clean project is the same on every run.
-const DEPENDENCIES = ['vue@3.5.48', 'keycloak-js@26.2.5', 'jose@6.3.1', 'esbuild@0.28.2']
+const EXAMPLE_FILES = ['package.json', 'index.html', 'build.mjs', 'src/main.mjs', 'src/app.mjs']
+
+const run = (command, args, options = {}) =>
+  execFileSync(command, args, {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...options})
+const wait = ms => new Promise(done => setTimeout(done, ms))
+
+function copyExample(destination) {
+  assert.equal(existsSync(EXAMPLE), true, 'sdk/vue/example dizini yok')
+  for (const rel of EXAMPLE_FILES) {
+    assert.equal(existsSync(join(EXAMPLE, rel)), true, `sdk/vue/example/${rel} eksik`)
+  }
+  cpSync(EXAMPLE, destination, {
+    recursive: true,
+    filter: source => !source.endsWith('/node_modules') && !source.endsWith('/dist'),
+  })
+}
+
+const b64 = bytes => Buffer.from(bytes).toString('base64url')
+const json64 = value => b64(new TextEncoder().encode(JSON.stringify(value)))
+const RS256 = {name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256'}
+
+// Stands in for jose in offline runs; checks real RS256 WebCrypto signatures.
+const offlineJose = {
+  createLocalJWKSet(jwks) {
+    return async header => {
+      const found = jwks.keys.filter(key => key.kid === header.kid)
+      if (found.length !== 1) throw Object.assign(new Error('no key'), {code: 'ERR_JWKS_NO_MATCHING_KEY'})
+      return crypto.subtle.importKey('jwk', {kty: 'RSA', n: found[0].n, e: found[0].e}, RS256, false, ['verify'])
+    }
+  },
+  async jwtVerify(token, getKey, {issuer: iss, audience, algorithms}) {
+    const [h, p, s] = token.split('.')
+    const header = JSON.parse(Buffer.from(h, 'base64url'))
+    if (!algorithms.includes(header.alg)) throw new Error('alg')
+    const key = await getKey(header, {payload: p, signature: s})
+    const ok = await crypto.subtle.verify(RS256, key, Buffer.from(s, 'base64url'), new TextEncoder().encode(`${h}.${p}`))
+    if (!ok) throw new Error('signature')
+    const payload = JSON.parse(Buffer.from(p, 'base64url'))
+    if (payload.iss !== iss || ![payload.aud].flat().includes(audience)) throw new Error('claims')
+    return {payload, protectedHeader: header}
+  },
+}
+
+class MemoryStorage {
+  #items = new Map()
+  getItem(key) { return this.#items.has(key) ? this.#items.get(key) : null }
+  setItem(key, value) { this.#items.set(key, String(value)) }
+  removeItem(key) { this.#items.delete(key) }
+  get size() { return this.#items.size }
+}
+
+function createTab(redirectUri) {
+  const tab = {
+    session: new MemoryStorage(),
+    local: new MemoryStorage(),
+    location: {href: redirectUri, assigned: null, assign(url) { this.assigned = url }},
+    history: {state: null, replaceState(_state, _title, url) { tab.location.href = new URL(url, tab.location.href).href }},
+  }
+  return tab
+}
+
+async function createOfflineProvider({issuer, clientId}) {
+  const pair = await crypto.subtle.generateKey(RS256, true, ['sign', 'verify'])
+  const {n, e} = await crypto.subtle.exportKey('jwk', pair.publicKey)
+  const jwk = {kid: 'p316-k1', kty: 'RSA', alg: 'RS256', use: 'sig', n, e}
+  let gate = null
+  let paused = 0
+  return {
+    holdCerts() {
+      let releaseFn
+      const waitGate = new Promise(resolve => { releaseFn = resolve })
+      gate = waitGate
+      return {
+        paused: () => paused,
+        release() {
+          gate = null
+          releaseFn()
+        },
+      }
+    },
+    fetch: async url => {
+      assert.equal(url, `${issuer}/protocol/openid-connect/certs`)
+      if (gate) {
+        paused++
+        await gate
+      }
+      return {ok: true, json: async () => ({keys: [jwk]})}
+    },
+    async sign(subject, claims = {}) {
+      const now = Math.floor(Date.now() / 1000)
+      const head = json64({alg: 'RS256', typ: 'JWT', kid: 'p316-k1'})
+      const body = json64({typ: 'ID', iss: issuer, aud: clientId, azp: clientId, sub: subject, iat: now, exp: now + 300, ...claims})
+      const sig = await crypto.subtle.sign(RS256, pair.privateKey, new TextEncoder().encode(`${head}.${body}`))
+      return `${head}.${body}.${b64(new Uint8Array(sig))}`
+    },
+  }
+}
+
+function createOfflineKeycloak(tab, provider, {issuer, clientId, subject}) {
+  return class StandInKeycloak {
+    static instances = []
+    authenticated = false
+    cleared = 0
+
+    constructor(config) {
+      this.config = config
+      StandInKeycloak.instances.push(this)
+    }
+
+    async init(options) {
+      this.initOptions = options
+      this.seenHref = tab.location.href
+      const url = new URL(tab.location.href)
+      const params = new URLSearchParams(url.hash.slice(1))
+      const state = params.get('state')
+      const saved = state && tab.local.getItem('kc-callback-' + state)
+      if (!saved || !params.get('code')) return false
+      tab.local.removeItem('kc-callback-' + state)
+      const callback = JSON.parse(saved)
+      this.idToken = await provider.sign(subject, {nonce: callback.nonce})
+      this.token = 'access-token-secret'
+      this.tokenParsed = {iss: issuer, sub: subject, azp: clientId}
+      this.authenticated = true
+      tab.history.replaceState(null, '', url.origin + url.pathname)
+      return true
+    }
+
+    async createLoginUrl({redirectUri}) {
+      const state = randomUUID(), nonce = randomUUID(), verifier = b64(crypto.getRandomValues(new Uint8Array(32)))
+      tab.local.setItem('kc-callback-' + state, JSON.stringify({state, nonce, verifier, redirectUri}))
+      const url = new URL(`${this.config.url}/realms/${this.config.realm}/protocol/openid-connect/auth`)
+      for (const [name, value] of Object.entries({
+        client_id: this.config.clientId, redirect_uri: redirectUri, state, response_mode: this.initOptions.responseMode,
+        response_type: 'code', scope: 'openid', nonce,
+        code_challenge: b64(createHash('sha256').update(verifier).digest()), code_challenge_method: 'S256',
+      })) url.searchParams.set(name, value)
+      return url.href
+    }
+
+    clearToken() {
+      this.cleared++
+      this.authenticated = false
+      this.idToken = this.token = this.tokenParsed = undefined
+    }
+  }
+}
+
+// Minimal reactive Vue 3 VNode runtime for offline component & scope-disposal checks in CI.
+function createMiniVue() {
+  let currentInstance = null
+  let settingUp = 0
+  let flushRoot = () => {}
+
+  const isVNode = value => Boolean(value && typeof value === 'object' && value.__vnode === true)
+  const makeCell = initial => {
+    let current = initial
+    return {
+      get value() { return current },
+      set value(next) {
+        if (Object.is(current, next)) return
+        current = next
+        if (settingUp === 0) flushRoot()
+      },
+    }
+  }
+
+  function h(type, propsOrChildren, children) {
+    let props = {}
+    let list = []
+    if (arguments.length === 2) {
+      if (Array.isArray(propsOrChildren)) list = propsOrChildren
+      else if (propsOrChildren == null) list = []
+      else if (typeof propsOrChildren !== 'object' || isVNode(propsOrChildren)) list = [propsOrChildren]
+      else props = propsOrChildren
+    } else if (arguments.length >= 3) {
+      props = propsOrChildren ?? {}
+      list = children == null ? [] : Array.isArray(children) ? children : [children]
+    }
+    return {__vnode: true, type, props, children: list.flat().filter(item => item !== null && item !== undefined && item !== false)}
+  }
+
+  function unmountNode(node) {
+    if (!isVNode(node)) return
+    if (node.instance) {
+      unmountNode(node.instance.subtree)
+      node.instance.active = false
+      for (const fn of node.instance.disposers.splice(0)) fn()
+      return
+    }
+    for (const child of node.children) unmountNode(child)
+  }
+
+  function reconcile(prev, next) {
+    if (!isVNode(next)) {
+      if (isVNode(prev)) unmountNode(prev)
+      return next
+    }
+    if (typeof next.type === 'object' && typeof next.type.setup === 'function') {
+      if (isVNode(prev) && prev.type === next.type && prev.instance?.active) {
+        next.instance = prev.instance
+        next.instance.subtree = reconcile(next.instance.subtree, next.instance.render())
+        return next
+      }
+      if (isVNode(prev)) unmountNode(prev)
+      const instance = {active: true, disposers: [], render: null, subtree: null}
+      const parent = currentInstance
+      currentInstance = instance
+      settingUp++
+      try {
+        instance.render = next.type.setup()
+      } finally {
+        settingUp--
+        currentInstance = parent
+      }
+      next.instance = instance
+      instance.subtree = reconcile(null, instance.render())
+      return next
+    }
+    if (isVNode(prev) && prev.type !== next.type) unmountNode(prev)
+    const prevChildren = isVNode(prev) && prev.type === next.type ? prev.children : []
+    const max = Math.max(prevChildren.length, next.children.length)
+    const nextChildren = []
+    for (let i = 0; i < max; i++) {
+      if (i < next.children.length) nextChildren.push(reconcile(prevChildren[i], next.children[i]))
+      else unmountNode(prevChildren[i])
+    }
+    return {...next, children: nextChildren}
+  }
+
+  function findById(node, id) {
+    if (!isVNode(node)) return null
+    if (node.instance) return findById(node.instance.subtree, id)
+    if (node.props?.id === id) return node
+    for (const child of node.children) {
+      const hit = findById(child, id)
+      if (hit) return hit
+    }
+    return null
+  }
+
+  function textOf(node) {
+    if (node == null || typeof node === 'boolean') return ''
+    if (typeof node === 'string' || typeof node === 'number') return String(node)
+    if (!isVNode(node)) return ''
+    if (node.instance) return textOf(node.instance.subtree)
+    return node.children.map(textOf).join('')
+  }
+
+  return {
+    defineComponent: definition => definition,
+    h,
+    ref: makeCell,
+    shallowRef: makeCell,
+    onScopeDispose(fn) {
+      if (!currentInstance) throw new Error('Aktif bileşen kapsamı yok')
+      currentInstance.disposers.push(fn)
+    },
+    createApp(RootComponent) {
+      let tree = null
+      let rendering = false
+      let dirty = false
+      const flush = () => {
+        if (!tree) return
+        if (rendering) { dirty = true; return }
+        rendering = true
+        try {
+          do {
+            dirty = false
+            tree = reconcile(tree, h(RootComponent))
+          } while (dirty && tree)
+        } finally {
+          rendering = false
+        }
+      }
+      return {
+        mount() {
+          flushRoot = flush
+          rendering = true
+          try {
+            tree = reconcile(null, h(RootComponent))
+          } finally {
+            rendering = false
+          }
+          if (dirty) flush()
+          return {
+            find: selector => findById(tree, selector.replace(/^#/, '')),
+            text: selector => selector ? textOf(findById(tree, selector.replace(/^#/, ''))) : textOf(tree),
+            click(selector) {
+              const target = findById(tree, selector.replace(/^#/, ''))
+              assert.ok(target?.props?.onClick, `${selector} düğmesi bulunamadı`)
+              return target.props.onClick()
+            },
+            unmount() {
+              unmountNode(tree)
+              tree = null
+              flushRoot = () => {}
+            },
+          }
+        },
+      }
+    },
+  }
+}
+
+// Installs sdk/vue/example into a clean temp folder outside the repo using only npm pack + offline tarballs.
+function installOfflineExample(work) {
+  const npm = (cwd, ...args) =>
+    run('npm', [...args, '--offline', '--ignore-scripts', '--no-audit', '--no-fund'], {cwd})
+  const project = join(work, 'clean-vue-example')
+  copyExample(project)
+  const manifest = JSON.parse(readFileSync(join(project, 'package.json'), 'utf8'))
+  assert.equal(manifest.type, 'module')
+  assert.equal(typeof manifest.scripts?.build, 'string')
+  for (const dep of ['@atonota/idpass', 'vue', 'keycloak-js', 'jose']) {
+    assert.ok(manifest.dependencies?.[dep], `sdk/vue/example/package.json içinde ${dep} bağımlılığı yok`)
+  }
+  assert.ok(manifest.devDependencies?.esbuild, 'sdk/vue/example/package.json içinde esbuild bağımlılığı yok')
+
+  const [idpassPack] = JSON.parse(npm(ROOT, 'pack', '--pack-destination', work, '--json'))
+  assert.ok(idpassPack.files.some(item => item.path === 'sdk/vue/login.mjs'), 'Dağıtılan pakette sdk/vue/login.mjs yok')
+
+  const stubs = join(work, 'stubs')
+  const localTarballs = {}
+  for (const [name, version] of [
+    ['vue', manifest.dependencies.vue],
+    ['keycloak-js', manifest.dependencies['keycloak-js']],
+    ['jose', manifest.dependencies.jose],
+    ['esbuild', manifest.devDependencies.esbuild],
+  ]) {
+    const dir = join(stubs, name)
+    mkdirSync(dir, {recursive: true})
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({name, version, type: 'module', main: 'index.mjs'}))
+    writeFileSync(join(dir, 'index.mjs'), 'export default {}\n')
+    const [packed] = JSON.parse(npm(dir, 'pack', '--pack-destination', stubs, '--json'))
+    localTarballs[name] = `file:${join(stubs, packed.filename)}`
+  }
+
+  writeFileSync(join(project, 'package.json'), JSON.stringify({
+    ...manifest,
+    dependencies: {
+      '@atonota/idpass': `file:${join(work, idpassPack.filename)}`,
+      vue: localTarballs.vue,
+      'keycloak-js': localTarballs['keycloak-js'],
+      jose: localTarballs.jose,
+    },
+    devDependencies: {esbuild: localTarballs.esbuild},
+  }, null, 2))
+  npm(project, 'install', '--strict-peer-deps')
+  return import(pathToFileURL(join(project, 'src/app.mjs')).href)
+}
+
+test('ID-P316-A: temiz projeye kurulan sdk/vue/example sayfa değişiminde yeni sayfada geçerli oturumu gösterir', async t => {
+  const work = mkdtempSync(join(tmpdir(), 'idpass-p316-offline-a-'))
+  t.after(() => rmSync(work, {recursive: true, force: true}))
+  const {createExampleApp} = await installOfflineExample(work)
+  const appConfig = {
+    url: 'http://localhost:8080',
+    realm: 'p316-deneme',
+    clientId: 'p316-vue',
+    redirectUri: 'http://localhost:5173/',
+  }
+  const issuer = `${appConfig.url}/realms/${appConfig.realm}`
+  const provider = await createOfflineProvider({issuer, clientId: appConfig.clientId})
+
+  for (const subject of ['ayse-deneme-id', 'berk-deneme-id']) {
+    const tab = createTab(appConfig.redirectUri)
+    const Keycloak = createOfflineKeycloak(tab, provider, {issuer, clientId: appConfig.clientId, subject})
+
+    // First page: visitor is a guest and starts sign-in.
+    const firstVue = createMiniVue()
+    const firstExample = createExampleApp({
+      Vue: firstVue, Keycloak, jose: offlineJose, app: appConfig,
+      fetch: provider.fetch, cooldownMs: 0, storage: tab.session, location: tab.location, history: tab.history,
+    })
+    const firstScreen = firstExample.app.mount()
+    await firstExample.login.start()
+    assert.equal(firstScreen.find('#profil')?.props['data-status'], 'guest')
+    assert.ok(firstScreen.find('#giris'))
+    assert.equal(firstScreen.find('#kisi'), null)
+
+    await firstScreen.click('#giris')
+    const authUrl = new URL(tab.location.assigned)
+    assert.equal(authUrl.searchParams.get('code_challenge_method'), 'S256')
+    assert.equal(authUrl.searchParams.get('redirect_uri'), appConfig.redirectUri)
+    // Leaving the page disposes the first page's Vue tree.
+    firstScreen.unmount()
+    assert.equal(firstExample.metrics.listeners(), 0)
+
+    // New page load after Keycloak redirects back to the registered redirectUri.
+    tab.location.href = `${appConfig.redirectUri}#state=${authUrl.searchParams.get('state')}&session_state=s1&code=c1`
+    const secondVue = createMiniVue()
+    const secondExample = createExampleApp({
+      Vue: secondVue, Keycloak, jose: offlineJose, app: appConfig,
+      fetch: provider.fetch, cooldownMs: 0, storage: tab.session, location: tab.location, history: tab.history,
+    })
+    const secondScreen = secondExample.app.mount()
+    assert.equal(secondExample.metrics.renders[0], 'loading')
+    await secondExample.login.start()
+
+    assert.equal(secondScreen.find('#profil')?.props['data-status'], 'authenticated')
+    assert.equal(secondScreen.text('#kisi'), subject)
+    assert.equal(tab.location.href, appConfig.redirectUri, 'dönüş parçası adres çubuğundan temizlendi')
+    assert.equal(tab.session.size, 0)
+    const adapter = Keycloak.instances.at(-1)
+    assert.equal(secondScreen.text().includes(adapter.idToken), false)
+    assert.equal(secondScreen.text().includes(adapter.token), false)
+
+    // In-app view switch closes and reopens Profile cleanly, and expiry clears the session.
+    secondScreen.click('#kapat')
+    assert.equal(secondExample.metrics.listeners(), 0)
+    assert.ok(secondScreen.find('#kapali'))
+    secondScreen.click('#ac')
+    assert.equal(secondExample.metrics.listeners(), 1)
+    assert.equal(secondScreen.text('#kisi'), subject)
+
+    adapter.onTokenExpired()
+    assert.equal(secondScreen.find('#profil')?.props['data-status'], 'guest')
+    assert.equal(secondScreen.find('#kisi'), null)
+    secondScreen.unmount()
+  }
+})
+
+test('ID-P316-B: kapatılan örnek bileşen geciken veya eski yanıtı ekrana yazmaz ve yabancı dönüşü reddeder', async t => {
+  const work = mkdtempSync(join(tmpdir(), 'idpass-p316-offline-b-'))
+  t.after(() => rmSync(work, {recursive: true, force: true}))
+  const {createExampleApp} = await installOfflineExample(work)
+  const appConfig = {
+    url: 'http://localhost:8080',
+    realm: 'p316-deneme',
+    clientId: 'p316-vue',
+    redirectUri: 'http://localhost:5173/',
+  }
+  const issuer = `${appConfig.url}/realms/${appConfig.realm}`
+  const subject = 'ayse-deneme-id'
+  const provider = await createOfflineProvider({issuer, clientId: appConfig.clientId})
+  const tab = createTab(appConfig.redirectUri)
+  const Keycloak = createOfflineKeycloak(tab, provider, {issuer, clientId: appConfig.clientId, subject})
+
+  // Start sign-in on page 1 and leave for Keycloak.
+  const firstExample = createExampleApp({
+    Vue: createMiniVue(), Keycloak, jose: offlineJose, app: appConfig,
+    fetch: provider.fetch, cooldownMs: 0, storage: tab.session, location: tab.location, history: tab.history,
+  })
+  const firstScreen = firstExample.app.mount()
+  await firstExample.login.start()
+  await firstScreen.click('#giris')
+  const state = new URL(tab.location.assigned).searchParams.get('state')
+  firstScreen.unmount()
+
+  // New page arrives while JWKS key fetch is held in flight.
+  const held = provider.holdCerts()
+  tab.location.href = `${appConfig.redirectUri}#state=${state}&session_state=s1&code=c1`
+  const secondExample = createExampleApp({
+    Vue: createMiniVue(), Keycloak, jose: offlineJose, app: appConfig,
+    fetch: provider.fetch, cooldownMs: 0, storage: tab.session, location: tab.location, history: tab.history,
+  })
+  const secondScreen = secondExample.app.mount()
+  await until(() => held.paused() === 1, 'anahtar doğrulaması beklemede')
+  assert.equal(secondScreen.find('#profil')?.props['data-status'], 'loading')
+  assert.equal(secondExample.metrics.listeners(), 1)
+
+  // Close the component before the response resolves.
+  secondScreen.click('#kapat')
+  assert.equal(secondExample.metrics.listeners(), 0)
+  assert.ok(secondScreen.find('#kapali'))
+  const rendersAtClose = secondExample.metrics.renders.length
+
+  held.release()
+  await secondExample.login.start()
+  assert.equal(secondExample.metrics.status(), 'authenticated')
+  assert.equal(secondExample.metrics.listeners(), 0, 'kapanan bileşen dinleyici tutmaz')
+  assert.equal(secondExample.metrics.renders.length, rendersAtClose, 'kapanan bileşen yeniden çizilmez')
+  assert.equal(secondScreen.find('#profil'), null)
+  assert.equal(secondScreen.find('#kisi'), null)
+  assert.equal(secondScreen.text().includes(subject), false, 'kapanan bileşen eski sonucu ekrana yazmaz')
+
+  // Reopening mounts a fresh component that displays the current valid session.
+  secondScreen.click('#ac')
+  assert.equal(secondScreen.find('#profil')?.props['data-status'], 'authenticated')
+  assert.equal(secondScreen.text('#kisi'), subject)
+  secondScreen.unmount()
+
+  // A stale/replayed callback on another page change is rejected and scrubbed.
+  tab.location.href = `${appConfig.redirectUri}#state=${state}&session_state=s1&code=c1`
+  const staleExample = createExampleApp({
+    Vue: createMiniVue(), Keycloak, jose: offlineJose, app: appConfig,
+    fetch: provider.fetch, cooldownMs: 0, storage: tab.session, location: tab.location, history: tab.history,
+  })
+  const staleScreen = staleExample.app.mount()
+  await staleExample.login.start()
+  assert.equal(staleScreen.find('#profil')?.props['data-status'], 'rejected')
+  assert.equal(staleScreen.find('#kisi'), null)
+  assert.equal(tab.location.href, appConfig.redirectUri)
+  staleScreen.unmount()
+})
+
+// --- Live Keycloak + real Chromium trial (IDPASS_P316_CANLI=1) ---
 
 function findChrome() {
   if (process.env.IDPASS_CHROME) return existsSync(process.env.IDPASS_CHROME) ? process.env.IDPASS_CHROME : null
@@ -45,10 +542,6 @@ const skip = !live ? 'IDPASS_P316_CANLI=1 verilmedi. Gerçek Keycloak ve tarayı
   : !dockerReady ? 'Docker çalışmıyor. Gerçek Keycloak denemesi yapılmadı.'
     : !chrome ? 'Chromium bulunamadı. Gerçek tarayıcı denemesi yapılmadı.' : false
 
-const run = (command, args, options = {}) =>
-  execFileSync(command, args, {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...options})
-const wait = ms => new Promise(done => setTimeout(done, ms))
-
 async function until(check, what, tries = 600) {
   let last
   for (let i = 0; i < tries; i++) {
@@ -61,74 +554,27 @@ async function until(check, what, tries = 600) {
   throw new Error(`Beklenen durum gelmedi: ${what}${last ? ` (${last.message})` : ''}`)
 }
 
-// The Vue sample written by a developer who follows the sdk/vue comments.
-// The profile component uses the composable. The app can close and reopen the profile component.
-const APP_SOURCE = `
-import * as Vue from 'vue'
-import Keycloak from 'keycloak-js'
-import * as jose from 'jose'
-import {IdentityTokenVerifier} from '@atonota/idpass'
-import {VueLogin, useIdpassLogin} from '@atonota/idpass/sdk/vue/login'
-
-const {createApp, defineComponent, h, ref} = Vue
-const app = {url: IDPASS_URL, realm: IDPASS_REALM, clientId: IDPASS_CLIENT, redirectUri: location.origin + '/'}
-const verifier = new IdentityTokenVerifier({issuer: app.url + '/realms/' + app.realm, clientId: app.clientId, library: jose})
-const login = new VueLogin({app, Keycloak, verifier})
-window.p316 = {renders: [], listeners: () => login.listenerCount, status: () => login.snapshot.status}
-
-const Profile = defineComponent({
-  setup() {
-    const session = useIdpassLogin(Vue, login)
-    return () => {
-      const s = session.value
-      window.p316.renders.push(s.status)
-      return h('section', {id: 'profil', 'data-status': s.status}, [
-        h('h1', 'Profil'),
-        s.authenticated
-          ? h('p', ['Giriş yapan kişi: ', h('span', {id: 'kisi'}, s.identity.subject)])
-          : h('button', {id: 'giris', onClick: () => login.signIn()}, 'Giriş yap'),
-      ])
-    }
-  },
-})
-
-createApp(defineComponent({
-  setup() {
-    const open = ref(true)
-    return () => h('main', [
-      h('nav', [
-        h('button', {id: 'kapat', onClick: () => { open.value = false }}, 'Profili kapat'),
-        h('button', {id: 'ac', onClick: () => { open.value = true }}, 'Profili aç'),
-      ]),
-      open.value ? h(Profile) : h('p', {id: 'kapali'}, 'Profil kapalı'),
-    ])
-  },
-})).mount('#kok')
-`
-
-// npm pack is what a registry would ship. The clean project installs only that file.
+// Copies sdk/vue/example into a clean project, installs the packed @atonota/idpass tarball, and runs npm run build.
 function cleanProject(work, keycloak, realm, clientId) {
   const project = join(work, 'vue-app')
-  mkdirSync(project)
+  copyExample(project)
   const [pack] = JSON.parse(run('npm', ['pack', '--json', '--pack-destination', work], {cwd: ROOT}))
-  writeFileSync(join(project, 'package.json'), JSON.stringify({name: 'id-p316-vue-app', private: true, type: 'module'}))
-  run('npm', ['install', '--no-audit', '--no-fund', '--ignore-scripts', '--save-exact', join(work, pack.filename), ...DEPENDENCIES],
+  const files = pack.files.map(file => file.path)
+  run('npm', ['install', '--include=dev', '--no-audit', '--no-fund', '--ignore-scripts', '--save-exact', join(work, pack.filename)],
     {cwd: project, timeout: 300000})
   const installed = JSON.parse(readFileSync(join(project, 'node_modules/@atonota/idpass/package.json'), 'utf8'))
-  const files = pack.files.map(file => file.path)
-  // Without the Vue file the sample cannot be bundled. The tests report this instead of a build stack.
-  if (!files.includes('sdk/vue/login.mjs')) return {version: installed.version, files}
-  mkdirSync(join(project, 'src'))
-  writeFileSync(join(project, 'src/main.js'), APP_SOURCE)
-  const out = join(project, 'dist')
-  run(join(project, 'node_modules/.bin/esbuild'), ['src/main.js', '--bundle', '--format=esm', '--platform=browser',
-    `--outfile=${join(out, 'app.js')}`, `--define:IDPASS_URL=${JSON.stringify(keycloak)}`,
-    `--define:IDPASS_REALM=${JSON.stringify(realm)}`, `--define:IDPASS_CLIENT=${JSON.stringify(clientId)}`,
-    '--define:process.env.NODE_ENV="production"', '--define:__VUE_OPTIONS_API__=false',
-    '--define:__VUE_PROD_DEVTOOLS__=false', '--define:__VUE_PROD_HYDRATION_MISMATCH_DETAILS__=false'], {cwd: project})
-  writeFileSync(join(out, 'index.html'), '<!doctype html><html lang="tr"><meta charset="utf-8"><title>ID-P316</title>' +
-    '<div id="kok"></div><script type="module" src="/app.js"></script></html>')
-  return {out, version: installed.version, files}
+  const examplePkg = JSON.parse(readFileSync(join(project, 'package.json'), 'utf8'))
+  if (!files.includes('sdk/vue/login.mjs')) return {version: installed.version, files, dependencies: examplePkg.dependencies}
+  run('npm', ['run', 'build'], {
+    cwd: project,
+    env: {...process.env, IDPASS_URL: keycloak, IDPASS_REALM: realm, IDPASS_CLIENT: clientId},
+  })
+  return {
+    out: join(project, 'dist'),
+    version: installed.version,
+    files,
+    dependencies: {...examplePkg.dependencies, ...examplePkg.devDependencies},
+  }
 }
 
 // Serves the built sample on a loopback port. Every path that is not the bundle gets the page.
@@ -173,7 +619,6 @@ async function launchChrome(work) {
     socket.send(JSON.stringify({id, method, params, sessionId}))
   })
   return {
-    // Each person gets a fresh browser profile with its own cookies and storage.
     async tab() {
       const {browserContextId} = await send('Target.createBrowserContext')
       const {targetId} = await send('Target.createTarget', {url: 'about:blank', browserContextId})
@@ -187,7 +632,6 @@ async function launchChrome(work) {
       }
       return {
         evaluate,
-        // Holds every request whose address matches the pattern until release() is called.
         async hold(urlPattern) {
           const held = []
           events.add(message => {
@@ -217,18 +661,21 @@ async function launchChrome(work) {
 
 let trial = null
 
-test.before(async () => {
-  if (skip) return
+async function ensureLiveTrial() {
+  if (trial) return trial
   const work = mkdtempSync(join(tmpdir(), 'idpass-p316-'))
+  const dockerCfg = join(work, 'docker-cfg')
+  mkdirSync(dockerCfg, {recursive: true, mode: 0o700})
+  writeFileSync(join(dockerCfg, 'config.json'), '{}')
   const tag = randomBytes(4).toString('hex')
   const container = `idpass-p316-kc-${tag}`
   const adminPassword = randomBytes(18).toString('base64url')
-  trial = {work, container, steps: []}
-  // The admin password travels through the environment, never through a command argument.
+  trial = {work, dockerCfg, container, steps: []}
   run('docker', ['run', '-d', '--rm', '--name', container, '-p', '127.0.0.1::8080',
     '-e', 'KC_BOOTSTRAP_ADMIN_USERNAME=deneme-yonetici', '-e', 'KC_BOOTSTRAP_ADMIN_PASSWORD', IMAGE, 'start-dev'],
-  {env: {...process.env, KC_BOOTSTRAP_ADMIN_PASSWORD: adminPassword}})
-  const port = run('docker', ['port', container, '8080/tcp']).trim().split('\n')[0].split(':').pop()
+  {env: {...process.env, DOCKER_CONFIG: dockerCfg, KC_BOOTSTRAP_ADMIN_PASSWORD: adminPassword}})
+  const port = run('docker', ['port', container, '8080/tcp'], {env: {...process.env, DOCKER_CONFIG: dockerCfg}})
+    .trim().split('\n')[0].split(':').pop()
   const keycloak = `http://localhost:${port}`
   trial.keycloak = keycloak
   await until(async () => (await fetch(`${keycloak}/realms/master`)).ok, 'Keycloak', 1800)
@@ -247,7 +694,7 @@ test.before(async () => {
 
   const project = cleanProject(work, keycloak, trial.realm, trial.clientId)
   trial.project = project
-  if (!project.out) return
+  if (!project.out) return trial
   const server = await serve(project.out)
   trial.server = server
   trial.app = `http://localhost:${server.address().port}/`
@@ -267,33 +714,34 @@ test.before(async () => {
   trial.browser = await launchChrome(work)
   trial.versions = {
     idpass: project.version, keycloak: IMAGE, node: process.version,
-    chromium: run(chrome, ['--version']).trim(), dependencies: DEPENDENCIES,
+    chromium: run(chrome, ['--version']).trim(), dependencies: project.dependencies,
   }
   console.log(`ID-P316 ortam: ${JSON.stringify(trial.versions)}`)
-})
+  return trial
+}
 
 test.after(async () => {
   if (!trial) return
   await trial.browser?.close().catch(() => {})
   trial.server?.close()
-  spawnSync('docker', ['rm', '-f', trial.container], {stdio: 'ignore'})
+  spawnSync('docker', ['rm', '-f', trial.container], {
+    env: {...process.env, ...(trial.dockerCfg ? {DOCKER_CONFIG: trial.dockerCfg} : {})},
+    stdio: 'ignore',
+  })
   rmSync(trial.work, {recursive: true, force: true})
 })
 
-// Reads what the page shows. The profile component may be closed.
 const SCREEN = `({status: document.querySelector('#profil')?.dataset.status ?? null,
   person: document.querySelector('#kisi')?.textContent ?? null, button: !!document.querySelector('#giris'),
   closed: !!document.querySelector('#kapali'), text: document.body.innerText, renders: [...window.p316.renders],
   listeners: window.p316.listeners(), login: window.p316.status(), href: location.href})`
 
-// Opens the sample, waits for the first decision and returns what the profile screen shows.
 async function profileScreen(tab) {
   await until(() => tab.evaluate(`!!window.p316 && !!document.querySelector('#profil') &&
     !['idle', 'loading'].includes(document.querySelector('#profil').dataset.status)`), 'profil ekranı')
   return tab.evaluate(SCREEN)
 }
 
-// The person presses the sign-in button and types the trial name and password into the real Keycloak page.
 async function typePassword(tab, name) {
   await tab.click('#giris')
   await until(() => tab.evaluate(`location.href.startsWith(${JSON.stringify(trial.keycloak)}) &&
@@ -307,6 +755,7 @@ async function typePassword(tab, name) {
 }
 
 test('id-p316.test.mjs#bir: Vue örneği gerçek Keycloak girişinden sonra yeni sayfada geçerli oturumu gösterir', {skip}, async () => {
+  await ensureLiveTrial()
   assert.ok(trial.project.files.includes('sdk/vue/login.mjs'), 'Dağıtılan pakette sdk/vue/login.mjs yok')
   for (const name of ['ayse', 'berk']) {
     const tab = await trial.browser.tab()
@@ -317,13 +766,11 @@ test('id-p316.test.mjs#bir: Vue örneği gerçek Keycloak girişinden sonra yeni
       assert.equal(before.button, true)
 
       await typePassword(tab, name)
-      // The return from Keycloak is a new page load. It starts again from an empty Vue app.
       const back = await profileScreen(tab)
       assert.equal(back.status, 'authenticated', `${name}: giriş tamamlandı`)
       assert.equal(back.person, trial.people[name].id, `${name}: kendi Keycloak kimliği görünür`)
       assert.equal(back.renders[0], 'loading', 'yeni sayfa önce bekleme durumunu gösterir')
       assert.equal(back.listeners, 1)
-      // The callback data was removed from the address bar.
       assert.equal(back.href, trial.app)
       trial.steps.push({name, before: before.status, afterSignIn: back.status, person: back.person})
     } finally {
@@ -335,12 +782,12 @@ test('id-p316.test.mjs#bir: Vue örneği gerçek Keycloak girişinden sonra yeni
 })
 
 test('id-p316.test.mjs#iki: doğrulama sürerken kapatılan profil bileşeni sonucu ekrana yazmaz', {skip}, async () => {
+  await ensureLiveTrial()
   assert.ok(trial.project.files.includes('sdk/vue/login.mjs'), 'Dağıtılan pakette sdk/vue/login.mjs yok')
   const tab = await trial.browser.tab()
   try {
     await tab.go(trial.app)
     await profileScreen(tab)
-    // The key download is held. The new page waits on it before it trusts the sign-in.
     const keys = await tab.hold('*/protocol/openid-connect/certs*')
     await typePassword(tab, 'ayse')
     await until(() => keys.held() > 0, 'anahtar isteği')
@@ -348,7 +795,6 @@ test('id-p316.test.mjs#iki: doğrulama sürerken kapatılan profil bileşeni son
     assert.equal(waiting.status, 'loading')
     assert.equal(waiting.listeners, 1)
 
-    // The person closes the profile while the result is still on its way.
     await tab.click('#kapat')
     await until(() => tab.evaluate(`!!document.querySelector('#kapali')`), 'profil kapandı')
     const closedRenders = (await tab.evaluate(SCREEN)).renders.length
@@ -365,7 +811,6 @@ test('id-p316.test.mjs#iki: doğrulama sürerken kapatılan profil bileşeni son
     assert.equal(closed.text.includes(trial.people.ayse.id), false, 'kapanan bileşen sonucu ekrana yazmadı')
     assert.equal(closed.renders.length, closedRenders, 'kapanan bileşen yeniden çizilmedi')
 
-    // Opening the profile again shows the session that is valid now.
     await tab.click('#ac')
     const reopened = await profileScreen(tab)
     assert.equal(reopened.status, 'authenticated')
