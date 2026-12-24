@@ -266,8 +266,14 @@ export class SignInMethods {
           throw new Error('Sağlayıcı bağlanamıyor')
         }
         const action = 'idp_link:' + alias
+        const before = this.#auth.lastAction
         await this.#account.link(alias, {redirectUri: this.#returnTo})
         const result = this.#auth.lastAction
+        // A browser adapter leaves the page and reports nothing here. linkResult() reads the return.
+        if (result === before) {
+          this.#publish('redirecting', methods)
+          return this.#state
+        }
         const after = await this.#account.methods()
         if (!this.#auth.isCurrent(ticket)) throw new Error('Oturum değişti')
         this.#publish('ready', after)
@@ -278,6 +284,30 @@ export class SignInMethods {
         return this.#state
       } catch (error) {
         if (this.#state.status !== 'ready') this.#fail()
+        throw error
+      }
+    })
+  }
+
+  // After the return from Keycloak: {provider, status} with status 'linked', 'cancelled' or 'refused'.
+  // The server list decides. A success in the address without a server link counts as refused.
+  linkResult() {
+    const result = this.#auth.lastAction
+    const match = typeof result?.action === 'string' ? /^idp_link:(.+)$/.exec(result.action) : null
+    if (!match || !this.#auth.state.authenticated) return Promise.resolve(null)
+    const alias = match[1]
+    return this.#exclusive(async () => {
+      this.#publish('loading')
+      try {
+        const {ticket, methods} = await this.#fresh()
+        if (!this.#auth.isCurrent(ticket)) throw new Error('Oturum değişti')
+        this.#publish('ready', methods)
+        const linked = methods.some(method => method.kind === 'link' && method.id === alias)
+        const status = result.status === 'success' && linked ? 'linked'
+          : result.status === 'cancelled' ? 'cancelled' : 'refused'
+        return Object.freeze({provider: alias, status})
+      } catch (error) {
+        this.#fail()
         throw error
       }
     })
