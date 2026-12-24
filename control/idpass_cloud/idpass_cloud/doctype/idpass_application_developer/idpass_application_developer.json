@@ -1,0 +1,75 @@
+{
+ "doctype": "DocType",
+ "module": "Idpass Cloud",
+ "name": "Idpass Application Developer",
+ "engine": "InnoDB",
+ "autoname": "hash",
+ "field_order": [
+  "application",
+  "organization",
+  "client_id",
+  "user",
+  "scope",
+  "status",
+  "accepted_by"
+ ],
+ "fields": [
+  {
+   "fieldname": "application",
+   "label": "Application",
+   "fieldtype": "Link",
+   "reqd": 1,
+   "options": "Idpass Application"
+  },
+  {
+   "fieldname": "organization",
+   "label": "Organization",
+   "fieldtype": "Link",
+   "reqd": 1,
+   "options": "Idpass Organization"
+  },
+  {
+   "fieldname": "client_id",
+   "label": "Client id",
+   "fieldtype": "Data",
+   "reqd": 1
+  },
+  {
+   "fieldname": "user",
+   "label": "User",
+   "fieldtype": "Data",
+   "reqd": 1,
+   "length": 254
+  },
+  {
+   "fieldname": "scope",
+   "label": "Scope",
+   "fieldtype": "Select",
+   "reqd": 1,
+   "options": "connection"
+  },
+  {
+   "fieldname": "status",
+   "label": "Status",
+   "fieldtype": "Select",
+   "reqd": 1,
+   "options": "Invited\nAccepted"
+  },
+  {
+   "fieldname": "accepted_by",
+   "label": "Accepted by",
+   "fieldtype": "Link",
+   "reqd": 0,
+   "options": "User",
+   "read_only": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "All",
+   "create": 1,
+   "read": 1,
+   "if_owner": 1
+  }
+ ]
+}
