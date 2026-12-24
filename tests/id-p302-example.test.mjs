@@ -510,6 +510,9 @@ test('ID-P302 örnek kurulum gerçek dağıtım paketini kullanır ve yerel sunu
     server.stdout.once('data', chunk => resolve(new URL(/http:\/\/\S+/.exec(String(chunk))[0]).origin))
   })
 
+  const malformed = await fetch(base + '//[')
+  assert.equal(malformed.status, 404)
+  await malformed.body?.cancel()
   for (const path of [ACCOUNT_PATH, HELP_PATH, CALLBACK_PATH]) {
     const res = await fetch(base + path)
     assert.equal(res.status, 200, path)
@@ -518,6 +521,7 @@ test('ID-P302 örnek kurulum gerçek dağıtım paketini kullanır ve yerel sunu
     assert.equal(res.headers.get('referrer-policy'), 'no-referrer')
     const body = await res.text()
     assert.match(body, /type="importmap"/)
+    assert.match(body, /button\[hidden\]\s*\{\s*display:\s*none/)
   }
 
   const helpMod = await fetch(base + '/node_modules/@atonota/idpass/login-help.mjs')

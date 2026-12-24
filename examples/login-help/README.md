@@ -5,6 +5,15 @@ Kurum değiştiğinde veya oturum kapandığında önceki hesap ve önceki kurum
 
 ## Kurulum
 
+Varsayılan Keycloak kurulumu bu iki kurumun ayarlarını içermez.
+Önce yerel deneme ortamınızı hazırlayın.
+
+1. Keycloak üzerinde `idpass-local` alanını seçin.
+2. `idpass-local` istemcisini açın.
+3. Dönüş adreslerine `http://127.0.0.1:5173/cb` ekleyin.
+4. İzin verilen sitelere `http://127.0.0.1:5173` ekleyin.
+5. İki deneme sağlayıcısını `kurum-a-sso` ve `kurum-b-sso` adlarıyla tanımlayın.
+
 Komutları bu klasörde sırayla çalıştırın.
 
 1. Paketi oluşturun: `npm pack ../..`
@@ -12,8 +21,6 @@ Komutları bu klasörde sırayla çalıştırın.
 3. `index.html` içindeki `idpass-*` meta etiketlerini yerel deneme ortamınıza göre güncelleyin.
 4. Sunucuyu başlatın: `npm start`
 5. Tarayıcıda `http://127.0.0.1:5173/` adresini açın.
-
-Uygulama istemcisinin dönüş adresi bu sitenin `/cb` yolu olmalıdır (`http://127.0.0.1:5173/cb`).
 
 ## Akış
 
