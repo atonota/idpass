@@ -39,6 +39,7 @@ async function readDays(read, organization) {
 export class RecordRetentionLimit {
   #verify
   #authorizeRetention
+  #authorizeContractExport
   #issuer
   #audience
   #role
@@ -49,7 +50,7 @@ export class RecordRetentionLimit {
   #now
   #running = new Map()
 
-  constructor({authorizeRetention, verifyAccessToken, issuer, audience, role = 'retention-admin', approved, legal, events, holds, now = Date.now} = {}) {
+  constructor({authorizeRetention, authorizeContractExport, verifyAccessToken, issuer, audience, role = 'retention-admin', approved, legal, events, holds, now = Date.now} = {}) {
     if (typeof verifyAccessToken !== 'function') throw new TypeError('Geçersiz oturum doğrulayıcı')
     if (typeof issuer !== 'string' || issuer === '') throw new TypeError('Geçersiz kimlik kaynağı')
     if (typeof audience !== 'string' || audience === '') throw new TypeError('Geçersiz hedef uygulama')
@@ -61,6 +62,7 @@ export class RecordRetentionLimit {
     if (typeof now !== 'function') throw new TypeError('Geçersiz saat')
     if (typeof authorizeRetention !== 'function') throw new TypeError('Kurum yetkisi denetlenemedi')
     this.#authorizeRetention = authorizeRetention
+    this.#authorizeContractExport = authorizeContractExport
     this.#verify = verifyAccessToken
     this.#issuer = issuer
     this.#audience = audience
@@ -96,7 +98,7 @@ export class RecordRetentionLimit {
     if (await this.#authorizeRetention({subject: claims.sub, organization}) !== true) {
       throw new Error('Bu kurum için yetki yok')
     }
-    return organization
+    return {organization, subject: claims.sub}
   }
 
   // Runs one organization at a time in this process. A durable store must also delete in one transaction.
@@ -112,15 +114,32 @@ export class RecordRetentionLimit {
     }
   }
 
+  // The server checks the closing contract and the recipient's export grant.
+  async closeContract(request) {
+    const {organization, subject} = await this.#authorize(request)
+    return this.#exclusive(organization, async () => {
+      if (await this.#authorizeContractExport?.({organization, subject}) !== true) {
+        throw new Error('Teslim için yetki yok')
+      }
+      const days = await this.#days(organization)
+      if (days === null) throw new Error('Onaylı saklama süresi yok')
+      return this.#events.closeContract({organization, days, holds: this.#holds, now: this.#now()})
+    })
+  }
+
+  async #days(organization) {
+    const approved = await readDays(this.#approved.days.bind(this.#approved), organization)
+    const legal = await readDays(this.#legal.maxDays.bind(this.#legal), organization)
+    return approved === null || legal === null ? approved : Math.min(approved, legal)
+  }
+
   // Returns {organization, days, cutoff, removed, held}.
   // The rules are read again inside the lock. If one cannot be read, nothing is removed.
   async apply(request) {
-    const organization = await this.#authorize(request)
+    const {organization} = await this.#authorize(request)
     return this.#exclusive(organization, async () => {
-      const approved = await readDays(this.#approved.days.bind(this.#approved), organization)
-      const legal = await readDays(this.#legal.maxDays.bind(this.#legal), organization)
-      if (approved === null) return {organization, days: null, cutoff: null, removed: [], held: []}
-      const days = legal === null ? approved : Math.min(approved, legal)
+      const days = await this.#days(organization)
+      if (days === null) return {organization, days: null, cutoff: null, removed: [], held: []}
       const retention = new OrganizationEventRetention({
         events: this.#events, holds: this.#holds, policies: {[organization]: days}, now: this.#now,
       })
