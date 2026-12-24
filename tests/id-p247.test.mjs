@@ -39,7 +39,7 @@ async function body(req) {
 
 // A fake restored Keycloak. It knows nothing until `load(realm)` imports a backup.
 // `reopen` lists usernames the import turns back on. `extraGroup` adds a group to every user.
-async function fakeKeycloak({reopen = [], extraGroup} = {}) {
+async function fakeKeycloak({reopen = [], extraGroup, unavailable = false} = {}) {
   const state = {realm: null, passwords: new Map(), flows: new Map(), codes: new Map(), log: [], logins: []}
   let origin
   const server = createServer(async (req, res) => {
@@ -98,6 +98,7 @@ async function fakeKeycloak({reopen = [], extraGroup} = {}) {
       const pending = state.flows.get(url.searchParams.get('tab_id'))
       const user = users.find(item => item.username === form.get('username'))
       state.logins.push(form.get('username'))
+      if (unavailable && user?.enabled === false) return res.writeHead(503).end()
       // Keycloak shows the form again for a disabled account, even with the right password.
       if (!pending || !user || !user.enabled || state.passwords.get(user.username) !== form.get('password')) {
         return res.writeHead(200, {'content-type': 'text/html'}).end(`<form action="${issuer}/login-actions/authenticate?tab_id=${url.searchParams.get('tab_id')}" method="post">` +
@@ -222,6 +223,23 @@ test('Yanlış anahtarla ya da anahtarsız şifreli yedek sunucu açmadan redded
     assert.throws(() => openBackup(bytes, run.key))
     assert.deepEqual(run.docker.calls, [])
     assert.throws(() => sealBackup({realm: 'x'}, randomBytes(16)), /anahtar/)
+  } finally {
+    await run.close()
+  }
+})
+
+test('Anahtar verildiğinde yalnız şifreli yedek kabul edilir', async () => {
+  const plain = Buffer.from(JSON.stringify(await trialBackup()))
+  assert.deepEqual(openBackup(plain), await trialBackup())
+  assert.throws(() => openBackup(plain, randomBytes(32)))
+})
+
+test('Giriş sunucusu yanıt vermediğinde iptal denetimi başarılı sayılmaz', async () => {
+  const run = await setup({unavailable: true})
+  try {
+    const result = await checkBackupFile(run.file, {server: run.server, key: run.key})
+    assert.equal(result.ok, false)
+    assert.equal(result.reason, 'revoked-unverified')
   } finally {
     await run.close()
   }

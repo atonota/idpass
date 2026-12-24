@@ -1246,6 +1246,7 @@ Sonuçta yalnız realm adı, sunucu adı, sağlayıcı adları ve durumlar yazı
 
 Komut şifreli yedeği de açar. Yedek, Keycloak realm dışa aktarımının AES-256-GCM ile şifrelenmiş hâlidir.
 Şifreli yedeği `sealBackup` işlevi üretir. Anahtar 32 bayttır ve yedek dosyasına yazılmaz.
+Anahtar verirseniz komut yalnız şifreli yedeği kabul eder.
 Anahtar dosyasının yolunu `IDPASS_BACKUP_KEY_FILE` değişkenine verin.
 
 ```sh
@@ -1261,7 +1262,11 @@ IDPASS_BACKUP_KEY_FILE=deneme.key npm run trial:restore -- yedek.idpass
 7. Sonuç `members` alanında kişi sayısını yazar. `revoked` alanında denenen kapalı hesap sayısını yazar.
 8. Sonuç `durationMs` alanında geri yükleme süresini milisaniye olarak yazar.
 
+Giriş sunucusu hata verirse komut `revoked-unverified` sonucunu döndürür.
+Bu durumda hesap kontrolü başarısız sayılır.
+
 Kişiler sonuçta yedekteki sırasıyla anılır. Örneğin `users.5.enabled` yazılır. Kullanıcı adı yazılmaz.
+
 ## Kesintisiz sürüm geçişini sınama
 
 `upgrade.mjs` iki Keycloak sunucusunda tek tek sürüm geçişi yapar ve yeni girişlerin kesilmediğini sınar.

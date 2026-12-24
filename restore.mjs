@@ -48,7 +48,10 @@ export function sealBackup(realm, key) {
 // A wrong key or a changed byte throws, so a damaged backup never counts as restored.
 export function openBackup(bytes, key) {
   const buffer = Buffer.from(bytes)
-  if (!buffer.subarray(0, SEALED.length).equals(SEALED)) return JSON.parse(buffer.toString('utf8'))
+  if (!buffer.subarray(0, SEALED.length).equals(SEALED)) {
+    if (key !== undefined) throw new TypeError('Şifreli yedek gerekli')
+    return JSON.parse(buffer.toString('utf8'))
+  }
   const nonce = buffer.subarray(SEALED.length, SEALED.length + 12)
   const tag = buffer.subarray(SEALED.length + 12, SEALED.length + 28)
   const decipher = createDecipheriv('aes-256-gcm', backupKey(key), nonce)
@@ -218,6 +221,7 @@ export class RestoreTrial {
         const found = restored.users.find(item => String(item.username).toLowerCase() === user.username.toLowerCase())
         const tried = await this.#browser(node).signIn(node, await this.#server.prepareAccount({id: found.id, username: user.username}))
         if (tried.status === 'page') return fail('revoked-reopened', {server: node.name})
+        if (tried.status !== 'rejected') return fail('revoked-unverified', {server: node.name})
       }
       return Object.freeze({
         ok: true,
