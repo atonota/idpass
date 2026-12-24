@@ -1,0 +1,181 @@
+{% extends "templates/web.html" %}
+
+{% block title %}{{ title | e }}{% endblock %}
+
+{% block style %}
+<style>
+  .idpass-app-settings {
+    --ias-font: "Outfit", system-ui, sans-serif;
+    --ias-text: #1c2430;
+    --ias-muted: #4f5b6b;
+    --ias-surface: #f4f6f9;
+    --ias-accent: #1f5fae;
+    --ias-accent-text: #ffffff;
+    --ias-error: #a1261c;
+    --ias-field-line: #8a95a5;
+    --ias-focus: #1f5fae;
+    --ias-radius: 8px;
+    --ias-gap: 16px;
+    --ias-gap-small: 8px;
+    --ias-touch: 44px;
+    --ias-size-body: 16px;
+    --ias-size-small: 14px;
+    --ias-size-title: 24px;
+    font-family: var(--ias-font);
+    font-size: var(--ias-size-body);
+    color: var(--ias-text);
+    max-width: 720px;
+    margin: 0 auto;
+    padding: var(--ias-gap);
+  }
+  .idpass-app-settings h1 { font-size: var(--ias-size-title); margin: 0 0 var(--ias-gap); }
+  .idpass-app-settings h2 { font-size: var(--ias-size-body); margin: var(--ias-gap) 0 var(--ias-gap-small); }
+  .idpass-app-settings form { display: grid; gap: var(--ias-gap); background: var(--ias-surface); border-radius: var(--ias-radius); padding: var(--ias-gap); }
+  .idpass-app-settings fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: var(--ias-gap-small); }
+  .idpass-app-settings .ias-choice { display: flex; align-items: center; gap: var(--ias-gap-small); min-height: var(--ias-touch); }
+  .idpass-app-settings input[type="url"] { font: inherit; min-height: var(--ias-touch); padding: 0 var(--ias-gap-small); border: 1px solid var(--ias-field-line); border-radius: var(--ias-radius); width: 100%; box-sizing: border-box; }
+  .idpass-app-settings button { --ias-focus: var(--ias-accent-text); font: inherit; min-height: var(--ias-touch); padding: 0 var(--ias-gap); border: 0; border-radius: var(--ias-radius); background: var(--ias-accent); color: var(--ias-accent-text); justify-self: start; }
+  .idpass-app-settings button:disabled { opacity: 0.6; }
+  .idpass-app-settings .ias-error { color: var(--ias-error); }
+  .idpass-app-settings .ias-error:empty { display: none; }
+  .idpass-app-settings ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--ias-gap-small); }
+  .idpass-app-settings li { padding: var(--ias-gap-small) 0; min-width: 0; }
+  .idpass-app-settings a { color: var(--ias-accent); display: inline-flex; align-items: center; min-height: var(--ias-touch); }
+  .idpass-app-settings .ias-code { font-family: ui-monospace, monospace; font-size: var(--ias-size-small); overflow-wrap: anywhere; }
+  .idpass-app-settings .ias-muted { color: var(--ias-muted); font-size: var(--ias-size-small); }
+  .idpass-app-settings section > .ias-muted { margin-top: var(--ias-gap-small); }
+  /* Focus: no surrounding ring. Tab turns on a bottom line, a pointer turns it off. */
+  .idpass-app-settings :focus { outline: none; }
+  .idpass-app-settings[data-focus-mode="on"] :focus-visible,
+  .idpass-app-settings[data-focus-mode="on"] .ias-choice:has(input:focus-visible) { box-shadow: inset 0 -3px 0 var(--ias-focus); }
+  @media (forced-colors: active) {
+    .idpass-app-settings[data-focus-mode="on"] :focus-visible { box-shadow: none; outline: 2px solid CanvasText; }
+    .idpass-app-settings[data-focus-mode="on"] .ias-choice:has(input:focus-visible) { box-shadow: none; }
+  }
+</style>
+{% endblock %}
+
+{% block page_content %}
+<main class="idpass-app-settings" data-focus-mode="off">
+  <h1>{{ title | e }}</h1>
+
+  {% if application %}
+  <section>
+    <h2>{{ application.application_name | e }}</h2>
+    <div class="ias-muted">Uygulama numarası</div>
+    <div class="ias-code">{{ application.client_id | e }}</div>
+    <div class="ias-muted">Kurum</div>
+    <div>{{ application.organization | e }}</div>
+  </section>
+
+  <section>
+    <h2>Kayıtlı dönüş adresleri</h2>
+    {% if application.redirect_uris %}
+    <ul>
+      {% for uri in application.redirect_uris %}
+      <li class="ias-code">{{ uri | e }}</li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="ias-muted">Bu uygulamada henüz dönüş adresi yok. Canlı ortam için bir adres girin.</p>
+    {% endif %}
+  </section>
+
+  {% if disabled %}
+  <p>Bu uygulama kapalı. Ayarları değiştirilemez.</p>
+  {% elif not can_edit %}
+  <p>Bu uygulamanın ayarlarını değiştirme yetkiniz yok.</p>
+  {% else %}
+  <form id="ia-settings" method="post" action="{{ set_url | e }}" data-csrf="{{ csrf_token | e }}">
+    <input type="hidden" name="client_id" value="{{ application.client_id | e }}">
+    <fieldset>
+      <legend>Ortam</legend>
+      <label class="ias-choice">
+        <input type="radio" name="environment" value="test"{% if application.environment == "test" %} checked{% else %} disabled{% endif %}>
+        Deneme
+      </label>
+      <label class="ias-choice">
+        <input type="radio" name="environment" value="live"{% if application.environment == "live" %} checked{% endif %}>
+        Canlı
+      </label>
+      {% if application.environment == "live" %}
+      <p class="ias-muted">Canlı uygulama deneme ortamına geri alınamaz.</p>
+      {% endif %}
+    </fieldset>
+    <label for="ias-redirect">Yeni dönüş adresi</label>
+    <input id="ias-redirect" type="url" name="redirect_uri" maxlength="2048" autocomplete="off" inputmode="url" placeholder="https://">
+    <p class="ias-muted">Tam bir HTTPS adresi yazın. Bu alanı boş bırakabilirsiniz.</p>
+    <p class="ias-error" id="ias-form-error" role="alert"></p>
+    <button type="submit">Ayarları kaydet</button>
+  </form>
+  {% endif %}
+  {% elif applications %}
+  <p>Ayarlarını değiştirmek istediğiniz uygulamayı seçin.</p>
+  <ul>
+    {% for app in applications %}
+    <li>
+      <a href="{{ settings_route | e }}?client_id={{ app.client_id | urlencode | e }}">{{ app.application_name | e }}</a>
+      <div class="ias-muted">{{ app.organization | e }}{% if app.disabled %} (Kapalı){% endif %}</div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p>Henüz bir uygulamanız yok.</p>
+  {% endif %}
+</main>
+{% endblock %}
+
+{% block script %}
+<script>
+(function () {
+  var root = document.querySelector(".idpass-app-settings");
+  if (!root) return;
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Tab") root.dataset.focusMode = "on";
+  });
+  document.addEventListener("pointerdown", function () { root.dataset.focusMode = "off"; });
+  document.addEventListener("touchstart", function () { root.dataset.focusMode = "off"; }, { passive: true });
+
+  var form = document.getElementById("ia-settings");
+  if (!form) return;
+  var errorBox = document.getElementById("ias-form-error");
+
+  function serverMessage(data) {
+    try {
+      var list = JSON.parse(data._server_messages || "[]");
+      if (list.length) return JSON.parse(list[0]).message || "";
+    } catch (ignored) {}
+    return "";
+  }
+
+  form.addEventListener("submit", function (event) {
+    event.preventDefault();
+    var button = form.querySelector("button[type=submit]");
+    var body = new URLSearchParams(new FormData(form));
+    // An empty address is not sent. The endpoint then keeps the saved addresses.
+    if (!(body.get("redirect_uri") || "").trim()) body.delete("redirect_uri");
+    errorBox.textContent = "";
+    button.disabled = true;
+    fetch(form.action, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Accept": "application/json", "X-Frappe-CSRF-Token": form.dataset.csrf },
+      body: body
+    }).then(function (response) {
+      return response.json().catch(function () { return {}; }).then(function (data) {
+        if (response.ok) {
+          // The page reads the application again on the server and shows the stored choice.
+          window.location.reload();
+          return;
+        }
+        errorBox.textContent = serverMessage(data) || "Ayarlar kaydedilemedi.";
+        button.disabled = false;
+      });
+    }).catch(function () {
+      errorBox.textContent = "Ayarlar kaydedilemedi.";
+      button.disabled = false;
+    });
+  });
+})();
+</script>
+{% endblock %}
