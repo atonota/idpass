@@ -5,6 +5,10 @@ import {SessionVerification} from '../headless.mjs'
 
 const SEGMENT = /^[A-Za-z0-9._~-]+$/
 
+const PAYMENT_STATES = {'payment.failed': 'declined', 'payment.succeeded': 'paid'}
+
+const isSegment = value => typeof value === 'string' && SEGMENT.test(value) && value !== '.' && value !== '..'
+
 function segment(value, message) {
   if (typeof value !== 'string' || !SEGMENT.test(value) || value === '.' || value === '..') throw new TypeError(message)
   return value
@@ -62,6 +66,8 @@ export class BillingContinuity {
   #billing
   #notifyAdmins
   #warned = new Set()
+  // organization -> the newest applied payment result: {state, invoice, occurredAt}
+  #payments = new Map()
 
   constructor({session, billing, notifyAdmins, authorize} = {}) {
     if (typeof session !== 'function') throw new TypeError('Geçersiz oturum denetimi')
@@ -92,6 +98,8 @@ export class BillingContinuity {
 
   // 'overdue', 'paid' or 'unknown'. A billing failure is never a sign-in failure.
   async #invoice(organization) {
+    const payment = this.#payments.get(organization)
+    if (payment?.state === 'declined') return {state: 'overdue', invoice: payment.invoice}
     try {
       const state = await this.#billing(organization)
       if (state?.overdue === true) return {state: 'overdue', invoice: typeof state.invoice === 'string' ? state.invoice : null}
@@ -102,8 +110,12 @@ export class BillingContinuity {
     return {state: 'unknown'}
   }
 
+  #warnKey(organization, invoice) {
+    return organization + '\n' + (invoice ?? '')
+  }
+
   async #warn(organization, invoice) {
-    const key = organization + '\n' + (invoice ?? '')
+    const key = this.#warnKey(organization, invoice)
     if (this.#warned.has(key)) return
     try {
       await this.#notifyAdmins(organization, {kind: 'invoice-overdue', invoice})
@@ -150,5 +162,31 @@ export class BillingContinuity {
     }
     if (bill.state === 'unknown') return {status: 'blocked', reason: 'billing-unknown'}
     return {status: 'allowed', subject: who.subject, addon}
+  }
+
+  // A verified payment result from the payment provider. The provider's library checks the signature first.
+  // event is {type: 'payment.failed' | 'payment.succeeded', organization, invoice, occurredAt}.
+  // occurredAt is the provider's event time in milliseconds. Results are applied in that order.
+  // An event that is not newer than the last applied one is stale and changes nothing.
+  async paymentResult(event) {
+    const state = PAYMENT_STATES[event?.type]
+    if (!state || !isSegment(event.organization) || !isSegment(event.invoice) ||
+        !Number.isSafeInteger(event.occurredAt) || event.occurredAt < 0) {
+      return {status: 'rejected', reason: 'bad-event'}
+    }
+    const {organization, invoice, occurredAt} = event
+    const last = this.#payments.get(organization)
+    if (last && occurredAt <= last.occurredAt) return {status: 'stale'}
+    // Recorded before any wait, so a late event that arrives meanwhile sees it.
+    this.#payments.set(organization, {state, invoice, occurredAt})
+    const key = this.#warnKey(organization, invoice)
+    if (state === 'paid') this.#warned.delete(key)
+    try {
+      await this.#notifyAdmins(organization, {kind: state === 'paid' ? 'payment-recovered' : 'payment-declined', invoice})
+      if (state === 'declined') this.#warned.add(key)
+    } catch {
+      // A failed decline notice is sent again as an overdue notice on the next access.
+    }
+    return {status: 'applied', state}
   }
 }
