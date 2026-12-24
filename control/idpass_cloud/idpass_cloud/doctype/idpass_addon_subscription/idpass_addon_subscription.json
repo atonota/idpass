@@ -1,0 +1,56 @@
+{
+ "doctype": "DocType",
+ "module": "Idpass Cloud",
+ "name": "Idpass Addon Subscription",
+ "engine": "InnoDB",
+ "autoname": "hash",
+ "field_order": ["organization", "addon", "monthly", "period_end", "cancel_at", "cancelled_by"],
+ "fields": [
+  {
+   "fieldname": "organization",
+   "label": "Organization",
+   "fieldtype": "Link",
+   "options": "Idpass Organization",
+   "reqd": 1
+  },
+  {
+   "fieldname": "addon",
+   "label": "Add-on ID",
+   "fieldtype": "Data",
+   "reqd": 1
+  },
+  {
+   "fieldname": "monthly",
+   "label": "Monthly amount in minor units",
+   "fieldtype": "Long Int",
+   "non_negative": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "period_end",
+   "label": "Paid period end (ISO 8601 with time zone)",
+   "fieldtype": "Data",
+   "reqd": 1
+  },
+  {
+   "fieldname": "cancel_at",
+   "label": "Cancellation effective at",
+   "fieldtype": "Data",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cancelled_by",
+   "label": "Cancelled by",
+   "fieldtype": "Link",
+   "options": "User",
+   "read_only": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "create": 1
+  }
+ ]
+}
