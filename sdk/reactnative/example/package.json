@@ -1,0 +1,32 @@
+{
+  "name": "idpass-reactnative-example",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "start": "react-native start",
+    "ios": "react-native run-ios",
+    "android": "react-native run-android"
+  },
+  "dependencies": {
+    "@atonota/idpass": "file:../../..",
+    "jose": "^6.3.1",
+    "react": "19.3.0",
+    "react-native": "0.89.1",
+    "react-native-keychain": "^11.0.0",
+    "react-native-nitro-modules": "^0.31.2",
+    "react-native-quick-base64": "^3.0.0",
+    "react-native-quick-crypto": "^1.1.12"
+  },
+  "devDependencies": {
+    "@babel/core": "^7.25.2",
+    "@babel/preset-env": "^7.25.3",
+    "@babel/runtime": "^7.25.0",
+    "@react-native-community/cli": "21.1.2",
+    "@react-native/babel-preset": "0.89.1",
+    "@react-native/community-cli-plugin": "0.89.1",
+    "@react-native/metro-config": "0.89.1"
+  },
+  "engines": {
+    "node": ">= 22.11.0"
+  }
+}
