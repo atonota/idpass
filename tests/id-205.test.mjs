@@ -57,7 +57,7 @@ test('X (Twitter) kaydı gizli anahtarı kasada tutar ve e-postaya güvenmez', (
 test('ID-205-A etkin X (Twitter) kaydı ve kayıtlı dönüşle doğrulanmış özne oturum açar', async () => {
   assert.ok(registered.includes(returnTo))
   const calls = [], requests = []
-  const admin = keycloakAdmin(twitterProvider(), calls)
+  const admin = keycloakAdmin(twitterProvider({clientId: 'deneme-twitter'}), calls)
   const auth = new Idpass(keycloakAdapter(requests), {returnTo, identityProviders: () => twitterRecords(admin)})
   assert.deepEqual(await auth.identityProviders(), [{label: 'X (Twitter)', action: 'idp:twitter'}])
   const state = await loginWithTwitter(auth)
@@ -66,12 +66,12 @@ test('ID-205-A etkin X (Twitter) kaydı ve kayıtlı dönüşle doğrulanmış �
   assert.equal(requests.length, 1)
   assert.equal(requests[0].idpHint, 'twitter')
   assert.equal(requests[0].redirectUri, returnTo)
-  assert.ok(calls.length > 0 && calls.every(url => url === issuer.replace('/realms/', '/admin/realms/') + '/identity-providers/instances/twitter'))
+  assert.ok(calls.length > 0 && calls.every(url => url === issuer.replace('/realms/', '/admin/realms/') + '/identity-provider/instances/twitter'))
   auth.close()
 })
 
 test('ID-205-A dönüşte başka sağlayıcı adı gelirse oturum açılmaz', async () => {
-  const admin = keycloakAdmin(twitterProvider(), [])
+  const admin = keycloakAdmin(twitterProvider({clientId: 'deneme-twitter'}), [])
   const client = keycloakAdapter([], 'google')
   const auth = new Idpass(client, {returnTo, identityProviders: () => twitterRecords(admin)})
   const state = await loginWithTwitter(auth)
@@ -82,7 +82,7 @@ test('ID-205-A dönüşte başka sağlayıcı adı gelirse oturum açılmaz', as
 
 test('ID-205-B X (Twitter) kaydı devre dışıysa listeden çıkar ve elle seçim giriş başlatmaz', async () => {
   const requests = []
-  const admin = keycloakAdmin(twitterProvider({enabled: false}), [])
+  const admin = keycloakAdmin(twitterProvider({enabled: false, clientId: 'deneme-twitter'}), [])
   const auth = new Idpass(keycloakAdapter(requests), {returnTo, identityProviders: () => twitterRecords(admin)})
   assert.deepEqual(await auth.identityProviders(), [])
   await assert.rejects(loginWithTwitter(auth), /Sağlayıcı kullanılamıyor/)
@@ -93,7 +93,7 @@ test('ID-205-B X (Twitter) kaydı devre dışıysa listeden çıkar ve elle seç
 
 test('Aynı adla başka türde kayıt X (Twitter) seçeneği sayılmaz', async () => {
   const requests = []
-  const admin = keycloakAdmin({...twitterProvider(), providerId: 'oidc'}, [])
+  const admin = keycloakAdmin({...twitterProvider({clientId: 'deneme-twitter'}), providerId: 'oidc'}, [])
   const auth = new Idpass(keycloakAdapter(requests), {returnTo, identityProviders: () => twitterRecords(admin)})
   assert.deepEqual(await auth.identityProviders(), [])
   await assert.rejects(loginWithTwitter(auth), /Sağlayıcı kullanılamıyor/)
@@ -101,7 +101,7 @@ test('Aynı adla başka türde kayıt X (Twitter) seçeneği sayılmaz', async (
 })
 
 test('ID-205 doğrulanmamış e-posta için oturum açılmaz', async () => {
-  const admin = keycloakAdmin(twitterProvider(), [])
+  const admin = keycloakAdmin(twitterProvider({clientId: 'deneme-twitter'}), [])
   const client = keycloakAdapter([], 'twitter', false)
   const auth = new Idpass(client, {returnTo, identityProviders: () => twitterRecords(admin)})
   const state = await loginWithTwitter(auth)
@@ -112,7 +112,7 @@ test('ID-205 doğrulanmamış e-posta için oturum açılmaz', async () => {
 
 test('ID-205 yalnız hesap bağlayan sağlayıcı giriş başlatamaz', async () => {
   const requests = []
-  const admin = keycloakAdmin({...twitterProvider(), linkOnly: true}, [])
+  const admin = keycloakAdmin({...twitterProvider({clientId: 'deneme-twitter'}), linkOnly: true}, [])
   const auth = new Idpass(keycloakAdapter(requests), {returnTo, identityProviders: () => twitterRecords(admin)})
   assert.deepEqual(await auth.identityProviders(), [])
   await assert.rejects(loginWithTwitter(auth), /Sağlayıcı kullanılamıyor/)

@@ -1061,6 +1061,56 @@
       }
     },
     {
+      "alias": "facebook",
+      "displayName": "Facebook",
+      "providerId": "facebook",
+      "enabled": "${IDPASS_FACEBOOK_ENABLED:false}",
+      "trustEmail": false,
+      "storeToken": false,
+      "linkOnly": false,
+      "hideOnLogin": false,
+      "firstBrokerLoginFlowAlias": "idpass first broker login",
+      "config": {
+        "clientId": "${IDPASS_FACEBOOK_CLIENT_ID}",
+        "clientSecret": "${vault.idpass_facebook_client_secret}",
+        "syncMode": "IMPORT",
+        "defaultScope": "email public_profile"
+      }
+    },
+    {
+      "alias": "linkedin",
+      "displayName": "LinkedIn",
+      "providerId": "linkedin-openid-connect",
+      "enabled": "${IDPASS_LINKEDIN_ENABLED:false}",
+      "trustEmail": false,
+      "storeToken": false,
+      "linkOnly": false,
+      "hideOnLogin": false,
+      "firstBrokerLoginFlowAlias": "idpass first broker login",
+      "config": {
+        "clientId": "${IDPASS_LINKEDIN_CLIENT_ID}",
+        "clientSecret": "${vault.idpass_linkedin_client_secret}",
+        "syncMode": "IMPORT",
+        "defaultScope": "openid profile email"
+      }
+    },
+    {
+      "alias": "twitter",
+      "displayName": "X (Twitter)",
+      "providerId": "twitter",
+      "enabled": "${IDPASS_TWITTER_ENABLED:false}",
+      "trustEmail": false,
+      "storeToken": false,
+      "linkOnly": false,
+      "hideOnLogin": false,
+      "firstBrokerLoginFlowAlias": "idpass first broker login",
+      "config": {
+        "clientId": "${IDPASS_TWITTER_CLIENT_ID}",
+        "clientSecret": "${vault.idpass_twitter_client_secret}",
+        "syncMode": "IMPORT"
+      }
+    },
+    {
       "alias": "deneme",
       "displayName": "Deneme",
       "providerId": "oidc",
