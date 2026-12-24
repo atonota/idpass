@@ -9,8 +9,8 @@ The rules are the same as AddonCancellation in cloud/cancel.mjs:
 - A period that has already ended must be renewed first.
 - The next invoice carries no charge for a cancelled add-on.
 
-Nothing here takes or returns a payment. Frappe keeps no subscription record yet, so the
-production page reads no record and offers nothing to cancel.
+Only an existing add-on entered by a system manager can be cancelled.
+Nothing here opens an add-on, takes a payment or returns a payment.
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ except ImportError:  # pragma: no cover - depends on the environment
     _frappe = None
 
 ORGANIZATION_DOCTYPE = "Idpass Organization"
+SUBSCRIPTION_DOCTYPE = "Idpass Addon Subscription"
 ORGANIZATION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,139}$")
 ADDON_ID = re.compile(r"^[A-Za-z0-9._~-]{1,128}$")
 VIEW_FIELDS = frozenset({"organization"})
@@ -140,7 +141,8 @@ def cancel_page(body: object, *, session, owners, subscriptions, clock=lambda: d
             "next_total": sum(item["next_charge"] for item in items)}
 
 
-def cancel_addon(body: object, *, session, owners, subscriptions, clock=lambda: datetime.now(UTC)) -> dict:
+def cancel_addon(body: object, *, session, owners, subscriptions, clock=lambda: datetime.now(UTC),
+                 displayed_end=None) -> dict:
     body = _fields(body, CANCEL_FIELDS)
     addon = body.get("addon")
     if not isinstance(addon, str) or addon == "__proto__" or not ADDON_ID.fullmatch(addon):
@@ -149,6 +151,8 @@ def cancel_addon(body: object, *, session, owners, subscriptions, clock=lambda: 
     current = _read(subscriptions, organization)
     if current is None:
         raise NotFound("Abonelik bulunamadı")
+    if displayed_end is not None and displayed_end != current["period_end"].isoformat():
+        raise InvalidRequest("Dönem bilgisi değişti. Sayfayı yenileyin.")
     line = current["addons"].get(addon)
     if line is None:
         raise NotFound("Ek hizmet bulunamadı")
@@ -192,14 +196,56 @@ class FrappeOwners:
         return list(self._frappe.get_all(ORGANIZATION_DOCTYPE, filters={"owner_user": user}, pluck="name"))
 
 
-class NoSubscriptionRecord:
-    """Frappe keeps no subscription record yet. No record means nothing to cancel."""
+class FrappeSubscriptions:
+    """Lock owner, membership and add-ons in that order until the POST transaction ends."""
+
+    def __init__(self, site, *, posting):
+        self.site = site
+        self.posting = posting
+        self._names = {}
 
     def read(self, organization):
-        return None
+        site = self.site
+        user = FrappeSessionUser(site).current_user()
+        member = {"organization": organization, "user": user, "role": "Admin"}
+        get = site.db.get_value
+        if not (
+            site.has_permission(ORGANIZATION_DOCTYPE, ptype="write", doc=organization, user=user)
+            and get(ORGANIZATION_DOCTYPE, organization, "owner_user", for_update=self.posting) == user
+            and get("Idpass Organization Member", member, "name", for_update=self.posting)
+        ):
+            raise PermissionDenied("Bu işlem için yetkiniz yok")
+        names = site.get_all(SUBSCRIPTION_DOCTYPE, filters={"organization": organization}, pluck="name")
+        if not names:
+            return None
+        addons = {}
+        end = None
+        for name in sorted(names):
+            row = get(SUBSCRIPTION_DOCTYPE, name,
+                      ["organization", "addon", "monthly", "period_end", "cancel_at"],
+                      as_dict=True, for_update=self.posting)
+            if not row or row["organization"] != organization:
+                raise ValueError("organization")
+            addon = row["addon"]
+            period = _moment(datetime.fromisoformat(row["period_end"]))
+            if addon in addons or (end is not None and end != period):
+                raise ValueError("ambiguous subscription")
+            end = period
+            cancelled = _moment(datetime.fromisoformat(row["cancel_at"])) if row["cancel_at"] else None
+            if cancelled is not None and cancelled != period:
+                raise ValueError("cancel_at")
+            addons[addon] = {"monthly": row["monthly"], "cancel_at": cancelled}
+            self._names[organization, addon] = name
+        return {"organization": organization, "period_end": end, "addons": addons}
 
     def schedule_cancel(self, organization, addon, cancel_at):
-        return False
+        if not self.posting:
+            raise PermissionDenied("Bu işlem için yetkiniz yok")
+        # The only write happens after the locked read, with no client-supplied row or date.
+        self.site.db.set_value(SUBSCRIPTION_DOCTYPE, self._names[organization, addon], {
+            "cancel_at": cancel_at.isoformat(), "cancelled_by": self.site.session.user,
+        })
+        return True
 
 
 def get_context(context, frappe_module=None):
@@ -211,14 +257,18 @@ def get_context(context, frappe_module=None):
     # Frappe checks the CSRF token of a POST before this page runs.
     for key in ("cmd", "csrf_token"):
         form.pop(key, None)
-    wiring = {"session": FrappeSessionUser(f), "owners": FrappeOwners(f), "subscriptions": NoSubscriptionRecord()}
     method = getattr(getattr(f, "request", None), "method", "GET")
+    wiring = {"session": FrappeSessionUser(f), "owners": FrappeOwners(f),
+              "subscriptions": FrappeSubscriptions(f, posting=method == "POST")}
     context.cancelled = None
     try:
         if method == "POST":
-            context.cancelled = cancel_addon(form, **wiring)
+            displayed_end = form.pop("period_end", None) or ""
+            context.cancelled = cancel_addon(form, displayed_end=displayed_end, **wiring)
         view = {"organization": form["organization"]} if "organization" in form else {}
         context.cancel = cancel_page(view, **wiring)
+        end = context.cancel["period_end"]
+        context.period_end = end.isoformat() if end is not None else ""
     except (NotSignedIn, PermissionDenied) as error:
         f.throw(str(error), f.PermissionError)
     except CancelError as error:

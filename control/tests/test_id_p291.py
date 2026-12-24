@@ -5,6 +5,7 @@ The next invoice carries no charge for it. Only isolated trial data is used.
 """
 
 import importlib.util
+import json
 import pathlib
 import sys
 import unittest
@@ -163,11 +164,38 @@ class FrappeWiring(unittest.TestCase):
         def throw(message, kind):
             raise Thrown(message, kind)
 
+        rows = {}
+
+        def get_all(doctype, filters, **kwargs):
+            if doctype == "Idpass Organization":
+                return [ACCOUNT] if filters == {"owner_user": OWNER} else []
+            self.assertEqual(doctype, "Idpass Addon Subscription")
+            return [key for key, row in rows.items() if row["organization"] == filters["organization"]]
+
+        def get_value(doctype, key, fields, *, for_update=False, as_dict=False):
+            if method == "POST":
+                self.assertTrue(for_update)
+            if doctype == "Idpass Organization":
+                return OWNER if key == ACCOUNT else None
+            if doctype == "Idpass Organization Member":
+                return "member-1" if key == {"user": OWNER, "organization": ACCOUNT, "role": "Admin"} else None
+            self.assertEqual(doctype, "Idpass Addon Subscription")
+            self.assertTrue(as_dict)
+            return {field: rows[key].get(field) for field in fields}
+
+        def set_value(doctype, key, values):
+            self.assertEqual(doctype, "Idpass Addon Subscription")
+            self.assertEqual(method, "POST")
+            rows[key].update(values)
+
         return SimpleNamespace(
             session=SimpleNamespace(user=user),
             request=SimpleNamespace(method=method),
             form_dict=form,
-            get_all=lambda doctype, filters, pluck: [ACCOUNT] if filters == {"owner_user": OWNER} else [],
+            get_all=get_all,
+            has_permission=lambda *args, **kwargs: user == OWNER,
+            db=SimpleNamespace(get_value=get_value, set_value=set_value),
+            rows=rows,
             PermissionError="PermissionError",
             ValidationError="ValidationError",
             throw=throw,
@@ -183,9 +211,43 @@ class FrappeWiring(unittest.TestCase):
 
         owner = self.fake(OWNER, "GET", {})
         context = page.get_context(SimpleNamespace(), frappe_module=owner)
-        # Frappe keeps no subscription record yet, so nothing can be cancelled there.
         self.assertEqual(context.cancel["addons"], [])
         self.assertEqual(context.csrf_token, "deneme-csrf")
+
+    def test_owner_cancels_existing_addon_once_and_only_for_the_displayed_period(self):
+        end = datetime(2099, 1, 1, tzinfo=UTC)
+        form = {"organization": ACCOUNT, "addon": "branding", "period_end": end.isoformat()}
+        f = self.fake(OWNER, "POST", form)
+        f.rows["item"] = {"organization": ACCOUNT, "addon": "branding", "monthly": 400,
+                          "period_end": end.isoformat(), "cancel_at": ""}
+        f.rows["foreign"] = {**f.rows["item"], "organization": OTHER}
+        first = page.get_context(SimpleNamespace(), f)
+        self.assertTrue(first.cancelled["created"])
+        self.assertEqual(first.cancel["next_total"], 0)
+        self.assertEqual(f.rows["item"]["cancel_at"], end.isoformat())
+        self.assertEqual(f.rows["item"]["cancelled_by"], OWNER)
+        self.assertFalse(f.rows["foreign"]["cancel_at"])
+        self.assertFalse(page.get_context(SimpleNamespace(), f).cancelled["created"])
+        f.rows["item"].update(period_end="2099-02-01T00:00:00+00:00", cancel_at="")
+        with self.assertRaises(f.Thrown):
+            page.get_context(SimpleNamespace(), f)
+        self.assertFalse(f.rows["item"]["cancel_at"])
+
+    def test_owner_without_permission_cannot_cancel(self):
+        f = self.fake(OWNER, "POST", {"organization": ACCOUNT, "addon": "branding"})
+        f.has_permission = lambda *args, **kwargs: False
+        with self.assertRaises(f.Thrown) as caught:
+            page.get_context(SimpleNamespace(), f)
+        self.assertEqual(caught.exception.args[1], "PermissionError")
+
+    def test_schema_limits_creation_to_managers(self):
+        name = "idpass_addon_subscription"
+        schema = json.loads((ROOT.parents[1] / "idpass_cloud/doctype" / name / (name + ".json")).read_text())
+        self.assertEqual(schema["permissions"], [{"role": "System Manager", "read": 1, "create": 1}])
+        fields = {field["fieldname"]: field for field in schema["fields"]}
+        self.assertEqual(fields["organization"]["options"], "Idpass Organization")
+        for field in ("cancel_at", "cancelled_by"):
+            self.assertEqual(fields[field]["read_only"], 1)
 
 
 if __name__ == "__main__":
