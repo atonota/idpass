@@ -26,8 +26,10 @@ Her satırda yalnız üç bilgi bulunur:
 - sonuç kodu, örneğin `login_succeeded` ya da `invalid_grant`,
 - istek numarası.
 
-İstek numarası Keycloak'ın verdiği numaradır.
-Bu numarayla aynı girişi Keycloak olay kaydında bulabilirsiniz.
+Keycloak istek numarası verirse sayfa bu numarayı kullanır.
+Giriş dönüşünde numara yoksa sayfa kendi istek numarasını üretir.
+Bu numarayla tarayıcıdaki satırı uygulama kaydında bulabilirsiniz.
+Yerel numara Keycloak olay kaydında görünmez.
 
 Kayıtta parola, oturum bilgisi, erişim anahtarı ve hata metni bulunmaz.
 Başlıklar ve adres de kayda girmez.
