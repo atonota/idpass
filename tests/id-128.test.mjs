@@ -143,7 +143,7 @@ test('ID-128-A Geçerli yedek izole sunucuda geri yüklenir ve örnek hesap yeni
     const result = await checkBackupFile(REALM_FILE, {server: run.server})
     assert.deepEqual(result, {
       ok: true, realm: 'idpass-local', server: 'idpass-restore-kc',
-      providers: ['microsoft', 'google', 'apple', 'deneme', 'kurum-saml'],
+      providers: ['microsoft', 'google', 'apple', 'facebook', 'linkedin', 'twitter', 'deneme', 'kurum-saml'],
       account: {status: 'page', sameUser: true},
     })
     // The server ran on its own network, listened only on this machine and imported only the backup copy.

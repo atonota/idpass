@@ -167,19 +167,19 @@ export class KeycloakAdmin {
   // One identity provider of the realm. Needs view-identity-providers.
   async identityProviderMappers(alias) {
     if (typeof alias !== 'string' || !/^[a-z0-9][a-z0-9_-]*$/i.test(alias)) throw new TypeError('Geçersiz sağlayıcı adı')
-    return this.#get('/identity-providers/instances/' + encodeURIComponent(alias) + '/mappers')
+    return this.#get('/identity-provider/instances/' + encodeURIComponent(alias) + '/mappers')
   }
 
   async identityProvider(alias) {
     if (typeof alias !== 'string' || !/^[a-z0-9][a-z0-9_-]*$/i.test(alias)) throw new TypeError('Geçersiz sağlayıcı adı')
-    return this.#get('/identity-providers/instances/' + encodeURIComponent(alias))
+    return this.#get('/identity-provider/instances/' + encodeURIComponent(alias))
   }
 
   // Writes the whole provider back. Needs manage-identity-providers.
   async updateIdentityProvider(alias, representation) {
     if (typeof alias !== 'string' || !/^[a-z0-9][a-z0-9_-]*$/i.test(alias)) throw new TypeError('Geçersiz sağlayıcı adı')
     if (representation?.alias !== alias) throw new TypeError('Sağlayıcı adı değişemez')
-    const url = this.#base + '/admin/realms/' + encodeURIComponent(this.#realm) + '/identity-providers/instances/' + encodeURIComponent(alias)
+    const url = this.#base + '/admin/realms/' + encodeURIComponent(this.#realm) + '/identity-provider/instances/' + encodeURIComponent(alias)
     const response = await this.#fetch(url, {
       method: 'PUT', redirect: 'error',
       headers: {authorization: 'Bearer ' + await this.#token(), 'content-type': 'application/json'},

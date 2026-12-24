@@ -229,13 +229,13 @@ class LocalId131Keycloak {
       })
     }
 
-    const mapperMatch = /^\/identity-providers\/instances\/([^/]+)\/mappers$/.exec(rest)
+    const mapperMatch = /^\/identity-provider\/instances\/([^/]+)\/mappers$/.exec(rest)
     if (mapperMatch && method === 'GET') {
       const alias = decodeURIComponent(mapperMatch[1])
       return Response.json(this.mappers.filter(item => item.identityProviderAlias === alias))
     }
 
-    const providerMatch = /^\/identity-providers\/instances\/([^/]+)$/.exec(rest)
+    const providerMatch = /^\/identity-provider\/instances\/([^/]+)$/.exec(rest)
     if (providerMatch) {
       const alias = decodeURIComponent(providerMatch[1])
       if (!this.providers.has(alias)) return new Response(null, {status: 404})
@@ -250,7 +250,7 @@ class LocalId131Keycloak {
         const updated = JSON.parse(init.body)
         this.providers.set(alias, structuredClone(updated))
         this.providerWrites.push(alias)
-        this.#recordAdminEvent('IDENTITY_PROVIDER', `identity-providers/instances/${alias}`, updated)
+        this.#recordAdminEvent('IDENTITY_PROVIDER', `identity-provider/instances/${alias}`, updated)
         return new Response(null, {status: 204})
       }
     }

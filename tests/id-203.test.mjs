@@ -56,7 +56,7 @@ test('Facebook kaydı gizli anahtarı kasada tutar ve e-postaya güvenmez', () =
 test('ID-203-A etkin Facebook kaydı ve kayıtlı dönüşle doğrulanmış özne oturum açar', async () => {
   assert.ok(registered.includes(returnTo))
   const calls = [], requests = []
-  const admin = keycloakAdmin(facebookProvider(), calls)
+  const admin = keycloakAdmin(facebookProvider({clientId: 'deneme-facebook'}), calls)
   const auth = new Idpass(keycloakAdapter(requests), {returnTo, identityProviders: () => facebookRecords(admin)})
   assert.deepEqual(await auth.identityProviders(), [{label: 'Facebook', action: 'idp:facebook'}])
   const state = await loginWithFacebook(auth)
@@ -65,12 +65,12 @@ test('ID-203-A etkin Facebook kaydı ve kayıtlı dönüşle doğrulanmış özn
   assert.equal(requests.length, 1)
   assert.equal(requests[0].idpHint, 'facebook')
   assert.equal(requests[0].redirectUri, returnTo)
-  assert.ok(calls.length > 0 && calls.every(url => url === issuer.replace('/realms/', '/admin/realms/') + '/identity-providers/instances/facebook'))
+  assert.ok(calls.length > 0 && calls.every(url => url === issuer.replace('/realms/', '/admin/realms/') + '/identity-provider/instances/facebook'))
   auth.close()
 })
 
 test('ID-203-A dönüşte başka sağlayıcı adı gelirse oturum açılmaz', async () => {
-  const admin = keycloakAdmin(facebookProvider(), [])
+  const admin = keycloakAdmin(facebookProvider({clientId: 'deneme-facebook'}), [])
   const client = keycloakAdapter([], 'google')
   const auth = new Idpass(client, {returnTo, identityProviders: () => facebookRecords(admin)})
   const state = await loginWithFacebook(auth)
@@ -81,7 +81,7 @@ test('ID-203-A dönüşte başka sağlayıcı adı gelirse oturum açılmaz', as
 
 test('ID-203-B Facebook kaydı devre dışıysa listeden çıkar ve elle seçim giriş başlatmaz', async () => {
   const requests = []
-  const admin = keycloakAdmin(facebookProvider({enabled: false}), [])
+  const admin = keycloakAdmin(facebookProvider({enabled: false, clientId: 'deneme-facebook'}), [])
   const auth = new Idpass(keycloakAdapter(requests), {returnTo, identityProviders: () => facebookRecords(admin)})
   assert.deepEqual(await auth.identityProviders(), [])
   await assert.rejects(loginWithFacebook(auth), /Sağlayıcı kullanılamıyor/)
@@ -92,7 +92,7 @@ test('ID-203-B Facebook kaydı devre dışıysa listeden çıkar ve elle seçim 
 
 test('Aynı adla başka türde kayıt Facebook seçeneği sayılmaz', async () => {
   const requests = []
-  const admin = keycloakAdmin({...facebookProvider(), providerId: 'oidc'}, [])
+  const admin = keycloakAdmin({...facebookProvider({clientId: 'deneme-facebook'}), providerId: 'oidc'}, [])
   const auth = new Idpass(keycloakAdapter(requests), {returnTo, identityProviders: () => facebookRecords(admin)})
   assert.deepEqual(await auth.identityProviders(), [])
   await assert.rejects(loginWithFacebook(auth), /Sağlayıcı kullanılamıyor/)
@@ -100,7 +100,7 @@ test('Aynı adla başka türde kayıt Facebook seçeneği sayılmaz', async () =
 })
 
 test('ID-203 doğrulanmamış e-posta için oturum açılmaz', async () => {
-  const admin = keycloakAdmin(facebookProvider(), [])
+  const admin = keycloakAdmin(facebookProvider({clientId: 'deneme-facebook'}), [])
   const client = keycloakAdapter([], 'facebook', false)
   const auth = new Idpass(client, {returnTo, identityProviders: () => facebookRecords(admin)})
   const state = await loginWithFacebook(auth)
@@ -111,7 +111,7 @@ test('ID-203 doğrulanmamış e-posta için oturum açılmaz', async () => {
 
 test('ID-203 yalnız hesap bağlayan sağlayıcı giriş başlatamaz', async () => {
   const requests = []
-  const admin = keycloakAdmin({...facebookProvider(), linkOnly: true}, [])
+  const admin = keycloakAdmin({...facebookProvider({clientId: 'deneme-facebook'}), linkOnly: true}, [])
   const auth = new Idpass(keycloakAdapter(requests), {returnTo, identityProviders: () => facebookRecords(admin)})
   assert.deepEqual(await auth.identityProviders(), [])
   await assert.rejects(loginWithFacebook(auth), /Sağlayıcı kullanılamıyor/)

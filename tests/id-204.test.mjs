@@ -56,7 +56,7 @@ test('LinkedIn kaydı gizli anahtarı kasada tutar ve e-postaya güvenmez', () =
 test('ID-204-A etkin LinkedIn kaydı ve kayıtlı dönüşle doğrulanmış özne oturum açar', async () => {
   assert.ok(registered.includes(returnTo))
   const calls = [], requests = []
-  const admin = keycloakAdmin(linkedinProvider(), calls)
+  const admin = keycloakAdmin(linkedinProvider({clientId: 'deneme-linkedin'}), calls)
   const auth = new Idpass(keycloakAdapter(requests), {returnTo, identityProviders: () => linkedinRecords(admin)})
   assert.deepEqual(await auth.identityProviders(), [{label: 'LinkedIn', action: 'idp:linkedin'}])
   const state = await loginWithLinkedin(auth)
@@ -65,12 +65,12 @@ test('ID-204-A etkin LinkedIn kaydı ve kayıtlı dönüşle doğrulanmış özn
   assert.equal(requests.length, 1)
   assert.equal(requests[0].idpHint, 'linkedin')
   assert.equal(requests[0].redirectUri, returnTo)
-  assert.ok(calls.length > 0 && calls.every(url => url === issuer.replace('/realms/', '/admin/realms/') + '/identity-providers/instances/linkedin'))
+  assert.ok(calls.length > 0 && calls.every(url => url === issuer.replace('/realms/', '/admin/realms/') + '/identity-provider/instances/linkedin'))
   auth.close()
 })
 
 test('ID-204-A dönüşte başka sağlayıcı adı gelirse oturum açılmaz', async () => {
-  const admin = keycloakAdmin(linkedinProvider(), [])
+  const admin = keycloakAdmin(linkedinProvider({clientId: 'deneme-linkedin'}), [])
   const client = keycloakAdapter([], 'google')
   const auth = new Idpass(client, {returnTo, identityProviders: () => linkedinRecords(admin)})
   const state = await loginWithLinkedin(auth)
@@ -81,7 +81,7 @@ test('ID-204-A dönüşte başka sağlayıcı adı gelirse oturum açılmaz', as
 
 test('ID-204-B LinkedIn kaydı devre dışıysa listeden çıkar ve elle seçim giriş başlatmaz', async () => {
   const requests = []
-  const admin = keycloakAdmin(linkedinProvider({enabled: false}), [])
+  const admin = keycloakAdmin(linkedinProvider({enabled: false, clientId: 'deneme-linkedin'}), [])
   const auth = new Idpass(keycloakAdapter(requests), {returnTo, identityProviders: () => linkedinRecords(admin)})
   assert.deepEqual(await auth.identityProviders(), [])
   await assert.rejects(loginWithLinkedin(auth), /Sağlayıcı kullanılamıyor/)
@@ -92,7 +92,7 @@ test('ID-204-B LinkedIn kaydı devre dışıysa listeden çıkar ve elle seçim 
 
 test('Aynı adla başka türde kayıt LinkedIn seçeneği sayılmaz', async () => {
   const requests = []
-  const admin = keycloakAdmin({...linkedinProvider(), providerId: 'oidc'}, [])
+  const admin = keycloakAdmin({...linkedinProvider({clientId: 'deneme-linkedin'}), providerId: 'oidc'}, [])
   const auth = new Idpass(keycloakAdapter(requests), {returnTo, identityProviders: () => linkedinRecords(admin)})
   assert.deepEqual(await auth.identityProviders(), [])
   await assert.rejects(loginWithLinkedin(auth), /Sağlayıcı kullanılamıyor/)
@@ -100,7 +100,7 @@ test('Aynı adla başka türde kayıt LinkedIn seçeneği sayılmaz', async () =
 })
 
 test('ID-204 doğrulanmamış e-posta için oturum açılmaz', async () => {
-  const admin = keycloakAdmin(linkedinProvider(), [])
+  const admin = keycloakAdmin(linkedinProvider({clientId: 'deneme-linkedin'}), [])
   const client = keycloakAdapter([], 'linkedin', false)
   const auth = new Idpass(client, {returnTo, identityProviders: () => linkedinRecords(admin)})
   const state = await loginWithLinkedin(auth)
@@ -111,7 +111,7 @@ test('ID-204 doğrulanmamış e-posta için oturum açılmaz', async () => {
 
 test('ID-204 yalnız hesap bağlayan sağlayıcı giriş başlatamaz', async () => {
   const requests = []
-  const admin = keycloakAdmin({...linkedinProvider(), linkOnly: true}, [])
+  const admin = keycloakAdmin({...linkedinProvider({clientId: 'deneme-linkedin'}), linkOnly: true}, [])
   const auth = new Idpass(keycloakAdapter(requests), {returnTo, identityProviders: () => linkedinRecords(admin)})
   assert.deepEqual(await auth.identityProviders(), [])
   await assert.rejects(loginWithLinkedin(auth), /Sağlayıcı kullanılamıyor/)
