@@ -1,0 +1,71 @@
+{
+ "doctype": "DocType",
+ "module": "Idpass Cloud",
+ "name": "Idpass Overage Consent",
+ "engine": "InnoDB",
+ "autoname": "prompt",
+ "field_order": [
+  "organization",
+  "quote_id",
+  "currency",
+  "total_cents",
+  "accepted_by",
+  "accepted_at"
+ ],
+ "fields": [
+  {
+   "fieldname": "organization",
+   "label": "Organization",
+   "fieldtype": "Link",
+   "reqd": 1,
+   "options": "Idpass Organization"
+  },
+  {
+   "fieldname": "quote_id",
+   "label": "Quote",
+   "fieldtype": "Data",
+   "reqd": 1,
+   "length": 140
+  },
+  {
+   "fieldname": "currency",
+   "label": "Currency",
+   "fieldtype": "Data",
+   "reqd": 1,
+   "length": 3
+  },
+  {
+   "fieldname": "total_cents",
+   "label": "Total Cents",
+   "fieldtype": "Long Int",
+   "reqd": 1,
+   "non_negative": 1
+  },
+  {
+   "fieldname": "accepted_by",
+   "label": "Accepted By",
+   "fieldtype": "Link",
+   "reqd": 1,
+   "options": "User"
+  },
+  {
+   "fieldname": "accepted_at",
+   "label": "Accepted At",
+   "fieldtype": "Data",
+   "reqd": 1,
+   "length": 32
+  }
+ ],
+ "permissions": [
+  {
+   "role": "All",
+   "create": 1,
+   "read": 1,
+   "if_owner": 1
+  },
+  {
+   "role": "System Manager",
+   "read": 1
+  }
+ ]
+}
