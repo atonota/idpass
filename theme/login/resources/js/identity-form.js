@@ -87,7 +87,8 @@
     var warning = registrationWarnings.get(event.target);
     if (!warning || !event.target.value.trim()) return;
     // Sunucunun sonradan yazdığı hata ve diğer alanların uyarıları korunur.
-    if (warning.parts.container.firstElementChild === warning.helper) {
+    var container = warning.parts.container;
+    if (container.firstChild === warning.helper && container.lastChild === warning.helper) {
       clearError(warning.parts, warning.name);
     }
   });

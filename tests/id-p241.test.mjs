@@ -11,10 +11,12 @@ function element(attrs = {}) {
     setAttribute: (key, value) => { attrs[key] = value },
     hasAttribute: key => Object.hasOwn(attrs, key),
     removeAttribute: key => { delete attrs[key] },
-    appendChild(child) { this.child = child },
-    get firstElementChild() { return this.child ?? null },
-    set textContent(value) { this.child = null; this.text = value },
-    get textContent() { return this.child?.textContent ?? this.text ?? '' },
+    children: [],
+    appendChild(child) { this.children.push(child) },
+    get firstChild() { return this.children[0] },
+    get lastChild() { return this.children.at(-1) },
+    set textContent(value) { this.children = []; this.text = value },
+    get textContent() { return (this.text ?? '') + this.children.map(child => child.textContent).join('') },
   }
 }
 
@@ -66,6 +68,16 @@ test('ID-P241 boşluk girilirse uyarı kalır ve form gönderilmez', () => {
   assert.equal(page.email.getAttribute('aria-describedby'), 'help input-error-email')
   assert.equal(page['input-error-container-email'].textContent, 'E-posta adresinizi yazın.')
   assert.equal(page.submit(), false)
+})
+
+test('ID-P241 aynı alana eklenen başka bir hata silinmez', () => {
+  const page = registration()
+  assert.equal(page.submit(), false)
+  const container = page['input-error-container-email']
+  container.appendChild({textContent: 'Adres geçersiz.'})
+  page.edit(page.email, 'deneme')
+  assert.match(container.textContent, /Adres geçersiz\./)
+  assert.equal(page.email.getAttribute('aria-invalid'), 'true')
 })
 
 test('ID-P241 düzeltme odağı korur ve yalnız ilgili boş alan uyarısını kaldırır', () => {
