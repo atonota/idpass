@@ -1,0 +1,35 @@
+{
+ "doctype": "DocType",
+ "module": "Idpass Cloud",
+ "name": "Idpass Redirect URI",
+ "engine": "InnoDB",
+ "autoname": "hash",
+ "field_order": [
+  "application",
+  "redirect_uri"
+ ],
+ "fields": [
+  {
+   "fieldname": "application",
+   "label": "Application",
+   "fieldtype": "Link",
+   "reqd": 1,
+   "options": "Idpass Application"
+  },
+  {
+   "fieldname": "redirect_uri",
+   "label": "Redirect uri",
+   "fieldtype": "Small Text",
+   "reqd": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "All",
+   "create": 1,
+   "read": 1,
+   "write": 0,
+   "if_owner": 1
+  }
+ ]
+}

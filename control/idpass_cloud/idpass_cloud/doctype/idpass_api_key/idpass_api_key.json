@@ -1,0 +1,52 @@
+{
+ "doctype": "DocType",
+ "module": "Idpass Cloud",
+ "name": "Idpass API Key",
+ "engine": "InnoDB",
+ "autoname": "hash",
+ "field_order": [
+  "organization",
+  "environment",
+  "key_hash",
+  "enabled"
+ ],
+ "fields": [
+  {
+   "fieldname": "organization",
+   "label": "Organization",
+   "fieldtype": "Link",
+   "reqd": 1,
+   "options": "Idpass Organization"
+  },
+  {
+   "fieldname": "environment",
+   "label": "Environment",
+   "fieldtype": "Select",
+   "reqd": 1,
+   "options": "test\nlive",
+   "default": "test"
+  },
+  {
+   "fieldname": "key_hash",
+   "label": "Key hash",
+   "fieldtype": "Data",
+   "reqd": 1,
+   "unique": 1,
+   "length": 64
+  },
+  {
+   "fieldname": "enabled",
+   "label": "Enabled",
+   "fieldtype": "Check",
+   "default": "0"
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1
+  }
+ ]
+}
