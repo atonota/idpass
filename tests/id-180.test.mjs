@@ -30,7 +30,7 @@ const tokens = {
 }
 
 // Each example builds its own trial store. Nothing is shared between examples.
-function trial({approved = {'kurum-a': 400, 'kurum-b': 400}, legal = {'kurum-a': 90, 'kurum-b': 90}} = {}) {
+function trial({clock = () => now, approved = {'kurum-a': 400, 'kurum-b': 400}, legal = {'kurum-a': 90, 'kurum-b': 90}} = {}) {
   const events = new MemoryOrganizationEvents()
   const holds = new MemoryRetentionHolds()
   const service = new RecordRetentionLimit({
@@ -45,7 +45,7 @@ function trial({approved = {'kurum-a': 400, 'kurum-b': 400}, legal = {'kurum-a':
     legal: {maxDays: async organization => legal[organization] ?? null},
     events,
     holds,
-    now: () => now,
+    now: clock,
   })
   const ids = () => events.list().map(event => event.organization + '/' + event.id).sort()
   return {events, holds, service, ids}
@@ -234,4 +234,22 @@ test('ID-180 yetki tek bir kuruma ve kullanıcıya ait olmalı', async () => {
     await assert.rejects(service.apply({token, organization: 'kurum-a'}))
     assert.deepEqual(ids(), ['kurum-a/eski'])
   }
+})
+
+test('IP-E08 İki kurumun aynı gün açılan kayıtları kendi sürelerinde silinir', async () => {
+  let time = now
+  const {events, service, ids} = trial({clock: () => time, approved: {'kurum-a': 7, 'kurum-b': 30}})
+  const apply = organization => service.apply({token: organization, organization})
+  for (const organization of ['kurum-a', 'kurum-b']) {
+    events.record({id: 'giris', organization, type: 'LOGIN', time})
+  }
+  time += 7 * DAY
+  assert.deepEqual((await apply('kurum-a')).removed, [])
+  time++
+  assert.deepEqual((await apply('kurum-a')).removed, ['giris'])
+  assert.deepEqual((await apply('kurum-b')).removed, [])
+  assert.deepEqual(ids(), ['kurum-b/giris'])
+  time += 23 * DAY
+  assert.deepEqual((await apply('kurum-b')).removed, ['giris'])
+  assert.deepEqual(ids(), [])
 })
