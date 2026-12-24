@@ -111,9 +111,6 @@ class LocalId131Keycloak {
     const nowSec = Math.floor(this.#clock.now / 1000)
     const amr = requiresOtp ? ['pwd', 'otp'] : ['pwd']
     const acr = requiresOtp ? '2' : '1'
-    const sessionToken = `kc-at-${user.id}-${this.#tokens.size + 1}`
-    this.#tokens.set(sessionToken, {subject: user.id, sessionId: `kc-sid-${user.id}`})
-
     const claims = {
       iss: this.issuer,
       sub: user.id,
@@ -129,6 +126,8 @@ class LocalId131Keycloak {
       realm_access: {roles: [...(user.roles ?? [])]},
       ...(user.attributes?.idp_tenant?.[0] ? {idp_tenant: user.attributes.idp_tenant[0]} : {}),
     }
+    const sessionToken = this.#jwt({...claims, jti: `kc-at-${user.id}-${this.#tokens.size + 1}`})
+    this.#tokens.set(sessionToken, {subject: user.id, sessionId: `kc-sid-${user.id}`})
     prompt.adapter.authenticated = true
     prompt.adapter.token = sessionToken
     prompt.adapter.tokenParsed = structuredClone(claims)
@@ -138,9 +137,15 @@ class LocalId131Keycloak {
 
   // Direct token helper for server-level negative tests (disabled users, forged tokens, org admins).
   issueTokenFor(subject) {
-    const token = `kc-direct-${subject}-${this.#tokens.size + 1}`
+    const token = this.#jwt({iss: this.issuer, sub: subject, amr: ['pwd'], jti: `kc-direct-${subject}-${this.#tokens.size + 1}`})
     this.#tokens.set(token, {subject, sessionId: `kc-sid-${subject}`})
     return token
+  }
+
+  // Keycloak access tokens are signed JWTs. The management server reads amr only after userinfo accepts one.
+  #jwt(claims) {
+    const part = value => Buffer.from(JSON.stringify(value)).toString('base64url')
+    return `${part({alg: 'RS256', typ: 'JWT'})}.${part(claims)}.imza-${this.#tokens.size + 1}`
   }
 
   #recordAdminEvent(resourceType, resourcePath, representation) {
@@ -224,13 +229,13 @@ class LocalId131Keycloak {
       })
     }
 
-    const mapperMatch = /^\/identity-providers\/instances\/([^/]+)\/mappers$/.exec(rest)
+    const mapperMatch = /^\/identity-provider\/instances\/([^/]+)\/mappers$/.exec(rest)
     if (mapperMatch && method === 'GET') {
       const alias = decodeURIComponent(mapperMatch[1])
       return Response.json(this.mappers.filter(item => item.identityProviderAlias === alias))
     }
 
-    const providerMatch = /^\/identity-providers\/instances\/([^/]+)$/.exec(rest)
+    const providerMatch = /^\/identity-provider\/instances\/([^/]+)$/.exec(rest)
     if (providerMatch) {
       const alias = decodeURIComponent(providerMatch[1])
       if (!this.providers.has(alias)) return new Response(null, {status: 404})
@@ -245,7 +250,7 @@ class LocalId131Keycloak {
         const updated = JSON.parse(init.body)
         this.providers.set(alias, structuredClone(updated))
         this.providerWrites.push(alias)
-        this.#recordAdminEvent('IDENTITY_PROVIDER', `identity-providers/instances/${alias}`, updated)
+        this.#recordAdminEvent('IDENTITY_PROVIDER', `identity-provider/instances/${alias}`, updated)
         return new Response(null, {status: 204})
       }
     }

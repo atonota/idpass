@@ -149,3 +149,28 @@ test('Grup ayarı yokken roles() doğrudan verilen rolleri korur', async () => {
     auth.close()
   }
 })
+
+test('IP-E02 Bir grubun üyeliği kaldırıldığında diğer grubun rolü korunur', async t => {
+  const subject = 'calisan'
+  const realm = new Id41Realm()
+  const directory = new Directory()
+  const groups = {okuyucular: ['okuma'], yazarlar: ['yazma', 'okuma']}
+  for (const [group, roles] of Object.entries(groups)) {
+    realm.groups.set(group, {members: new Set([subject]), roles})
+  }
+  directory.add('okuyucular', subject)
+  const groupRoles = new GroupRoles({groups, membership: directory})
+  const auth = new Idpass(realm.createAdapter(subject), {returnTo, groupRoles})
+  t.after(() => auth.close())
+  await auth.start()
+  await auth.login()
+  assert.deepEqual(await auth.roles(), ['okuma'])
+  directory.add('yazarlar', subject)
+  await auth.logout()
+  await auth.login()
+  assert.deepEqual([...await auth.roles()].sort(), ['okuma', 'yazma'])
+  directory.remove('yazarlar', subject)
+  await auth.logout()
+  await auth.login()
+  assert.deepEqual(await auth.roles(), ['okuma'])
+})

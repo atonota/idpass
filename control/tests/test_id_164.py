@@ -1,5 +1,6 @@
 """ID-164: the setup example holds the right client and return address, never a secret."""
 
+import json
 import pathlib
 import sys
 import unittest
@@ -163,6 +164,56 @@ class Id164Test(unittest.TestCase):
 
         with self.assertRaises(PermissionDenied):
             snippet(BODY, access=Broken())
+
+
+class FrappeSnippetTest(unittest.TestCase):
+    callback = "https://erp.ada.example/api/method/idpass_cloud.login.callback"
+    body = {**BODY, "language": "frappe"}
+
+    def test_ip_b32_copy_only_public_settings_with_no_user_bindings(self):
+        applications = Applications(redirect_uris=[PORTAL, self.callback], users={"someone": "user"})
+        realms = {"live": {"url": "https://issuer.example/auth/", "realm": "platform", "secret": SECRET}}
+        result = snippet({**self.body, "redirect_uri": self.callback}, applications, realms=realms)
+        self.assertEqual(json.loads(result["code"]), {"idpass": {
+            "issuer": "https://issuer.example/auth/realms/platform",
+            "client_id": CLIENT,
+            "redirect_uri": self.callback,
+            "users": {},
+        }})
+        self.assertNotIn(SECRET, json.dumps(result))
+        self.assertNotIn("sahip@ada.example", json.dumps(result))
+
+    def test_ip_b32_uses_the_saved_test_callback_and_test_issuer(self):
+        applications = Applications(environment="test", redirect_uris=[self.callback])
+        result = snippet({**self.body, "environment": "test"}, applications)
+        self.assertEqual(json.loads(result["code"])["idpass"]["issuer"],
+                         "https://id-test.idpass.example/realms/idpass-test")
+
+    def test_ip_b32_requires_a_registered_exact_frappe_callback(self):
+        for suffix in ("/", "?site=test", "#fragment", "?", "#", "%3F", "/other"):
+            with self.subTest(suffix=suffix), self.assertRaises(InvalidRequest):
+                snippet(self.body, Applications(redirect_uris=[self.callback + suffix]))
+        with self.assertRaises(InvalidRequest):
+            snippet(self.body, Applications(redirect_uris=[PORTAL]))
+        with self.assertRaises(InvalidRequest):
+            snippet({**self.body, "redirect_uri": self.callback}, Applications(redirect_uris=[PORTAL]))
+
+    def test_ip_b32_never_trusts_bindings_or_an_unreadable_application(self):
+        app = Applications(redirect_uris=[self.callback])
+        with self.assertRaises(PermissionDenied):
+            snippet(self.body, app, session=Session(STRANGER))
+        self.assertFalse(app.read)
+        with self.assertRaises(InvalidRequest):
+            snippet({**self.body, "users": {CLIENT: STRANGER}}, app)
+        with self.assertRaises(ReadFailed):
+            snippet(self.body, Applications(redirect_uris=[self.callback], public_client=0))
+
+    def test_ip_b32_rejects_an_ambiguous_issuer(self):
+        for url, realm in (("https://id.example?", "live"), ("https://id.example#", "live"),
+                           ("https://id.example", ".."), ("https://id.example", ".")):
+            with self.subTest(url=url, realm=realm), self.assertRaises(ReadFailed):
+                snippet(self.body, Applications(redirect_uris=[self.callback]),
+                        realms={"live": {"url": url, "realm": realm}})
 
 
 if __name__ == "__main__":

@@ -615,6 +615,25 @@ Dinleyici dört durumda kapanır:
 İstemci keycloak-js kitaplığının çözdüğü belirteçleri denetler. Belirteç bu kimlik alanından ve bu istemci için verilmiş olmalıdır. Süresi de geçmemiş olmalıdır. Başka uygulama için verilen yanıt oturum açmaz. Bu durumda istemci belirteçleri siler ve durumu `rejected` yapar.
 Görünüm yalnız `status` ve `authenticated` değerlerini alır. Kişiyi eşleştirmek için `auth.identity` değerini okuyun. Bu değer yalnız sağlayıcı adresini (`issuer`) ve kalıcı kullanıcı numarasını (`subject`) taşır. Uygulama yetkisini sunucuda ayrıca denetleyin.
 
+### Sunucuya korumalı istek
+
+Keycloak’ta uygulama için bir “Audience” eşlemesi ekleyin.
+Erişim jetonundaki `aud` listesine uygulamanın istemci kimliğini ekleyin.
+Sunucu hem hedefi hem isteği yapan istemciyi (`azp`) doğrular.
+
+Uygulama her korumalı istekte erişim jetonunu sunucuya gönderir. Jeton `Authorization: Bearer` başlığında gider. Örneğin keycloak-js jetonu `keycloak.token` alanında tutar. İstekten önce `auth.authorize()` çağırın. Bu çağrı jetonu Keycloak'ta yeniler.
+
+Sunucu jetonu `IdentityTokenVerifier` ile doğrular:
+
+```js
+const verifier = IdentityTokenVerifier.forClient(realm, 'idpass-local', {authServerUrl, library: jose})
+const {issuer, subject} = await verifier.verifyAccessToken(token)
+```
+
+Sunucu kişiyi `subject` değerinden tanır. Jeton başka bir istemci için verilmişse çağrı hata verir. Kimlik jetonu da hata verir. Süresi geçmiş ve sahte imzalı jeton da hata verir. Hata alan istekte sunucu 401 yanıtı versin.
+
+Bu denetim yalnız kişiler için açılan istemcide kullanılır. Örneğin `idpass-local` böyle bir istemcidir. Sunucu oturum listesini sormaz. Bu yüzden çıkıştan sonra da eski jeton süresi bitene kadar geçer. Keycloak bu süreyi varsayılan olarak 5 dakika tutar.
+
 Çıkış yalnız bu cihazın oturumunu kapatır. `auth.logout()` önce yerel oturumu geçersiz kılar. Sonra Keycloak çıkışını kayıtlı dönüş adresiyle tamamlar. Korunan sayfayı `new ProtectedPage(auth, yukle)` ile açın. Oturum kapanınca sayfa içeriği silinir. Eski oturumla gelen geç yanıt gösterilmez.
 
 ## Girişten sonra hedef ekrana dönüş
@@ -1222,6 +1241,32 @@ Yol verilmezse komut `keycloak.json` dosyasını yedek olarak kullanır.
 11. Komut en sonda açtığı sunucuyu ve ağı siler.
 
 Sonuçta yalnız realm adı, sunucu adı, sağlayıcı adları ve durumlar yazılır. Parola, çerez ve anahtar yazılmaz.
+
+### Şifreli yedeği geri yükleme
+
+Komut şifreli yedeği de açar. Yedek, Keycloak realm dışa aktarımının AES-256-GCM ile şifrelenmiş hâlidir.
+Şifreli yedeği `sealBackup` işlevi üretir. Anahtar 32 bayttır ve yedek dosyasına yazılmaz.
+Anahtar verirseniz komut yalnız şifreli yedeği kabul eder.
+Anahtar dosyasının yolunu `IDPASS_BACKUP_KEY_FILE` değişkenine verin.
+
+```sh
+IDPASS_BACKUP_KEY_FILE=deneme.key npm run trial:restore -- yedek.idpass
+```
+
+1. Anahtar yanlışsa ya da dosya bozulmuşsa sonuç `backup-unreadable` olur. Bu durumda sunucu açılmaz.
+2. Komut yedeği yalnız bellekte açar. Açık kopya yalnız deneme sunucusuna aktarılırken diskte kısa süre durur.
+3. Komut her kişinin geri gelip gelmediğini denetler. Hizmet hesapları bu denetime girmez.
+4. Kişinin grupları yedektekiyle aynı olmalıdır. Kişi fazladan bir grup kazanırsa sonuç `restore-incomplete` olur.
+5. Yedekte kapalı olan hesap sunucuda da kapalı kalmalıdır. Hesap açılırsa sonuç `restore-incomplete` olur.
+6. Komut kapalı hesaba yeni bir parola verir ve giriş dener. Giriş olursa sonuç `revoked-reopened` olur.
+7. Sonuç `members` alanında kişi sayısını yazar. `revoked` alanında denenen kapalı hesap sayısını yazar.
+8. Sonuç `durationMs` alanında geri yükleme süresini milisaniye olarak yazar.
+
+Giriş sunucusu hata verirse komut `revoked-unverified` sonucunu döndürür.
+Bu durumda hesap kontrolü başarısız sayılır.
+
+Kişiler sonuçta yedekteki sırasıyla anılır. Örneğin `users.5.enabled` yazılır. Kullanıcı adı yazılmaz.
+
 ## Kesintisiz sürüm geçişini sınama
 
 `upgrade.mjs` iki Keycloak sunucusunda tek tek sürüm geçişi yapar ve yeni girişlerin kesilmediğini sınar.
@@ -1241,6 +1286,38 @@ npm run trial:upgrade -- idpass-keycloak:26.8.1 idpass-keycloak:26.8.2 id-129-uy
 6. Komut en sonda yalnız kendi açtığı kapları ve iç ağı siler.
 
 Sonuçta yalnız sunucu adları, sürüm etiketleri ve giriş sayıları yazılır. Parola, doğrulama kodu, çerez, oturum anahtarı ve kullanıcı numarası yazılmaz.
+## Yeni kurulumu gerçek sunucularla sınama
+
+`install-trial.mjs` yeni bir kurulumu gerçek sunucularda dener.
+Deneme Frappe 16 ve idpass Keycloak sunucusunu kurar. Sunucular iç Docker ağında çalışır.
+Deneme canlı sunucuya bağlanmaz. Gerçek müşteri verisi kullanmaz.
+
+Önce Keycloak imajını bu depodaki `Dockerfile` ile kurun. Sonra denemeyi çalıştırın:
+
+```sh
+docker build -t idpass-keycloak:trial .
+node install-trial.mjs idpass-keycloak:trial
+```
+
+Bilgisayarda `frappe/erpnext:v16.55.0`, `mariadb:11.8`, `redis:7.4-alpine` ve `axllent/mailpit:v1.34.0` imajları bulunmalıdır.
+Komut Authlib 1.10.0 ve joserfc 1.8.0 paketlerini PyPI'dan indirir. Paket özeti uyuşmazsa deneme durur.
+
+1. Komut iç ağı, veritabanını, Redis'i, posta kutusunu, Frappe sitesini ve Keycloak'u açar.
+2. Komut yalnız bu deneme için bir sertifika üretir. İki sunucu HTTPS ile konuşur.
+3. Frappe sitesine `idpass_cloud` uygulaması ve `sdk/frappe/login.py` kurulur.
+4. Keycloak'ta Frappe için açık bir istemci açılır.
+5. Tek kullanımlık bir müşteri Frappe girişinden Keycloak kayıt formuna gider ve kayıt olur.
+6. Müşteri e-postadaki bağlantıyı açar. Sonra Keycloak formunda parolasını belirler.
+7. Frappe'de bağlı olmayan hesap reddedilir. Bu durumda oturum açılmaz.
+8. Komut müşteriyi Frappe kullanıcısına bağlar. Müşteri parola sorulmadan Frappe'ye oturumla döner.
+9. Komut en sonda açtığı kapları ve ağı siler.
+
+Rapor iki sunucunun sürümünü ve her adımın sonucunu yazar. Rapor her adımda beklenen ve gözlenen sonucu gösterir.
+Bir sunucu açılmazsa sonuç `GEÇMEDİ` olur. Komut bu durumda 1 koduyla çıkar.
+Raporda parola, doğrulama kodu, çerez ve kullanıcı numarası bulunmaz.
+
+Testte bu deneme yalnız `IDPASS_P279_SERVERS=1` değişkeniyle çalışır. Değişken yoksa test atlanır. Atlanan test geçmiş sayılmaz.
+
 ## Giriş süresinin ölçülmesi
 
 İstemci her girişin süresini ölçebilir. Süre girişin başlamasıyla uygulamaya dönüş arasındadır.

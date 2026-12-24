@@ -80,9 +80,9 @@ class LocalKeycloak {
       return user ? Response.json({id: user.id, attributes: structuredClone(user.attributes)}) : new Response(null, {status: 404})
     }
     if (rest.endsWith('/mappers')) {
-      return Response.json(this.mappers.filter(item => rest === '/identity-providers/instances/' + item.identityProviderAlias + '/mappers'))
+      return Response.json(this.mappers.filter(item => rest === '/identity-provider/instances/' + item.identityProviderAlias + '/mappers'))
     }
-    const provider = /^\/identity-providers\/instances\/([^/]+)$/.exec(rest)
+    const provider = /^\/identity-provider\/instances\/([^/]+)$/.exec(rest)
     if (provider) {
       const alias = decodeURIComponent(provider[1])
       if (!this.providers.has(alias)) return new Response(null, {status: 404})

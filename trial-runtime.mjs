@@ -33,16 +33,18 @@ export class DockerRuntime {
 
   // Internal networks cannot publish a port. Keep the network closed and carry
   // the local trial's HTTP stream over the same engine socket used for creation.
-  async forwardKeycloak(id, port) {
-    if (!/^[0-9a-f]{64}$/.test(id) || !Number.isInteger(port) || port < 1024 || port > 65535) {
+  // `target` is the port inside the container. Keycloak answers on 8080 unless a trial asks otherwise.
+  async forwardKeycloak(id, port, {target = 8080} = {}) {
+    const valid = value => Number.isInteger(value) && value >= 1024 && value <= 65535
+    if (!/^[0-9a-f]{64}$/.test(id) || !valid(port) || !valid(target)) {
       throw new Error('Geçersiz deneme bağlantısı')
     }
     const env = await this.#settings()
     const sockets = new Set()
     const server = createServer(socket => {
       sockets.add(socket)
-      // Only the immutable container ID is variable. No request data enters the command.
-      const relay = 'exec 3<>/dev/tcp/127.0.0.1/8080 || exit 1; cat <&3 & reader=$!; cat >&3; kill "$reader" 2>/dev/null || true'
+      // Only the container ID and the checked port number vary. No request data enters the command.
+      const relay = `exec 3<>/dev/tcp/127.0.0.1/${target} || exit 1; cat <&3 & reader=$!; cat >&3; kill "$reader" 2>/dev/null || true`
       const child = spawn('docker', ['exec', '-i', id, '/bin/bash', '-c', relay], {
         env, stdio: ['pipe', 'pipe', 'ignore'],
       })

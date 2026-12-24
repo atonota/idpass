@@ -1,9 +1,9 @@
-// Opens a payment page for a signed offer at a test payment provider.
+// Opens a payment page for a signed offer at a payment provider.
 // The server signs the offer with HMAC-SHA256. A changed amount breaks the signature, so the provider is never called.
 // The order id is claimed once in the database before the provider call, so one order opens one session.
 // The provider also gets an idempotency key from the order id. A retry after a failure returns the same session there.
 // Card data is never taken here. The provider's hosted page collects it.
-// Only a provider in test mode is accepted. A live payment is not started by this module.
+// A test provider is the default. A live provider runs only with liveApproved: true and StripeLiveCheckout.
 
 import {createHmac, randomUUID, timingSafeEqual} from 'node:crypto'
 
@@ -191,16 +191,17 @@ export class SqlCheckouts {
   }
 }
 
-// Stripe Checkout adapter that refuses live keys.
-// secretKey is read from the server's secret store and must start with sk_test_.
-export class StripeTestCheckout {
+// One Stripe Checkout call. keyPattern and sessionPattern keep one account mode end to end.
+class StripeCheckout {
   #secretKey
   #successUrl
   #cancelUrl
   #fetch
+  #sessionPattern
+  #livemode
 
-  constructor({secretKey, successUrl, cancelUrl, fetch: request = globalThis.fetch} = {}) {
-    if (typeof secretKey !== 'string' || !/^sk_test_[A-Za-z0-9]+$/.test(secretKey)) throw new TypeError('Yalnız test anahtarı kabul edilir')
+  constructor({secretKey, successUrl, cancelUrl, fetch: request = globalThis.fetch}, {keyPattern, keyMessage, sessionPattern, livemode}) {
+    if (typeof secretKey !== 'string' || !keyPattern.test(secretKey)) throw new TypeError(keyMessage)
     const success = httpsUrl(successUrl)
     const cancel = httpsUrl(cancelUrl)
     if (!success || !cancel) throw new TypeError('Geçersiz dönüş adresi')
@@ -209,10 +210,8 @@ export class StripeTestCheckout {
     this.#successUrl = success
     this.#cancelUrl = cancel
     this.#fetch = request
-  }
-
-  get mode() {
-    return 'test'
+    this.#sessionPattern = sessionPattern
+    this.#livemode = livemode
   }
 
   async createSession({orderId, plan, amount, currency, idempotencyKey} = {}) {
@@ -249,15 +248,42 @@ export class StripeTestCheckout {
     } catch {
       throw new Error(BAD_SESSION)
     }
-    if (typeof session?.id !== 'string' || !/^cs_test_[A-Za-z0-9_]+$/.test(session.id)) throw new Error(BAD_SESSION)
+    if (typeof session?.id !== 'string' || !this.#sessionPattern.test(session.id)) throw new Error(BAD_SESSION)
+    if (this.#livemode && session.livemode !== true) throw new Error(BAD_SESSION)
     const url = httpsUrl(session.url)
     if (!url || !url.startsWith('https://checkout.stripe.com/')) throw new Error(BAD_SESSION)
     return Object.freeze({id: session.id, url})
   }
 }
 
+// Stripe Checkout adapter that refuses live keys.
+// secretKey is read from the server's secret store and must start with sk_test_.
+export class StripeTestCheckout extends StripeCheckout {
+  constructor(options = {}) {
+    super(options, {keyPattern: /^sk_test_[A-Za-z0-9]+$/, keyMessage: 'Yalnız test anahtarı kabul edilir', sessionPattern: /^cs_test_[A-Za-z0-9_]+$/, livemode: false})
+  }
+
+  get mode() {
+    return 'test'
+  }
+}
+
+// Stripe Checkout adapter for the approved live account. It refuses test keys.
+// secretKey is read from the server's secret store and must start with sk_live_.
+// CheckoutSessions uses it only with liveApproved: true. The answer must be a live session.
+export class StripeLiveCheckout extends StripeCheckout {
+  constructor(options = {}) {
+    super(options, {keyPattern: /^sk_live_[A-Za-z0-9]+$/, keyMessage: 'Yalnız canlı anahtar kabul edilir', sessionPattern: /^cs_live_[A-Za-z0-9_]+$/, livemode: true})
+  }
+
+  get mode() {
+    return 'live'
+  }
+}
+
 // secret is the offer signing key from the server's secret store, at least 32 bytes.
-// provider is StripeTestCheckout in production: mode 'test' and createSession({orderId, plan, amount, currency, idempotencyKey}).
+// provider is StripeTestCheckout: mode 'test' and createSession({orderId, plan, amount, currency, idempotencyKey}).
+// liveApproved: true is the approved live setup. Then provider must be StripeLiveCheckout, and a test provider is refused.
 // store is SqlCheckouts in production: claim(row), save({orderId, leaseId, sessionId, url}) and release({orderId, leaseId}).
 // now() is the server clock in UTC epoch milliseconds.
 export class CheckoutSessions {
@@ -267,10 +293,15 @@ export class CheckoutSessions {
   #now
   #running = new Map()
 
-  constructor({secret, provider, store, now = () => Date.now()} = {}) {
+  constructor({secret, provider, store, now = () => Date.now(), liveApproved = false} = {}) {
     this.#secret = key(secret)
     if (!provider || typeof provider.createSession !== 'function') throw new TypeError('Geçersiz ödeme sağlayıcısı')
-    if (provider.mode !== 'test') throw new TypeError('Yalnız test ödeme sağlayıcısı kullanılabilir')
+    if (liveApproved === true) {
+      if (provider.mode === 'test') throw new TypeError('Test ve canlı ödeme ayarları karışık')
+      if (!(provider instanceof StripeLiveCheckout)) throw new TypeError('Geçersiz ödeme sağlayıcısı')
+    } else if (provider.mode !== 'test') {
+      throw new TypeError('Yalnız test ödeme sağlayıcısı kullanılabilir')
+    }
     if (!store || typeof store.claim !== 'function' || typeof store.save !== 'function' || typeof store.release !== 'function') {
       throw new TypeError('Geçersiz ödeme deposu')
     }

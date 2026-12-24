@@ -6,7 +6,8 @@ The caller names the organization and the application. Everything else, includin
 public client id, is made on the server. A public client has no secret, so no secret is
 ever created or returned.
 
-One organization cannot hold two applications with the same name. Different organizations
+One organization cannot hold two applications with the same name in one environment. The
+same name may exist once in "test" and once in "live" (ID-P225). Different organizations
 may use the same name. Their client ids still differ because the id is random.
 
 Standalone use: register_application() takes injected session, access, store and token.
@@ -15,6 +16,7 @@ Production use: the register() endpoint wires the real Frappe objects.
 
 from __future__ import annotations
 
+import http.client
 import re
 import secrets
 import unicodedata
@@ -31,9 +33,15 @@ else:
 ORGANIZATION_DOCTYPE = "Idpass Organization"
 MEMBER_DOCTYPE = "Idpass Organization Member"
 APPLICATION_DOCTYPE = "Idpass Application"
+REDIRECT_DOCTYPE = "Idpass Redirect URI"
 ADMIN_ROLE = "Admin"
+ENVIRONMENTS = ("test", "live")
 ALLOWED_FIELDS = frozenset({"organization", "application_name", "environment"})
+READ_FIELDS = frozenset({"client_id"})
+SWITCH_FIELDS = frozenset({"client_id", "environment", "redirect_uri"})
+DISABLE_FIELDS = frozenset({"client_id"})
 MAX_NAME_LENGTH = 140
+MAX_REDIRECTS = 50
 ORGANIZATION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,139}$")
 CLIENT_ID = re.compile(r"^idpass-[0-9a-f]{32}$")
 CLIENT_ID_ATTEMPTS = 5
@@ -60,6 +68,10 @@ class Conflict(ApplicationError):
 
 
 class SaveFailed(ApplicationError):
+    pass
+
+
+class ReadFailed(ApplicationError):
     pass
 
 
@@ -93,6 +105,33 @@ def _clean_organization(value: object) -> str:
     return value
 
 
+def _clean_client_id(value: object) -> str:
+    if not isinstance(value, str) or not CLIENT_ID.fullmatch(value):
+        raise InvalidRequest("Uygulama numarası geçersiz")
+    return value
+
+
+def _session_user(session) -> str:
+    try:
+        user = session.current_user()
+    except NotSignedIn:
+        raise
+    except BACKEND_ERRORS:
+        raise NotSignedIn("Oturum doğrulanamadı") from None
+    if not isinstance(user, str) or user.strip() in ("", "Guest"):
+        raise NotSignedIn("Oturum doğrulanamadı")
+    return user
+
+
+def _checked_redirect(value: object) -> str:
+    from .callbacks import InvalidRedirect, validate_redirect_uri
+
+    try:
+        return validate_redirect_uri(value)
+    except InvalidRedirect as error:
+        raise InvalidRequest(str(error)) from None
+
+
 def register_application(
     body: object, *, session, access, store, token=_default_token
 ) -> dict:
@@ -102,7 +141,7 @@ def register_application(
     access.has_write_permission(user, organization) -> bool
     access.is_admin_member(user, organization) -> bool
     store.lock_organization(organization) -> bool       False when it does not exist
-    store.has_application(organization, key) -> bool
+    store.has_application(organization, key, environment) -> bool
     store.client_id_taken(client_id) -> bool
     store.insert(organization=, application_name=, name_key=, client_id=) -> dict
     """
@@ -142,7 +181,7 @@ def register_application(
         raise denied
 
     try:
-        duplicate = store.has_application(organization, key)
+        duplicate = store.has_application(organization, key, environment)
     except BACKEND_ERRORS:
         raise SaveFailed("Uygulama kaydedilemedi") from None
     if duplicate is not False:
@@ -190,6 +229,293 @@ def register_application(
     }
 
 
+def get_application(body: object, *, session, access, store) -> dict:
+    """Read one application's saved environment and return addresses for its owner/admin."""
+    if not isinstance(body, Mapping):
+        raise InvalidRequest("İstek geçersiz")
+    if set(body) - READ_FIELDS:
+        raise InvalidRequest("İstekte izin verilmeyen alan var")
+    client_id = _clean_client_id(body.get("client_id"))
+    user = _session_user(session)
+
+    denied = PermissionDenied("Bu uygulama için yetkiniz yok")
+    try:
+        record = store.get_application(client_id)
+    except BACKEND_ERRORS:
+        raise denied from None
+    if not isinstance(record, Mapping):
+        raise denied
+    organization = record.get("organization")
+    if not isinstance(organization, str) or not ORGANIZATION_ID.fullmatch(organization):
+        raise denied
+    try:
+        read_check = getattr(access, "has_read_permission", access.has_write_permission)
+        allowed = (
+            read_check(user, organization) is True
+            and access.is_admin_member(user, organization) is True
+        )
+    except BACKEND_ERRORS:
+        raise denied from None
+    if not allowed:
+        raise denied
+
+    failed = ReadFailed("Uygulama okunamadı")
+    if (
+        record.get("client_id") != client_id
+        or record.get("public_client") not in (True, 1)
+        or record.get("environment") not in ENVIRONMENTS
+    ):
+        raise failed
+    try:
+        application_name = _clean_name(record.get("application_name"))
+    except InvalidRequest:
+        raise failed from None
+
+    try:
+        raw_redirects = store.list_redirects(client_id)
+    except BACKEND_ERRORS:
+        raise failed from None
+    if not isinstance(raw_redirects, (list, tuple)) or len(raw_redirects) > MAX_REDIRECTS:
+        raise failed
+    try:
+        redirects = [_checked_redirect(uri) for uri in raw_redirects]
+    except InvalidRequest:
+        raise failed from None
+
+    return {
+        "organization": organization,
+        "application_name": application_name,
+        "client_id": client_id,
+        "public_client": True,
+        "environment": record["environment"],
+        "redirect_uris": redirects,
+    }
+
+
+def set_application_environment(body: object, *, session, access, store) -> dict:
+    """Switch an application to live settings and preserve its HTTPS return addresses.
+
+    Only an administrator member with write permission on the application's organization
+    may switch its environment. System Manager is neither required nor sufficient.
+    Live applications are never moved back to the test environment (ID-146).
+    """
+    if not isinstance(body, Mapping):
+        raise InvalidRequest("İstek geçersiz")
+    if set(body) - SWITCH_FIELDS:
+        raise InvalidRequest("İstekte izin verilmeyen alan var")
+    client_id = _clean_client_id(body.get("client_id"))
+    target_env = body.get("environment")
+    if target_env not in ENVIRONMENTS:
+        raise InvalidRequest("Uygulama ortamı geçersiz")
+    redirect_uri = body.get("redirect_uri")
+    if redirect_uri is not None:
+        redirect_uri = _checked_redirect(redirect_uri)
+
+    user = _session_user(session)
+
+    denied = PermissionDenied("Bu uygulama için yetkiniz yok")
+    try:
+        initial = store.get_application(client_id)
+    except BACKEND_ERRORS:
+        raise denied from None
+    if not isinstance(initial, Mapping):
+        raise denied
+    organization = initial.get("organization")
+    if not isinstance(organization, str) or not ORGANIZATION_ID.fullmatch(organization):
+        raise denied
+
+    try:
+        exists = store.lock_organization(organization) is True
+        lock_app = getattr(store, "lock_application", None)
+        if lock_app is not None:
+            exists = exists and (lock_app(client_id) is True)
+        allowed = (
+            exists
+            and access.has_write_permission(user, organization) is True
+            and access.is_admin_member(user, organization) is True
+        )
+    except BACKEND_ERRORS:
+        raise denied from None
+    if not allowed:
+        raise denied
+
+    failed = SaveFailed("Uygulama güncellenemedi")
+    try:
+        record = store.get_application(client_id)
+    except BACKEND_ERRORS:
+        raise failed from None
+    if (
+        not isinstance(record, Mapping)
+        or record.get("client_id") != client_id
+        or record.get("organization") != organization
+        or record.get("public_client") not in (True, 1)
+        or record.get("environment") not in ENVIRONMENTS
+    ):
+        raise failed
+    try:
+        application_name = _clean_name(record.get("application_name"))
+    except InvalidRequest:
+        raise failed from None
+    current_env = record["environment"]
+    if current_env == "live" and target_env == "test":
+        raise InvalidRequest("Canlı uygulama deneme ortamına geçirilemez")
+
+    try:
+        raw_before = store.list_redirects(client_id)
+    except BACKEND_ERRORS:
+        raise failed from None
+    if not isinstance(raw_before, (list, tuple)) or len(raw_before) > MAX_REDIRECTS:
+        raise failed
+    try:
+        before_redirects = [_checked_redirect(uri) for uri in raw_before]
+    except InvalidRequest:
+        raise failed from None
+
+    need_add_uri = redirect_uri is not None and redirect_uri not in before_redirects
+    if need_add_uri and len(before_redirects) >= MAX_REDIRECTS:
+        raise InvalidRequest("Bir uygulamaya en fazla 50 dönüş adresi ekleyebilirsiniz.")
+    if target_env == "live" and not before_redirects and redirect_uri is None:
+        raise InvalidRequest("Canlı ortam için önce tam bir HTTPS dönüş adresi kaydedin")
+
+    key = name_key(application_name)
+    if current_env != target_env:
+        try:
+            duplicate = store.has_application(organization, key, target_env)
+        except BACKEND_ERRORS:
+            raise failed from None
+        if duplicate is not False:
+            raise Conflict("Bu kurumda aynı adla bir uygulama var")
+
+    try:
+        if need_add_uri:
+            store.add_redirect(client_id, redirect_uri)
+        if current_env != target_env:
+            store.set_environment(client_id, target_env)
+        after_record = store.get_application(client_id)
+        after_raw_redirects = store.list_redirects(client_id)
+    except BACKEND_ERRORS:
+        raise failed from None
+
+    if (
+        not isinstance(after_record, Mapping)
+        or after_record.get("client_id") != client_id
+        or after_record.get("organization") != organization
+        or after_record.get("application_name") != application_name
+        or after_record.get("public_client") not in (True, 1)
+        or after_record.get("environment") != target_env
+    ):
+        raise failed
+    if current_env != target_env and after_record.get("keycloak_id") not in (None, ""):
+        raise failed
+    if not isinstance(after_raw_redirects, (list, tuple)):
+        raise failed
+    try:
+        after_redirects = [_checked_redirect(uri) for uri in after_raw_redirects]
+    except InvalidRequest:
+        raise failed from None
+    if any(item not in after_redirects for item in before_redirects):
+        raise failed
+    if redirect_uri is not None and after_redirects.count(redirect_uri) != 1:
+        raise failed
+
+    return {
+        "organization": organization,
+        "application_name": application_name,
+        "client_id": client_id,
+        "public_client": True,
+        "environment": target_env,
+        "redirect_uris": after_redirects,
+    }
+
+
+def disable_application(body: object, *, session, access, store, keycloak=None) -> dict:
+    """ID-P280: close one application so its client gets no new session.
+
+    Only an administrator member with write permission on the application's organization may
+    close it. The Keycloak client is switched off first (enabled=false), then read back. Keycloak
+    must report the linked client as disabled before the Frappe record is marked disabled.
+    Resources verifying access tokens offline need their own revocation check.
+
+    store.mark_disabled(client_id) -> None
+    keycloak.find_clients(client_id) -> list[dict]
+    keycloak.update_client(keycloak_id, representation) -> None
+    """
+    from .client_sync import KeycloakClientAdmin, SyncFailed, _find_one
+
+    if not isinstance(body, Mapping):
+        raise InvalidRequest("İstek geçersiz")
+    if set(body) - DISABLE_FIELDS:
+        raise InvalidRequest("İstekte izin verilmeyen alan var")
+    client_id = _clean_client_id(body.get("client_id"))
+    user = _session_user(session)
+
+    denied = PermissionDenied("Bu uygulama için yetkiniz yok")
+    try:
+        initial = store.get_application(client_id)
+    except BACKEND_ERRORS:
+        raise denied from None
+    if not isinstance(initial, Mapping):
+        raise denied
+    organization = initial.get("organization")
+    if not isinstance(organization, str) or not ORGANIZATION_ID.fullmatch(organization):
+        raise denied
+    try:
+        allowed = (
+            store.lock_organization(organization) is True
+            and store.lock_application(client_id) is True
+            and access.has_write_permission(user, organization) is True
+            and access.is_admin_member(user, organization) is True
+        )
+    except BACKEND_ERRORS:
+        raise denied from None
+    if not allowed:
+        raise denied
+
+    failed = SaveFailed("Uygulama kapatılamadı. Yeniden deneyebilirsiniz.")
+    try:
+        record = store.get_application(client_id)
+    except BACKEND_ERRORS:
+        raise failed from None
+    if (
+        not isinstance(record, Mapping)
+        or record.get("client_id") != client_id
+        or record.get("organization") != organization
+        or record.get("environment") not in ENVIRONMENTS
+    ):
+        raise failed
+    expected_id = record.get("keycloak_id") or None
+
+    try:
+        if keycloak is None:
+            keycloak = KeycloakClientAdmin.from_frappe(record["environment"])
+        found = _find_one(keycloak, client_id)
+        # An identical client name alone does not prove ownership in this realm.
+        if (found["id"] if found is not None else None) != expected_id:
+            raise failed
+        if found is not None:
+            if found.get("enabled") is not False:
+                keycloak.update_client(found["id"], {**found, "enabled": False})
+            after = _find_one(keycloak, client_id)
+            if after is None or after["id"] != found["id"] or after.get("enabled") is not False:
+                raise failed
+        store.mark_disabled(client_id)
+        final = store.get_application(client_id)
+    except SaveFailed:
+        raise
+    except (SyncFailed, *BACKEND_ERRORS, http.client.HTTPException):
+        # Timeouts and every other Keycloak or store error mean "not closed".
+        raise failed from None
+    if not isinstance(final, Mapping) or final.get("disabled") not in (True, 1):
+        raise failed
+
+    return {
+        "organization": organization,
+        "client_id": client_id,
+        "environment": record["environment"],
+        "disabled": True,
+    }
+
+
 def _require_frappe(module):
     module = module if module is not None else _frappe
     if module is None:
@@ -212,6 +538,13 @@ class FrappeOrganizationAccess:
     def __init__(self, frappe_module=None):
         self._frappe = _require_frappe(frappe_module)
 
+    def has_read_permission(self, user: str, organization: str) -> bool:
+        return bool(
+            self._frappe.has_permission(
+                ORGANIZATION_DOCTYPE, ptype="read", doc=organization, user=user
+            )
+        )
+
     def has_write_permission(self, user: str, organization: str) -> bool:
         return bool(
             self._frappe.has_permission(
@@ -232,6 +565,11 @@ class FrappeApplicationStore:
     def __init__(self, frappe_module=None):
         self._frappe = _require_frappe(frappe_module)
 
+    def _application_name(self, client_id: str, for_update: bool = False):
+        return self._frappe.db.get_value(
+            APPLICATION_DOCTYPE, {"client_id": client_id}, "name", for_update=for_update
+        )
+
     def lock_organization(self, organization: str) -> bool:
         # SELECT ... FOR UPDATE inside the request transaction.
         found = self._frappe.db.get_value(
@@ -239,10 +577,14 @@ class FrappeApplicationStore:
         )
         return found == organization
 
-    def has_application(self, organization: str, key: str) -> bool:
+    def lock_application(self, client_id: str) -> bool:
+        return bool(self._application_name(client_id, for_update=True))
+
+    def has_application(self, organization: str, key: str, environment: str) -> bool:
         return bool(
             self._frappe.db.exists(
-                APPLICATION_DOCTYPE, {"organization": organization, "name_key": key}
+                APPLICATION_DOCTYPE,
+                {"organization": organization, "name_key": key, "environment": environment},
             )
         )
 
@@ -250,6 +592,70 @@ class FrappeApplicationStore:
         return bool(
             self._frappe.db.exists(APPLICATION_DOCTYPE, {"client_id": client_id})
         )
+
+    def get_application(self, client_id: str) -> dict | None:
+        row = self._frappe.db.get_value(
+            APPLICATION_DOCTYPE,
+            {"client_id": client_id},
+            [
+                "organization",
+                "application_name",
+                "name_key",
+                "client_id",
+                "public_client",
+                "environment",
+                "keycloak_id",
+                "disabled",
+            ],
+            as_dict=True,
+        )
+        return dict(row) if row else None
+
+    def list_redirects(self, client_id: str) -> list:
+        name = self._application_name(client_id)
+        if not name:
+            raise LookupError("application")
+        return list(
+            self._frappe.get_all(
+                REDIRECT_DOCTYPE,
+                filters={"application": name},
+                pluck="redirect_uri",
+                order_by="creation asc",
+            )
+        )
+
+    def add_redirect(self, client_id: str, uri: str) -> None:
+        name = self._application_name(client_id)
+        if not name:
+            raise LookupError("application")
+        doc = self._frappe.get_doc(
+            {
+                "doctype": REDIRECT_DOCTYPE,
+                "application": name,
+                "redirect_uri": uri,
+            }
+        )
+        from .records import insert_record
+
+        insert_record(doc)
+
+    def set_environment(self, client_id: str, environment: str) -> None:
+        name = self._application_name(client_id, for_update=True)
+        if not name:
+            raise LookupError("application")
+        doc = self._frappe.get_doc(APPLICATION_DOCTYPE, name)
+        doc.set("environment", environment)
+        from .records import save_record
+
+        save_record(doc)
+        # keycloak_id is read_only and belongs to one realm; reset it for the live realm sync.
+        self._frappe.db.set_value(APPLICATION_DOCTYPE, name, "keycloak_id", None)
+
+    def mark_disabled(self, client_id: str) -> None:
+        name = self._application_name(client_id, for_update=True)
+        if not name:
+            raise LookupError("application")
+        self._frappe.db.set_value(APPLICATION_DOCTYPE, name, "disabled", 1)
 
     def insert(
         self, *, organization: str, application_name: str, name_key: str, client_id: str, environment: str
@@ -275,6 +681,12 @@ class FrappeApplicationStore:
         }
 
 
+def _get_endpoint(fn):
+    if _frappe is None:
+        return fn
+    return _frappe.whitelist(methods=["GET"])(fn)
+
+
 def _post_endpoint(fn):
     if _frappe is None:
         return fn
@@ -285,6 +697,7 @@ def _post_endpoint(fn):
 def register(**body):
     """Frappe endpoint: idpass_cloud.applications.register"""
     body.pop("cmd", None)
+    f = _require_frappe(None)
     try:
         return register_application(
             body,
@@ -293,8 +706,65 @@ def register(**body):
             store=FrappeApplicationStore(),
         )
     except (NotSignedIn, PermissionDenied) as error:
-        _require_frappe(None).throw(str(error), _frappe.PermissionError)
+        f.throw(str(error), f.PermissionError)
     except Conflict as error:
-        _require_frappe(None).throw(str(error), _frappe.DuplicateEntryError)
+        f.throw(str(error), f.DuplicateEntryError)
     except ApplicationError as error:
-        _require_frappe(None).throw(str(error), _frappe.ValidationError)
+        f.throw(str(error), f.ValidationError)
+
+
+@_get_endpoint
+def application(**body):
+    """Frappe endpoint: idpass_cloud.applications.application"""
+    body.pop("cmd", None)
+    f = _require_frappe(None)
+    try:
+        return get_application(
+            body,
+            session=FrappeSessionUser(),
+            access=FrappeOrganizationAccess(),
+            store=FrappeApplicationStore(),
+        )
+    except (NotSignedIn, PermissionDenied) as error:
+        f.throw(str(error), f.PermissionError)
+    except ApplicationError as error:
+        f.throw(str(error), f.ValidationError)
+
+
+@_post_endpoint
+def set_environment(**body):
+    """Frappe endpoint: idpass_cloud.applications.set_environment"""
+    body.pop("cmd", None)
+    f = _require_frappe(None)
+    try:
+        return set_application_environment(
+            body,
+            session=FrappeSessionUser(),
+            access=FrappeOrganizationAccess(),
+            store=FrappeApplicationStore(),
+        )
+    except (NotSignedIn, PermissionDenied) as error:
+        f.throw(str(error), f.PermissionError)
+    except Conflict as error:
+        f.throw(str(error), f.DuplicateEntryError)
+    except ApplicationError as error:
+        f.throw(str(error), f.ValidationError)
+
+
+@_post_endpoint
+def disable(**body):
+    """Frappe endpoint: idpass_cloud.applications.disable"""
+    body.pop("cmd", None)
+    f = _require_frappe(None)
+    try:
+        return disable_application(
+            body,
+            session=FrappeSessionUser(),
+            access=FrappeOrganizationAccess(),
+            store=FrappeApplicationStore(),
+        )
+    except (NotSignedIn, PermissionDenied) as error:
+        f.throw(str(error), f.PermissionError)
+    except ApplicationError as error:
+        # Raising rolls the request transaction back, so the record stays open.
+        f.throw(str(error), f.ValidationError)

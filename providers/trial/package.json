@@ -1,0 +1,14 @@
+{
+  "name": "idpass-social-trial",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test trial.test.mjs"
+  },
+  "dependencies": {
+    "openid-client": "6.9.1"
+  },
+  "devDependencies": {
+    "jose": "6.3.1"
+  }
+}

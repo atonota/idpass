@@ -10,6 +10,9 @@ The client is always public (no secret) and only the authorization code flow wit
 stays on. Implicit flow, password grant, service accounts and device grant are switched off.
 Return addresses come only from the saved and checked Frappe list, never from the request.
 
+The admin token asks for Keycloak's built-in "kc-admin-api" scope. Keycloak 26.8 answers 401 to
+admin calls without it. The operator links that scope to the panel's admin client.
+
 Success is reported only after Keycloak was read back and matches. Any error or timeout from
 Keycloak leaves the Frappe record unmarked, so the panel shows no success and the user can retry.
 
@@ -45,6 +48,7 @@ KEYCLOAK_ID = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 REALM = re.compile(r"^[A-Za-z0-9._-]{1,255}$")
 MAX_NAME_LENGTH = 140
 MAX_REDIRECTS = 50
+ADMIN_API_SCOPE = "kc-admin-api"
 
 # Flags that must have exactly these values on the Keycloak client.
 REQUIRED_FLAGS = {
@@ -174,6 +178,9 @@ def _clean_record(record: object, client_id: str, validate_redirect_uri) -> tupl
     if record.get("public_client") not in (True, 1):
         # A record that is not public is never pushed as a public client.
         raise SyncFailed(SYNC_FAILED)
+    if record.get("disabled") in (True, 1):
+        # ID-P280: a closed application is never switched back on by a sync.
+        raise SyncFailed("Bu uygulama kapatıldı")
     name = record.get("application_name")
     if not isinstance(name, str) or not name.strip() or len(name) > MAX_NAME_LENGTH:
         raise SyncFailed(SYNC_FAILED)
@@ -297,6 +304,8 @@ class KeycloakClientAdmin:
             "grant_type": "client_credentials",
             "client_id": self._admin_client_id,
             "client_secret": self._admin_secret,
+            # Keycloak 26.8 refuses admin calls (401) unless the token carries this scope.
+            "scope": ADMIN_API_SCOPE,
         }).encode()
         url = f"{self._base}/realms/{urllib.parse.quote(self._realm, safe='')}/protocol/openid-connect/token"
         request = urllib.request.Request(url, data=form, method="POST",
@@ -428,7 +437,7 @@ class FrappeSyncStore:
     def get_application(self, client_id: str) -> dict:
         name = self._name(client_id)
         row = self._frappe.db.get_value(
-            APPLICATION_DOCTYPE, name, ["client_id", "application_name", "public_client", "environment", "keycloak_id"], as_dict=True
+            APPLICATION_DOCTYPE, name, ["client_id", "application_name", "public_client", "environment", "keycloak_id", "disabled"], as_dict=True
         )
         redirects = self._frappe.get_all(REDIRECT_DOCTYPE, filters={"application": name}, pluck="redirect_uri")
         return {
@@ -437,6 +446,7 @@ class FrappeSyncStore:
             "public_client": row.get("public_client"),
             "environment": row.get("environment"),
             "keycloak_id": row.get("keycloak_id"),
+            "disabled": row.get("disabled"),
             "redirect_uris": list(redirects),
         }
 

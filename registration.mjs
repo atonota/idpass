@@ -62,7 +62,37 @@ export function connect(definition, Keycloak, options = {}) {
   if (typeof Keycloak !== 'function') throw new TypeError('Keycloak bağdaştırıcısı zorunlu')
   const registration = new AppRegistration(definition)
   const adapter = new Keycloak(registration.adapterConfig)
-  return new Idpass(adapter, {...options, returnTo: registration.config.redirectUri})
+  const auth = new Idpass(adapter, {...options, returnTo: registration.config.redirectUri})
+  const page = globalThis.window
+  if (page?.addEventListener && typeof adapter.login === 'function') {
+    const login = adapter.login.bind(adapter)
+    adapter.login = async (...args) => {
+      if (auth.state.status !== 'login') return login(...args)
+      // Back can revive the original document with the redirect promise still pending.
+      // Send that attempt through the same cancellation path as the provider.
+      let onShow
+      const back = new Promise((_, reject) => {
+        onShow = event => {
+          if (event.persisted) reject({error: 'access_denied'})
+        }
+      })
+      page.addEventListener('pageshow', onShow)
+      // A timeout or close can end the client operation before the adapter settles.
+      const stop = auth.subscribe(state => {
+        if (state.status !== 'login') cleanup()
+      })
+      function cleanup() {
+        page.removeEventListener('pageshow', onShow)
+        stop()
+      }
+      try {
+        return await Promise.race([login(...args), back])
+      } finally {
+        cleanup()
+      }
+    }
+  }
+  return auth
 }
 
 // Public browser apps only. Pin issuer in the app's deployment configuration.

@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
@@ -32,4 +33,14 @@ precondition(late.accept(state: "s", identity: identity(), now: now.addingTimeIn
   } finally {
     rmSync(dir, {recursive: true, force: true})
   }
+})
+
+test('ID-194: Swift paketi giriş bileşenini AppAuth ile sunar', () => {
+  const manifest = JSON.parse(execFileSync('swift', ['package', '--package-path', 'sdk/swift', 'dump-package'],
+    {encoding: 'utf8'}))
+  const library = manifest.products.find(product => product.name === 'Idpass')
+  const target = manifest.targets.find(target => target.name === 'Idpass')
+  assert.ok(library?.targets.includes('Idpass'))
+  assert.ok(target?.sources.includes('login.swift'))
+  assert.ok(target.dependencies.some(({product}) => product?.[0] === 'AppAuth' && product[1] === 'AppAuth-iOS'))
 })

@@ -326,7 +326,7 @@
       "alias": "UPDATE_EMAIL",
       "name": "Update Email",
       "providerId": "UPDATE_EMAIL",
-      "enabled": false,
+      "enabled": true,
       "defaultAction": false,
       "priority": 70
     },
@@ -412,6 +412,16 @@
         "idpass.brand": "idpass"
       },
       "protocolMappers": [
+        {
+          "name": "idpass-local-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "idpass-local",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        },
         {
           "name": "amr",
           "protocol": "openid-connect",
@@ -739,6 +749,30 @@
       ]
     },
     {
+      "alias": "idpass twitter first broker login",
+      "description": "X often shares no email. Keycloak asks only for a missing address. trustEmail is false, so the address is verified separately. A same-email account is never linked automatically.",
+      "providerId": "basic-flow",
+      "topLevel": true,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "idp-review-profile",
+          "authenticatorConfig": "idpass review missing profile",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "idp-create-user-if-unique",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "userSetupAllowed": false
+        }
+      ]
+    },
+    {
       "alias": "idpass browser",
       "description": "Normal kullanıcı varsayılan girişi kullanır. Yönetici her girişte ikinci adımı geçer. İkinci adımda kurtarma kodu da kabul edilir.",
       "providerId": "basic-flow",
@@ -936,6 +970,12 @@
   ],
   "authenticatorConfig": [
     {
+      "alias": "idpass review missing profile",
+      "config": {
+        "update.profile.on.first.login": "missing"
+      }
+    },
+    {
       "alias": "idpass admin role",
       "config": {
         "condUserRole": "idpass-admin",
@@ -1058,6 +1098,56 @@
         "syncMode": "IMPORT",
         "defaultScope": "name%20email",
         "tokenExchangeAccountLinkingEnabled": "false"
+      }
+    },
+    {
+      "alias": "facebook",
+      "displayName": "Facebook",
+      "providerId": "facebook",
+      "enabled": "${IDPASS_FACEBOOK_ENABLED:false}",
+      "trustEmail": false,
+      "storeToken": false,
+      "linkOnly": false,
+      "hideOnLogin": false,
+      "firstBrokerLoginFlowAlias": "idpass first broker login",
+      "config": {
+        "clientId": "${IDPASS_FACEBOOK_CLIENT_ID}",
+        "clientSecret": "${vault.idpass_facebook_client_secret}",
+        "syncMode": "IMPORT",
+        "defaultScope": "email public_profile"
+      }
+    },
+    {
+      "alias": "linkedin",
+      "displayName": "LinkedIn",
+      "providerId": "linkedin-openid-connect",
+      "enabled": "${IDPASS_LINKEDIN_ENABLED:false}",
+      "trustEmail": false,
+      "storeToken": false,
+      "linkOnly": false,
+      "hideOnLogin": false,
+      "firstBrokerLoginFlowAlias": "idpass first broker login",
+      "config": {
+        "clientId": "${IDPASS_LINKEDIN_CLIENT_ID}",
+        "clientSecret": "${vault.idpass_linkedin_client_secret}",
+        "syncMode": "IMPORT",
+        "defaultScope": "openid profile email"
+      }
+    },
+    {
+      "alias": "twitter",
+      "displayName": "X (Twitter)",
+      "providerId": "twitter",
+      "enabled": "${IDPASS_TWITTER_ENABLED:false}",
+      "trustEmail": false,
+      "storeToken": false,
+      "linkOnly": false,
+      "hideOnLogin": false,
+      "firstBrokerLoginFlowAlias": "idpass twitter first broker login",
+      "config": {
+        "clientId": "${IDPASS_TWITTER_CLIENT_ID}",
+        "clientSecret": "${vault.idpass_twitter_client_secret}",
+        "syncMode": "IMPORT"
       }
     },
     {

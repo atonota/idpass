@@ -35,7 +35,8 @@ else:
 APPLICATION_DOCTYPE = "Idpass Application"
 REDIRECT_DOCTYPE = "Idpass Redirect URI"
 ENVIRONMENTS = ("test", "live")
-LANGUAGES = ("javascript",)
+LANGUAGES = ("javascript", "frappe")
+FRAPPE_CALLBACK = "/api/method/idpass_cloud.login.callback"
 ALLOWED_FIELDS = frozenset({"client_id", "environment", "language", "redirect_uri"})
 CLIENT_ID = re.compile(r"^idpass-[0-9a-f]{32}$")
 REALM_NAME = re.compile(r"^[A-Za-z0-9._-]{1,255}$")
@@ -119,6 +120,21 @@ def _javascript(url: str, realm: str, client_id: str, redirect_uri: str) -> str:
         "});",
         "",
     ])
+
+
+def _frappe_settings(url: str, realm: str, client_id: str, redirect_uri: str) -> str:
+    """Generate site_config.json fields for sdk/frappe/login.py. Bind users only on the server."""
+    callback = urllib.parse.urlsplit(redirect_uri)
+    if redirect_uri != f"https://{callback.netloc}{FRAPPE_CALLBACK}":
+        raise InvalidRequest("Frappe için kayıtlı giriş dönüş adresini seçin")
+    if "?" in url or "#" in url or realm in (".", "..") or not url.startswith("https://"):
+        raise ReadFailed("Bağlantı ayarları okunamadı")
+    return json.dumps({"idpass": {
+        "issuer": f"{url}/realms/{realm}",
+        "client_id": client_id,
+        "redirect_uri": redirect_uri,
+        "users": {},
+    }}, indent=2)
 
 
 def _clean_realm(item: object) -> tuple[str, str]:
@@ -206,6 +222,7 @@ def setup_snippet(body: object, *, session, access, applications, realms) -> dic
     if not isinstance(realms, Mapping):
         raise ReadFailed("Bağlantı ayarları okunamadı")
     url, realm = _clean_realm(realms.get(environment))
+    render = _frappe_settings if language == "frappe" else _javascript
 
     return {
         "client_id": client_id,
@@ -214,7 +231,7 @@ def setup_snippet(body: object, *, session, access, applications, realms) -> dic
         "url": url,
         "realm": realm,
         "redirect_uri": redirect_uri,
-        "code": _javascript(url, realm, client_id, redirect_uri),
+        "code": render(url, realm, client_id, redirect_uri),
     }
 
 

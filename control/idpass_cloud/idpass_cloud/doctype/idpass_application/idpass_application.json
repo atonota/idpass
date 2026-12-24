@@ -11,7 +11,8 @@
   "client_id",
   "public_client",
   "environment",
-  "keycloak_id"
+  "keycloak_id",
+  "disabled"
  ],
  "fields": [
   {
@@ -60,6 +61,13 @@
    "label": "Keycloak ID",
    "fieldtype": "Data",
    "read_only": 1
+  },
+  {
+   "fieldname": "disabled",
+   "label": "Disabled",
+   "fieldtype": "Check",
+   "default": "0",
+   "read_only": 1
   }
  ],
  "permissions": [
@@ -69,6 +77,10 @@
    "read": 1,
    "write": 1,
    "if_owner": 1
+  },
+  {
+   "role": "System Manager",
+   "read": 1
   }
  ]
 }

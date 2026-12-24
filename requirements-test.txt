@@ -1,0 +1,5 @@
+-r sdk/django/tests/requirements.txt
+-r sdk/flask/tests/requirements.txt
+fastapi==0.168.4
+httpx==0.29.0
+itsdangerous==2.2.0

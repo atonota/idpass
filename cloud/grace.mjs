@@ -93,7 +93,8 @@ export class OverageGrace {
     const base = {customer: name, firstOverageAt, graceEndsAt}
 
     if (now < graceEndsAt) return Object.freeze({status: 'grace', ...base, chargeCents: 0, approvalRequired: false})
-    if (approvedAt === null || approvedAt > now) return Object.freeze({status: 'approval-required', ...base, chargeCents: 0, approvalRequired: true})
+    // An approval older than the first overage was not given for this overage. It allows no charge.
+    if (approvedAt === null || approvedAt < firstOverageAt || approvedAt > now) return Object.freeze({status: 'approval-required', ...base, chargeCents: 0, approvalRequired: true})
     return Object.freeze({status: 'billable', ...base, chargeCents: overageCents, approvalRequired: false})
   }
 }
