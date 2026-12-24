@@ -1,0 +1,52 @@
+{
+ "doctype": "DocType",
+ "module": "Idpass Cloud",
+ "name": "Idpass Directory Connection",
+ "engine": "InnoDB",
+ "autoname": "field:directory_alias",
+ "field_order": [
+  "directory_alias",
+  "organization",
+  "verified",
+  "enabled"
+ ],
+ "fields": [
+  {
+   "fieldname": "directory_alias",
+   "fieldtype": "Data",
+   "label": "Directory alias",
+   "reqd": 1,
+   "unique": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "organization",
+   "fieldtype": "Link",
+   "options": "Idpass Organization",
+   "label": "Organization",
+   "reqd": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "verified",
+   "fieldtype": "Check",
+   "label": "Verified",
+   "default": "0"
+  },
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled",
+   "default": "0",
+   "read_only": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "create": 1,
+   "read": 1,
+   "write": 1
+  }
+ ]
+}
