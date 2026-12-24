@@ -55,6 +55,17 @@ Bir önceki özel pencereyi kapatın. Deneme on dakika sonra durur.
   İkinci cihaz bağlantısı için izinli Android test telefonunu bağlayın.
   Yalnız deneme sırasında `adb reverse tcp:49360 tcp:49360` kullanın.
   İş bitince `adb reverse --remove tcp:49360` çalıştırın.
+- **IP-B50, iki ayrı bilgisayar.** Her bilgisayar kendi denemesini çalıştırır.
+  Araç yine yalnız o bilgisayardan gelen istekleri kabul eder.
+  1. İlk bilgisayarda `node trial.mjs google "$ISSUER" "$CLIENT" ilk` çalıştırın.
+  2. Google ile girin. Terminal bir eşleşme kodu gösterir.
+  3. İkinci bilgisayarda `node trial.mjs google "$ISSUER" "$CLIENT" ikinci` çalıştırın.
+  4. Araç kodu sorunca eşleşme kodunu elle yazın.
+  5. Aynı Google hesabıyla girin. Sonra Google ekranından iptal edin.
+
+  Eşleşme kodu on dakika geçerlidir. Kodu bir yere kaydetmeyin.
+  Kod kullanıcı kimliğini taşımaz. Araç yalnız iki girişi karşılaştırır.
+  Başka kişi girerse araç “Dönüş doğrulanamadı.” yazar ve durur.
 - **IP-B51.** Facebook ile doğrulanmış bir hesap kullanın.
   İlk hesabın bağlı kimliklerini ve oturumlarını panelden inceleyin.
   İkinci kimlik ayrı ve deneme için yetkili olmalı.
