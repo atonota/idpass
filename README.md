@@ -615,6 +615,21 @@ Dinleyici dört durumda kapanır:
 İstemci keycloak-js kitaplığının çözdüğü belirteçleri denetler. Belirteç bu kimlik alanından ve bu istemci için verilmiş olmalıdır. Süresi de geçmemiş olmalıdır. Başka uygulama için verilen yanıt oturum açmaz. Bu durumda istemci belirteçleri siler ve durumu `rejected` yapar.
 Görünüm yalnız `status` ve `authenticated` değerlerini alır. Kişiyi eşleştirmek için `auth.identity` değerini okuyun. Bu değer yalnız sağlayıcı adresini (`issuer`) ve kalıcı kullanıcı numarasını (`subject`) taşır. Uygulama yetkisini sunucuda ayrıca denetleyin.
 
+### Sunucuya korumalı istek
+
+Uygulama her korumalı istekte erişim jetonunu sunucuya gönderir. Jeton `Authorization: Bearer` başlığında gider. Örneğin keycloak-js jetonu `keycloak.token` alanında tutar. İstekten önce `auth.authorize()` çağırın. Bu çağrı jetonu Keycloak'ta yeniler.
+
+Sunucu jetonu `IdentityTokenVerifier` ile doğrular:
+
+```js
+const verifier = IdentityTokenVerifier.forClient(realm, 'idpass-local', {authServerUrl, library: jose})
+const {issuer, subject} = await verifier.verifyAccessToken(token)
+```
+
+Sunucu kişiyi `subject` değerinden tanır. Jeton başka bir istemci için verilmişse çağrı hata verir. Kimlik jetonu da hata verir. Süresi geçmiş ve sahte imzalı jeton da hata verir. Hata alan istekte sunucu 401 yanıtı versin.
+
+Bu denetim yalnız kişiler için açılan istemcide kullanılır. Örneğin `idpass-local` böyle bir istemcidir. Sunucu oturum listesini sormaz. Bu yüzden çıkıştan sonra da eski jeton süresi bitene kadar geçer. Keycloak bu süreyi varsayılan olarak 5 dakika tutar.
+
 Çıkış yalnız bu cihazın oturumunu kapatır. `auth.logout()` önce yerel oturumu geçersiz kılar. Sonra Keycloak çıkışını kayıtlı dönüş adresiyle tamamlar. Korunan sayfayı `new ProtectedPage(auth, yukle)` ile açın. Oturum kapanınca sayfa içeriği silinir. Eski oturumla gelen geç yanıt gösterilmez.
 
 ## Girişten sonra hedef ekrana dönüş
