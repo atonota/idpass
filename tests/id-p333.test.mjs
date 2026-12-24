@@ -6,6 +6,8 @@
 // CI has no Docker, so small local HTTP servers stand in for two Keycloak 26 nodes.
 // A real Keycloak container restore and rollback are not verified by this test.
 import assert from 'node:assert/strict'
+import {spawnSync} from 'node:child_process'
+import {fileURLToPath} from 'node:url'
 import {createHash, randomBytes, randomUUID} from 'node:crypto'
 import {createServer} from 'node:http'
 import test from 'node:test'
@@ -233,4 +235,78 @@ test('id-p333.test.mjs#iki: geri dönüş süre sınırını aşarsa büyüme s�
   } finally {
     await space.close()
   }
+})
+
+test('Yük sınırı verilmeden ölçüm yapılır, başarısız giriş varken yayın onaylanmaz', async t => {
+  const space = await recoverySpace('id-p333-olcum', 18539)
+  t.after(space.close)
+  const {credentials, user} = space.accounts[0]
+  t.mock.method(HeadlessUpgradeClient.prototype, 'signIn', async (_, options) =>
+    options ? {ok: true, subject: user.id} : {ok: false})
+  const trial = new RollingUpgradeTrial(space.cluster, {servers: space.servers, probe: {measure: async () => ({ok: true})}})
+  const result = await trial.rollback(credentials, {previous: PREVIOUS, load: 1})
+  assert.ok(result.load.failed > 0)
+  assert.equal(result.ok, true)
+  assert.equal(result.releaseApproved, false)
+  assert.equal(result.withinLimits, undefined)
+})
+
+test('Yükte farklı kimlikle açılan oturum hata payı içinde bile yayını durdurur', async t => {
+  const space = await recoverySpace('id-p333-farkli', 18540)
+  t.after(space.close)
+  const {credentials, user} = space.accounts[0]
+  let changed = false
+  t.mock.method(HeadlessUpgradeClient.prototype, 'signIn', async (_, options) => {
+    if (!options && !changed) {
+      changed = true
+      return {ok: true, subject: space.accounts[1].user.id}
+    }
+    return {ok: true, subject: user.id}
+  })
+  const result = await space.trial.rollback(credentials, {
+    previous: PREVIOUS, load: 1, limits: {maxMs: 30_000, maxFailedLogins: 1},
+  })
+  assert.equal(result.load.failed, 1)
+  assert.equal(result.load.identityMismatches, 1)
+  assert.equal(result.dataLoss, true)
+  assert.equal(result.reason, 'data-loss')
+  assert.equal(result.ok, false)
+  assert.equal(result.releaseApproved, false)
+  assert.equal(JSON.stringify(result).includes(space.accounts[1].user.id), false)
+})
+
+test('Erken dönüşte son girişin sonucu ölçüme girer', async t => {
+  const space = await recoverySpace('id-p333-son', 18541)
+  t.after(space.close)
+  const {credentials, user} = space.accounts[0]
+  const entered = Promise.withResolvers()
+  const finish = Promise.withResolvers()
+  let attempts = 0
+  t.mock.method(HeadlessUpgradeClient.prototype, 'signIn', async (_, options) => {
+    if (!options && ++attempts === 2) {
+      entered.resolve()
+      await finish.promise
+      return {ok: false}
+    }
+    return {ok: true, subject: user.id}
+  })
+  t.mock.method(space.cluster, 'stop', async () => {
+    await entered.promise
+    setImmediate(finish.resolve)
+    throw new Error('Deneme sunucusu durmadı')
+  })
+  const result = await space.trial.rollback(credentials, {previous: PREVIOUS, load: 1})
+  assert.equal(result.reason, 'rollback-failed')
+  assert.equal(result.load.attempted, 2)
+  assert.equal(result.load.failed, 1)
+  assert.equal(result.releaseApproved, false)
+})
+
+test('Tek başına başarısız giriş sınırı verilirse küme kurulmadan hata bildirilir', () => {
+  const script = fileURLToPath(new URL('../upgrade.mjs', import.meta.url))
+  const result = spawnSync(process.execPath, [script, '--rollback', '--load=1', '--max-failed=2'], {
+    encoding: 'utf8', env: {PATH: ''}, timeout: 10_000,
+  })
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /--max-failed için --max-ms gerekli/)
 })

@@ -490,8 +490,8 @@ function recoveryLimits(limits) {
   if (limits === undefined) return undefined
   if (!limits || typeof limits !== 'object' || Array.isArray(limits)) throw new TypeError('Geçersiz kurtarma sınırı')
   const {maxMs, maxFailedLogins = 0} = limits
-  if (!Number.isInteger(maxMs) || maxMs < 1) throw new TypeError('Geçersiz kurtarma süresi sınırı')
-  if (!Number.isInteger(maxFailedLogins) || maxFailedLogins < 0) throw new TypeError('Geçersiz başarısız giriş sınırı')
+  if (!Number.isSafeInteger(maxMs) || maxMs < 1) throw new TypeError('Geçersiz kurtarma süresi sınırı')
+  if (!Number.isSafeInteger(maxFailedLogins) || maxFailedLogins < 0) throw new TypeError('Geçersiz başarısız giriş sınırı')
   return Object.freeze({maxMs, maxFailedLogins})
 }
 
@@ -506,6 +506,7 @@ class SignInLoad {
   #inFlight = new Set()
   #attempted = 0
   #failed = 0
+  #identityMismatches = 0
 
   constructor(workers, signIn, subject) {
     this.#workers = workers
@@ -521,7 +522,12 @@ class SignInLoad {
   async #loop() {
     while (this.#running) {
       const attempt = Promise.resolve().then(this.#signIn).then(
-        check => check.ok && check.subject === this.#subject(),
+        check => {
+          if (!check?.ok) return false
+          if (check.subject === this.#subject()) return true
+          this.#identityMismatches++
+          return false
+        },
         () => false,
       )
       this.#inFlight.add(attempt)
@@ -540,13 +546,14 @@ class SignInLoad {
 
   async stop() {
     this.#running = false
-    const loops = this.#loops
-    this.#loops = []
-    await Promise.allSettled(loops)
+    await Promise.allSettled(this.#loops)
   }
 
   summary() {
-    return Object.freeze({workers: this.#workers, attempted: this.#attempted, failed: this.#failed})
+    return Object.freeze({
+      workers: this.#workers, attempted: this.#attempted, failed: this.#failed,
+      identityMismatches: this.#identityMismatches,
+    })
   }
 }
 
@@ -895,7 +902,12 @@ export class RollingUpgradeTrial {
       return {durationMs: Math.max(0, Math.round(this.#now() - started)), ...(approved ? {limits: approved} : {})}
     }
     const traffic = new SignInLoad(load, () => this.#headless.signIn(credentials), () => expectedSubject)
-    const fail = (reason, extra = {}) => Object.freeze({ok: false, reason, releaseApproved: false, ...extra, ...recovery(), load: traffic.summary()})
+    const fail = async (reason, extra = {}) => {
+      await traffic.stop()
+      const load = traffic.summary()
+      const mismatch = load.identityMismatches ? {dataLoss: true, reason: 'data-loss'} : {}
+      return Object.freeze({ok: false, reason, releaseApproved: false, ...extra, ...recovery(), load, ...mismatch})
+    }
     if (activeClusters.has(this.#cluster)) return fail('upgrade-busy')
 
     activeClusters.add(this.#cluster)
@@ -936,6 +948,7 @@ export class RollingUpgradeTrial {
         this.#servers.drain(current.name)
         // Sign-ins that already reached the drained node finish before it stops.
         await traffic.settle()
+        if (traffic.summary().identityMismatches) return fail('data-loss', {failedNode: current.name, newLogins: loginSummary()})
         let restored
         try {
           await this.#cluster.stop(current.name)
@@ -961,6 +974,7 @@ export class RollingUpgradeTrial {
             newLogins: loginSummary(),
           })
         }
+        if (traffic.summary().identityMismatches) return fail('data-loss', {failedNode: current.name, newLogins: loginSummary()})
         this.#servers.release(current.name)
         rolledBack.push(Object.freeze({name: current.name, from: current.version, to: restored.version}))
       }
@@ -975,6 +989,9 @@ export class RollingUpgradeTrial {
         return fail('login-interrupted', {dataLoss: false, toVersion, rolledBack: Object.freeze(rolledBack), newLogins})
       }
       const loadResult = traffic.summary()
+      if (loadResult.identityMismatches) {
+        return fail('data-loss', {toVersion, rolledBack: Object.freeze(rolledBack), newLogins})
+      }
       const exceeded = []
       if (approved && measured.durationMs > approved.maxMs) exceeded.push('durationMs')
       if (approved && loadResult.failed > approved.maxFailedLogins) exceeded.push('failedLogins')
@@ -984,7 +1001,8 @@ export class RollingUpgradeTrial {
       }
       return Object.freeze({
         ok: true,
-        releaseApproved: true,
+        // A plain compatibility rollback remains valid. A load run without a target is measurement only.
+        releaseApproved: load === 0 || approved !== undefined,
         dataLoss: false,
         toVersion,
         rolledBack: Object.freeze(rolledBack),
@@ -1204,12 +1222,21 @@ export class LocalUpgradeCluster {
 // ID-P333: --load=N keeps N sign-in workers busy during the rollback. --max-ms=N is the approved
 // rollback time and --max-failed=N the approved number of failed sign-ins.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const option = name => process.argv.find(arg => arg.startsWith(`--${name}=`))?.slice(name.length + 3)
   const args = process.argv.slice(2).filter(arg => !arg.startsWith('--'))
   const withRollback = process.argv.includes('--rollback')
-  const load = option('load') === undefined ? 0 : Number(option('load'))
-  const limits = option('max-ms') === undefined ? undefined
-    : {maxMs: Number(option('max-ms')), maxFailedLogins: Number(option('max-failed') ?? 0)}
+  const option = name => {
+    const flags = process.argv.filter(arg => arg === `--${name}` || arg.startsWith(`--${name}=`))
+    if (!flags.length) return undefined
+    const value = flags[0].slice(name.length + 3)
+    if (!withRollback || flags.length !== 1 || !/^\d+$/.test(value)) throw new TypeError(`Geçersiz --${name} seçeneği`)
+    return Number(value)
+  }
+  const load = option('load') ?? 0
+  const maxMs = option('max-ms')
+  const maxFailedLogins = option('max-failed')
+  if (maxFailedLogins !== undefined && maxMs === undefined) throw new TypeError('--max-failed için --max-ms gerekli')
+  if (!Number.isSafeInteger(load) || load > 16) throw new TypeError('Geçersiz yük')
+  const limits = maxMs === undefined ? undefined : recoveryLimits({maxMs, maxFailedLogins})
   const fromImage = args[0] ?? `idpass-keycloak:${KEYCLOAK_IMAGE.split(':')[1]}`
   const targetImage = args[1] ?? fromImage
   const space = args[2] ?? 'id-129'
@@ -1224,7 +1251,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (withRollback) {
       const rollback = await trial.rollback(credentials, {previous: fromImage, load, limits})
       console.log(JSON.stringify(rollback))
-      process.exitCode = rollback.ok && rollback.releaseApproved ? 0 : 1
+      process.exitCode = result.ok && rollback.ok && rollback.releaseApproved ? 0 : 1
     }
   } finally {
     await cluster.remove()
