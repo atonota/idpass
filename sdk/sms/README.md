@@ -2,7 +2,7 @@
 
 ## Gönderim yapmadan sınayın
 
-Depo kökünde Node ile testleri çalıştırın.
+Depo kökünde Node.js 24 ile testleri çalıştırın.
 
 ```sh
 node --test tests/id-83.test.mjs tests/twilio-trial.test.mjs
@@ -19,7 +19,41 @@ Gönderen numaranın bu ülkeye mesaj gönderebildiğini kontrol edin.
 Numaraları ülke koduyla ve başında artı işaretiyle yazın.
 
 Sunucu onaylı kullanıcının kimliğini ve numarasını önceden belirler.
-Onay bilgilerini tarayıcıdan almayın. Tek bir sunucu süreci kullanın.
+Onay bilgilerini tarayıcıdan almayın.
+Her onay için sunucuda benzersiz bir izin kimliği oluşturun.
+Kimliği onaylı kullanıcı ve numarayla birlikte sunucu ayarlarında tutun.
+Yeniden başlatmada aynı kimliği kullanın.
+
+## İzni tek kez kaydedin
+
+Yalnız sunucunun erişebildiği kalıcı bir SQLite dosyası kullanın.
+Aynı makinedeki bütün süreçler aynı dosyayı kullanmalı.
+Dosya yolunu `approvalDatabase` değişkenine tam olarak yazın.
+Bu örnek birden fazla makine için uygun değildir.
+Aşağıdaki kodu yalnız yetkili onay sırasında çalıştırın.
+Gönderim isteği sırasında yeni izin üretmeyin.
+
+```js
+import {randomUUID} from 'node:crypto'
+import {DatabaseSync} from 'node:sqlite'
+
+const approvalId = randomUUID()
+const db = new DatabaseSync(approvalDatabase)
+try {
+  db.exec('CREATE TABLE IF NOT EXISTS sms_approvals (id TEXT PRIMARY KEY, used INTEGER NOT NULL DEFAULT 0)')
+  db.prepare('INSERT INTO sms_approvals (id) VALUES (?)').run(approvalId)
+} finally { db.close() }
+```
+
+Sunucu mesajı göndermeden önce izin kaydını tek işlemde tüketir.
+Dosya eksikse veya izin kullanılmışsa gönderim durur.
+Gönderim sonucu bilinmese bile izin yeniden açılamaz.
+Kod ve onay işlemi aynı sunucu sürecinde kalır.
+Süreç kapanırsa yeni gönderim için yeni onay gerekir.
+
+## Gönderimi hazırlayın
+
+
 Her deneme için aşağıdaki nesneyi yalnız bir kez oluşturun.
 Örnek, depodaki kaynak kodunu kullanır. Ortak paket tanımı değişmez.
 
@@ -29,6 +63,8 @@ import {createTwilioTrial} from './sdk/sms/twilio-trial.mjs'
 
 const directory = new KeycloakPhoneDirectory({url, realm, accessToken})
 const trial = createTwilioTrial({
+  approvalId,
+  approvalDatabase,
   approvedIdentity: {issuer, subject},
   approvedPhone,
   from,

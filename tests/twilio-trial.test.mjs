@@ -1,4 +1,9 @@
-import test from 'node:test'
+import test, {after} from 'node:test'
+import {randomUUID} from 'node:crypto'
+import {mkdtempSync, rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {DatabaseSync} from 'node:sqlite'
 import assert from 'node:assert/strict'
 import {createTwilioTrial} from '../sdk/sms/twilio-trial.mjs'
 
@@ -12,10 +17,23 @@ const config = {
 }
 const receipt = {account_sid: config.accountSid, sid: 'SM' + 'c'.repeat(32), status: 'queued', to: phone}
 
+const folder = mkdtempSync(join(tmpdir(), 'idpass-approval-'))
+after(() => rmSync(folder, {recursive: true}))
+const approvalDatabase = join(folder, 'trial.sqlite')
+function issueApproval() {
+  const id = randomUUID()
+  const db = new DatabaseSync(approvalDatabase)
+  try {
+    db.exec('CREATE TABLE IF NOT EXISTS sms_approvals (id TEXT PRIMARY KEY, used INTEGER NOT NULL DEFAULT 0)')
+    db.prepare('INSERT INTO sms_approvals (id) VALUES (?)').run(id)
+  } finally { db.close() }
+  return id
+}
+
 function fixture(options = {}) {
   const sent = [], writes = []
   const trial = createTwilioTrial({
-    ...config,
+    ...config, approvalDatabase, approvalId: options.approvalId ?? issueApproval(),
     directory: {setVerifiedPhone: async (...args) => { writes.push(args) }},
     ...options,
     fetch: async (url, init) => {
@@ -98,4 +116,37 @@ test('IP-P05: hide directory failures and consume the code even if recording fai
   const confirmation = {...request, code: code()}
   await assert.rejects(trial.confirm(confirmation), {message: 'Doğrulama sonucu kaydedilemedi'})
   assert.deepEqual(await trial.confirm(confirmation), {verified: false})
+})
+
+test('IP-P05: the same persisted approval authorizes only one sender across instances', async () => {
+  const approvalId = issueApproval()
+  const a = fixture({approvalId}), b = fixture({approvalId})
+  await assert.rejects(a.trial.request({...request, identity: other}))
+  const results = await Promise.allSettled([a.trial.request(request), b.trial.request(request)])
+  assert.equal(results.filter(x => x.status === 'fulfilled').length, 1)
+  assert.equal(a.sent.length + b.sent.length, 1)
+  const restarted = fixture({approvalId})
+  await assert.rejects(restarted.trial.request(request))
+  assert.equal(restarted.sent.length, 0)
+})
+
+test('IP-P05: uncertain delivery burns the approval even after restart', async () => {
+  const approvalId = issueApproval()
+  const first = fixture({approvalId, fetch: async () => { throw new Error('timeout') }})
+  await assert.rejects(first.trial.request(request))
+  assert.equal(first.sent.length, 1)
+  const restarted = fixture({approvalId})
+  await assert.rejects(restarted.trial.request(request))
+  assert.equal(restarted.sent.length, 0)
+})
+
+test('IP-P05: refuse missing, unknown or unavailable grants before any network call', async () => {
+  for (const opts of [{approvalId: undefined}, {approvalId: ''}, {approvalDatabase: ':memory:'}]) {
+    assert.throws(() => fixture(opts))
+  }
+  for (const opts of [{approvalId: randomUUID()}, {approvalDatabase: join(folder, 'missing.sqlite')}]) {
+    const {trial, sent} = fixture(opts)
+    await assert.rejects(trial.request(request), {message: 'SMS denemesine izin verilmedi'})
+    assert.equal(sent.length, 0)
+  }
 })
