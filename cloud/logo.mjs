@@ -177,6 +177,7 @@ export class AppLogos {
       body: png.bytes,
       headers: Object.freeze({
         'Content-Type': 'image/png',
+        'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff',
         'Content-Security-Policy': "default-src 'none'; sandbox",
         'Content-Disposition': 'inline; filename="logo.png"',
