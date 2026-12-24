@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <!-- Write your Keycloak address, realm and idpass app number here. -->
+  <meta name="idpass-url" content="http://localhost:8080">
+  <meta name="idpass-realm" content="idpass-local">
+  <meta name="idpass-app" content="idpass-local">
+  <title>Yeni telefona geçiş</title>
+  <script type="importmap">
+  {
+    "imports": {
+      "@atonota/idpass": "/node_modules/@atonota/idpass/headless.mjs",
+      "keycloak-js": "/node_modules/keycloak-js/lib/keycloak.js"
+    }
+  }
+  </script>
+  <style>
+    :root {
+      --font: Outfit, system-ui, sans-serif;
+      --text-size: 1rem;
+      --color-text: #1d2433;
+      --color-muted: #4a5468;
+      --color-page: #f6f7f9;
+      --color-action: #2c5a3f;
+      --color-action-hover: #224832;
+      --color-on-action: #ffffff;
+      --space: 1rem;
+      --radius: 0.5rem;
+      --hit: 2.75rem;
+      --motion: 160ms cubic-bezier(.65, 0, .35, 1);
+    }
+    body {
+      margin: 0; padding: var(--space); font: max(16px, var(--text-size))/1.5 var(--font);
+      color: var(--color-text); background: var(--color-page);
+    }
+    main { max-width: 40rem; margin: 0 auto; display: grid; gap: var(--space); }
+    h1 { margin: 0; font-size: 1.5rem; line-height: 1.3; }
+    p { margin: 0; }
+    #status { color: var(--color-muted); min-height: 1.5em; }
+    #devices { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space); }
+    #devices li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: calc(var(--space) / 2); }
+    button {
+      min-height: var(--hit); padding: 0 calc(var(--space) * 1.25); border: 0; border-radius: var(--radius);
+      font: inherit; color: var(--color-on-action); background: var(--color-action); cursor: pointer;
+      transition: background-color var(--motion);
+    }
+    button:hover { background: var(--color-action-hover); }
+    /* Keyboard focus is an underline, not a ring around the button. */
+    button:focus { outline: none; }
+    button:focus-visible { text-decoration: underline; text-decoration-thickness: 0.2em; text-underline-offset: 0.25em; }
+    @media (forced-colors: active) { button:focus-visible { outline: 2px solid CanvasText; } }
+    @media (prefers-reduced-motion: reduce) { button { transition: none; } }
+  </style>
+  <script type="module" src="/main.mjs"></script>
+</head>
+<body>
+  <main>
+    <h1>Yeni telefona geçiş</h1>
+    <p id="status" role="status" aria-live="polite"></p>
+    <button id="sign-in" type="button" hidden></button>
+    <ul id="devices" aria-label="Bağlı doğrulama uygulamaları"></ul>
+  </main>
+</body>
+</html>
