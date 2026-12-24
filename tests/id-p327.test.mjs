@@ -92,3 +92,17 @@ test('ID-P327 ölçüm sınırlıdır ve yalnız yerel adres kullanır', async (
   await assert.rejects(probeTenants({tenants: TENANTS, aRequests: 1, bRequests: 1}), TypeError)
   await assert.rejects(probeTenants({handler, tenants: TENANTS, aRequests: 1, bRequests: 1, threshold: {p95Ms: -1}}), TypeError)
 })
+
+test('ID-P327 A kurumu yük oluşturamazsa B hızlı olsa da ölçüm geçmez', async () => {
+  for (const status of [429, 500]) {
+    const report = await probeTenants({
+      handler: async request => request.headers.get('authorization') === 'Bearer ' + TENANTS.a.token
+        ? new Response(null, {status})
+        : Response.json({tenant: TENANTS.b.tenant}),
+      tenants: TENANTS, aRequests: 4, bRequests: 2, threshold: {p95Ms: 10_000},
+    })
+    assert.equal(report.b.errors, 0)
+    assert.equal(report.verdict, 'fail')
+    assert.equal(report.a.errors, status === 429 ? 0 : 4)
+  }
+})

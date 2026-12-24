@@ -90,7 +90,7 @@ export async function probeTenants({
     entry.durations.push(performance.now() - started)
     entry.statuses[response.status] = (entry.statuses[response.status] ?? 0) + 1
     // A is expected to meet its own limit (429). For B every answer other than 200 is an error.
-    if (key === 'b' && response.status !== 200) entry.errors += 1
+    if (response.status !== 200 && !(key === 'a' && response.status === 429)) entry.errors += 1
     if (response.status === 200) {
       const owner = await ownerOf(response)
       if (owner === null) unverified += 1
@@ -119,7 +119,8 @@ export async function probeTenants({
   if (!limit) {
     report.note = 'Onaylı hizmet düzeyi eşiği yok. Ölçüm gösterildi, karar verilmedi.'
   } else {
-    const ok = mixed === 0 && unverified === 0 && report.b.errors <= limit.maxErrors && report.b.latencyMs.p95 <= limit.p95Ms
+    const loaded = report.a.statuses[200] > 0 && report.a.errors === 0
+    const ok = loaded && mixed === 0 && unverified === 0 && report.b.errors <= limit.maxErrors && report.b.latencyMs.p95 <= limit.p95Ms
     report.verdict = ok ? 'pass' : 'fail'
     report.note = 'Karar verilen eşikle yerel deneme ortamında ölçüldü.'
   }
