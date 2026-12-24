@@ -7,7 +7,7 @@ export const RECOVERY_PATH = '/recovery'
 
 const SIGN_IN = 'Telefonunuzu kaybettiyseniz kurtarma koduyla giriş yapın. Giriş ekranında kurtarma kodu seçeneğini seçin.'
 const CHOOSE = 'Kaybettiğiniz telefonu seçin. Sonra yeni telefona doğrulama uygulamasını kurun.'
-const REPLACED = 'Yeni telefon bağlandı. Eski telefon artık giriş açmaz.'
+const REPLACED = 'Yeni telefon bağlandı. Eski uygulamanın kodları geçersiz oldu. Açık oturumlarınızı ayrıca kontrol edin.'
 const KEPT = 'Yeni telefon kaydedilmedi. Eski telefon bağlı kaldı. Yeniden deneyebilirsiniz.'
 const CANCELLED = 'Girişi iptal ettiniz. Yeniden deneyebilirsiniz.'
 const FAILED = 'İşlem tamamlanamadı. Yeniden deneyin.'
@@ -61,6 +61,7 @@ export function mountRecovery(Keycloak, {
       return item
     })
     devices.replaceChildren(...items)
+    if (!items.length) status.textContent = 'Hesabınıza bağlı doğrulama uygulaması yok. Hesap ayarlarından yeni bir uygulama ekleyin.'
   }
 
   async function show(message) {

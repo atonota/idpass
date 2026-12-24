@@ -276,3 +276,14 @@ test('ID-P256 kurtarma örneği sunucusu sayfayı ve paketi verir, dışarıdaki
     await response.body?.cancel()
   }
 })
+
+test('ID-P256 bağlı uygulama yoksa kullanıcıya hesap ayarlarını gösterir', async () => {
+  const {realm, codes} = lostPhone()
+  const device = phone(realm, {password: realm.password, recoveryCode: codes[0]})
+  await click((await load(device))['sign-in'])
+  realm.otp = []
+  const view = await load(device)
+  assert.deepEqual(labels(view), [])
+  assert.match(view.status.textContent, /bağlı doğrulama uygulaması yok/i)
+  assert.match(view.status.textContent, /hesap ayarlarından/i)
+})
