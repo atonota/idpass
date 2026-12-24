@@ -112,6 +112,37 @@ export class PaymentResults {
   }
 }
 
+const STRIPE_PAID = new Set(['checkout.session.completed', 'checkout.session.async_payment_succeeded'])
+
+// verifyEvent for PaymentResults that hands the raw body to Stripe's official library.
+// stripe is an instance of the official stripe package. Its webhooks.constructEventAsync checks the
+// signature on the untouched bytes and throws when it does not match.
+// endpointSecret is the endpoint's whsec_ secret from the server's secret store.
+// orders is the server's trusted order store: read(orderId) resolves to null or {orderId, account, invoice}.
+// The order id comes from client_reference_id, which CheckoutSessions sends to Stripe.
+// Only test-mode events are accepted. Live events need a separate approval.
+export function stripeEventVerifier({stripe, endpointSecret, orders} = {}) {
+  if (typeof stripe?.webhooks?.constructEventAsync !== 'function') throw new TypeError('Geçersiz Stripe kitaplığı')
+  if (typeof endpointSecret !== 'string' || !/^whsec_[A-Za-z0-9_]+$/.test(endpointSecret)) throw new TypeError('Geçersiz bildirim anahtarı')
+  if (!orders || typeof orders.read !== 'function') throw new TypeError('Geçersiz sipariş kaydı')
+  return async ({rawBody, signature}) => {
+    const event = await stripe.webhooks.constructEventAsync(Buffer.from(rawBody), signature, endpointSecret)
+    if (event?.livemode !== false) return null
+    if (!STRIPE_PAID.has(event.type)) return {type: event.type}
+    const session = event.data?.object
+    if (session?.livemode !== false) return null
+    if (session.payment_status !== 'paid') return {type: 'checkout.session.unpaid'}
+    const orderId = session.client_reference_id
+    if (!isId(orderId) || typeof session.currency !== 'string') return null
+    const order = await orders.read(orderId)
+    if (!order || order.orderId !== orderId) return null
+    return {
+      type: PAYMENT_SUCCEEDED, account: order.account, invoice: order.invoice,
+      amount: session.amount_total, currency: session.currency.toUpperCase(),
+    }
+  }
+}
+
 const json = (status, body) => new Response(JSON.stringify(body), {status, headers: {'content-type': 'application/json'}})
 
 // The HTTP entry point for the provider's notification. It uses the standard Request and Response of Node.
