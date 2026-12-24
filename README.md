@@ -1256,6 +1256,38 @@ npm run trial:upgrade -- idpass-keycloak:26.8.1 idpass-keycloak:26.8.2 id-129-uy
 6. Komut en sonda yalnız kendi açtığı kapları ve iç ağı siler.
 
 Sonuçta yalnız sunucu adları, sürüm etiketleri ve giriş sayıları yazılır. Parola, doğrulama kodu, çerez, oturum anahtarı ve kullanıcı numarası yazılmaz.
+## Yeni kurulumu gerçek sunucularla sınama
+
+`install-trial.mjs` yeni bir kurulumu gerçek sunucularda dener.
+Deneme Frappe 16 ve idpass Keycloak sunucusunu kurar. Sunucular iç Docker ağında çalışır.
+Deneme canlı sunucuya bağlanmaz. Gerçek müşteri verisi kullanmaz.
+
+Önce Keycloak imajını bu depodaki `Dockerfile` ile kurun. Sonra denemeyi çalıştırın:
+
+```sh
+docker build -t idpass-keycloak:trial .
+node install-trial.mjs idpass-keycloak:trial
+```
+
+Bilgisayarda `frappe/erpnext:v16.55.0`, `mariadb:11.8`, `redis:7.4-alpine` ve `axllent/mailpit:v1.34.0` imajları bulunmalıdır.
+Komut Authlib 1.10.0 ve joserfc 1.8.0 paketlerini PyPI'dan indirir. Paket özeti uyuşmazsa deneme durur.
+
+1. Komut iç ağı, veritabanını, Redis'i, posta kutusunu, Frappe sitesini ve Keycloak'u açar.
+2. Komut yalnız bu deneme için bir sertifika üretir. İki sunucu HTTPS ile konuşur.
+3. Frappe sitesine `idpass_cloud` uygulaması ve `sdk/frappe/login.py` kurulur.
+4. Keycloak'ta Frappe için açık bir istemci açılır.
+5. Tek kullanımlık bir müşteri Frappe girişinden Keycloak kayıt formuna gider ve kayıt olur.
+6. Müşteri e-postadaki bağlantıyı açar. Sonra Keycloak formunda parolasını belirler.
+7. Frappe'de bağlı olmayan hesap reddedilir. Bu durumda oturum açılmaz.
+8. Komut müşteriyi Frappe kullanıcısına bağlar. Müşteri parola sorulmadan Frappe'ye oturumla döner.
+9. Komut en sonda açtığı kapları ve ağı siler.
+
+Rapor iki sunucunun sürümünü ve her adımın sonucunu yazar. Rapor her adımda beklenen ve gözlenen sonucu gösterir.
+Bir sunucu açılmazsa sonuç `GEÇMEDİ` olur. Komut bu durumda 1 koduyla çıkar.
+Raporda parola, doğrulama kodu, çerez ve kullanıcı numarası bulunmaz.
+
+Testte bu deneme yalnız `IDPASS_P279_SERVERS=1` değişkeniyle çalışır. Değişken yoksa test atlanır. Atlanan test geçmiş sayılmaz.
+
 ## Giriş süresinin ölçülmesi
 
 İstemci her girişin süresini ölçebilir. Süre girişin başlamasıyla uygulamaya dönüş arasındadır.
