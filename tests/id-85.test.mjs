@@ -38,7 +38,7 @@ class LocalKeycloak {
       const created = this.authenticator.create({
         rp: {id: new URL(returnTo).hostname, name: realm.webAuthnPolicyPasswordlessRpEntityName},
         userVerification: realm.webAuthnPolicyPasswordlessUserVerificationRequirement,
-        residentKey: realm.webAuthnPolicyPasswordlessResidentKey === 'Yes' ? 'required' : 'preferred',
+        residentKey: realm.webAuthnPolicyPasswordlessResidentKey,
       })
       this.credentials.push({id: created.id, type: 'webauthn-passwordless', userLabel: label,
         createdDate: Date.now() + this.credentials.length, credentialData: created.publicKey})
@@ -151,6 +151,6 @@ test('ID-85 giriş yapmayan kullanıcı geçiş anahtarı kaydedemez', async () 
 
 test('ID-85 realm geçiş anahtarı politikası cihaz doğrulaması ister', () => {
   assert.equal(realm.webAuthnPolicyPasswordlessUserVerificationRequirement, 'required')
-  assert.equal(realm.webAuthnPolicyPasswordlessResidentKey, 'Yes')
+  assert.equal(realm.webAuthnPolicyPasswordlessResidentKey, 'required')
   assert.equal(realm.webAuthnPolicyPasswordlessPasskeysEnabled, true)
 })

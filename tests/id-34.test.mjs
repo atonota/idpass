@@ -137,7 +137,7 @@ class LocalKeycloak {
       rp: {id: rpId, name: realm.webAuthnPolicyPasswordlessRpEntityName},
       user: {id: subject, name: user.email},
       userVerification: this.policy.userVerification,
-      residentKey: this.policy.residentKey === 'Yes' ? 'required' : 'discouraged',
+      residentKey: this.policy.residentKey,
     })
     assert.ok(verify('sha256', Buffer.from(challenge), createPublicKey(created.publicKey), created.signature))
     this.credentials.push(Object.freeze({id: created.id, subject, type: 'webauthn-passwordless', publicKey: created.publicKey}))
