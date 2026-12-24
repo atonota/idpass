@@ -35,10 +35,12 @@ from dataclasses import dataclass
 try:  # Frappe is only present on a real site. The core logic runs without it.
     import frappe as _frappe
 except ImportError:  # pragma: no cover - depends on the environment
+    from contextlib import nullcontext as _allow_record
+
     _frappe = None
     BACKEND_ERRORS = (LookupError, OSError, RuntimeError, TypeError, ValueError)
 else:
-    from .records import BACKEND_ERRORS
+    from .records import BACKEND_ERRORS, _allow_record
 
 ORGANIZATION_DOCTYPE = "Idpass Organization"
 API_KEY_DOCTYPE = "Idpass API Key"
@@ -617,7 +619,8 @@ class FrappeKeyStore:
                 "enabled": 1,
             }
         )
-        doc.insert(ignore_permissions=True)
+        with _allow_record(doc):
+            doc.insert(ignore_permissions=True)
         return {
             "key_id": doc.name,
             "organization": doc.get("organization"),
