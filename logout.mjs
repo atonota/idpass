@@ -497,13 +497,14 @@ export class LogoutRelay {
 
   // One listener per Keycloak client. The listener gets {type, issuer, subject, session}
   // and a second value {id, attempt}. The id is the notice number and stays the same on a resend.
+  // The returned function marks the client unreachable. Its notices stay pending until it registers again.
   register(clientId, listener) {
     if (typeof clientId !== 'string' || clientId === '' || typeof listener !== 'function') {
       throw new TypeError('Geçersiz istemci')
     }
-    if (this.#clients.has(clientId)) throw new Error('İstemci zaten kayıtlı')
+    if (this.#clients.get(clientId)) throw new Error('İstemci zaten kayıtlı')
     this.#clients.set(clientId, listener)
-    return () => { if (this.#clients.get(clientId) === listener) this.#clients.delete(clientId) }
+    return () => { if (this.#clients.get(clientId) === listener) this.#clients.set(clientId, null) }
   }
 
   async receive(token) {
