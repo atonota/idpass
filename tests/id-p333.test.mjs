@@ -310,3 +310,43 @@ test('Tek başına başarısız giriş sınırı verilirse küme kurulmadan hata
   assert.equal(result.status, 1)
   assert.match(result.stderr, /--max-failed için --max-ms gerekli/)
 })
+
+for (const [attempt, phase] of [[2, 'during-rollback-1-stop'], [3, 'before-rollback-1-probe'], [6, 'after-rollback-1']]) {
+  test(`Ara girişte kimlik değişince işlem ilk hatada durur (${phase})`, async t => {
+    const space = await recoverySpace('id-p333-ara', 18542)
+    t.after(space.close)
+    const {credentials, user} = space.accounts[0]
+    const second = space.cluster.nodes[1].name
+    await space.cluster.upgrade(second, 'idpass-keycloak:26.8.2')
+    const before = space.operations.length
+    let calls = 0
+    t.mock.method(HeadlessUpgradeClient.prototype, 'signIn', async () => ({
+      ok: true, subject: ++calls === attempt ? space.accounts[1].user.id : user.id,
+    }))
+    const trial = new RollingUpgradeTrial(space.cluster, {servers: space.servers, probe: {measure: async () => ({ok: true})}})
+    const result = await trial.rollback(credentials, {previous: PREVIOUS})
+    assert.equal(result.reason, 'data-loss')
+    assert.equal(result.dataLoss, true)
+    assert.equal(result.releaseApproved, false)
+    assert.equal(result.newLogins.phases.at(-1).phase, phase)
+    assert.equal(calls, attempt)
+    if (attempt <= 3) {
+      assert.deepEqual(result.untouched, [second])
+      assert.ok(space.operations.slice(before).every(op => op.node !== second))
+    }
+  })
+}
+
+for (const elapsed of [100, 100.4]) {
+  test(`100 milisaniye sınırı yuvarlama öncesinde uygulanır (${elapsed})`, async t => {
+    const space = await recoverySpace('id-p333-sure', 18543)
+    t.after(space.close)
+    let calls = 0
+    const trial = new RollingUpgradeTrial(space.cluster, {servers: space.servers, now: () => calls++ === 0 ? 0 : elapsed})
+    const result = await trial.rollback(space.accounts[0].credentials, {previous: PREVIOUS, limits: {maxMs: 100}})
+    assert.equal(result.releaseApproved, elapsed <= 100)
+    assert.equal(result.durationMs, Math.ceil(elapsed))
+    assert.deepEqual(result.exceeded, elapsed <= 100 ? [] : ['durationMs'])
+    assert.equal(calls, 2)
+  })
+}

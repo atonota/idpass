@@ -897,16 +897,20 @@ export class RollingUpgradeTrial {
     const approved = recoveryLimits(limits)
     let started
     let expectedSubject
-    const recovery = () => {
-      if (started === undefined) return {}
-      return {durationMs: Math.max(0, Math.round(this.#now() - started)), ...(approved ? {limits: approved} : {})}
+    let identityChanged = false
+    const elapsed = () => started === undefined ? undefined : Math.max(0, this.#now() - started)
+    const recovery = ms => ms === undefined ? {} : {
+      durationMs: Math.ceil(ms), ...(approved ? {limits: approved} : {}),
     }
     const traffic = new SignInLoad(load, () => this.#headless.signIn(credentials), () => expectedSubject)
-    const fail = async (reason, extra = {}) => {
+    const wrongIdentity = () => identityChanged || traffic.summary().identityMismatches > 0
+    const fail = async (reason, extra = {}, measuredMs) => {
       await traffic.stop()
-      const load = traffic.summary()
-      const mismatch = load.identityMismatches ? {dataLoss: true, reason: 'data-loss'} : {}
-      return Object.freeze({ok: false, reason, releaseApproved: false, ...extra, ...recovery(), load, ...mismatch})
+      const mismatch = wrongIdentity() ? {dataLoss: true, reason: 'data-loss'} : {}
+      return Object.freeze({
+        ok: false, reason, releaseApproved: false, ...extra, ...recovery(measuredMs ?? elapsed()),
+        load: traffic.summary(), ...mismatch,
+      })
     }
     if (activeClusters.has(this.#cluster)) return fail('upgrade-busy')
 
@@ -922,6 +926,7 @@ export class RollingUpgradeTrial {
         attempted++
         const check = await this.#headless.signIn(credentials, {theme: attempted % 2 === 0 ? 'dark' : 'light'})
         expectedSubject ??= check.ok ? check.subject : undefined
+        if (check.ok && check.subject !== expectedSubject) identityChanged = true
         const ok = check.ok && check.subject === expectedSubject
         if (ok) succeeded++
         phases.push(Object.freeze({phase, ok, node: check.node}))
@@ -945,21 +950,29 @@ export class RollingUpgradeTrial {
       for (let i = 0; i < targets.length; i++) {
         const current = targets[i]
         const untouched = () => Object.freeze(targets.slice(i + 1).map(node => node.name))
+        const failIdentity = () => fail('data-loss', {
+          failedNode: current.name, toVersion, rolledBack: Object.freeze([...rolledBack]),
+          untouched: untouched(), newLogins: loginSummary(),
+        })
         this.#servers.drain(current.name)
         // Sign-ins that already reached the drained node finish before it stops.
         await traffic.settle()
-        if (traffic.summary().identityMismatches) return fail('data-loss', {failedNode: current.name, newLogins: loginSummary()})
+        if (wrongIdentity()) return failIdentity()
         let restored
         try {
           await this.#cluster.stop(current.name)
+          if (wrongIdentity()) return failIdentity()
           await verifyNewLogin(`during-rollback-${i + 1}-stop`)
+          if (wrongIdentity()) return failIdentity()
           restored = await this.#cluster.upgrade(current.name, previous)
         } catch {}
         if (!(restored instanceof UpgradeNode)) {
           return fail('rollback-failed', {failedNode: current.name, untouched: untouched(), newLogins: loginSummary()})
         }
         this.#headless.updateNodes(this.#cluster.nodes)
+        if (wrongIdentity()) return failIdentity()
         await verifyNewLogin(`before-rollback-${i + 1}-probe`)
+        if (wrongIdentity()) return failIdentity()
 
         const probe = await this.#probe.measure(restored, credentials, {expectedVersion: toVersion, expectedSubject})
         if (!probe.ok) {
@@ -974,30 +987,31 @@ export class RollingUpgradeTrial {
             newLogins: loginSummary(),
           })
         }
-        if (traffic.summary().identityMismatches) return fail('data-loss', {failedNode: current.name, newLogins: loginSummary()})
+        if (wrongIdentity()) return failIdentity()
         this.#servers.release(current.name)
         rolledBack.push(Object.freeze({name: current.name, from: current.version, to: restored.version}))
       }
 
       for (let step = 0; step < this.#cluster.nodes.length; step++) {
         await verifyNewLogin(`after-rollback-${step + 1}`)
+        if (wrongIdentity()) break
       }
       await traffic.stop()
-      const measured = recovery()
+      const measuredMs = elapsed()
       const newLogins = loginSummary()
+      if (wrongIdentity()) {
+        return fail('data-loss', {toVersion, rolledBack: Object.freeze(rolledBack), newLogins}, measuredMs)
+      }
       if (newLogins.interrupted) {
-        return fail('login-interrupted', {dataLoss: false, toVersion, rolledBack: Object.freeze(rolledBack), newLogins})
+        return fail('login-interrupted', {dataLoss: false, toVersion, rolledBack: Object.freeze(rolledBack), newLogins}, measuredMs)
       }
       const loadResult = traffic.summary()
-      if (loadResult.identityMismatches) {
-        return fail('data-loss', {toVersion, rolledBack: Object.freeze(rolledBack), newLogins})
-      }
       const exceeded = []
-      if (approved && measured.durationMs > approved.maxMs) exceeded.push('durationMs')
+      if (approved && measuredMs > approved.maxMs) exceeded.push('durationMs')
       if (approved && loadResult.failed > approved.maxFailedLogins) exceeded.push('failedLogins')
       const limitResult = approved ? {withinLimits: exceeded.length === 0, exceeded: Object.freeze(exceeded)} : {}
       if (exceeded.length) {
-        return fail('recovery-limit-exceeded', {dataLoss: false, toVersion, rolledBack: Object.freeze(rolledBack), newLogins, ...limitResult})
+        return fail('recovery-limit-exceeded', {dataLoss: false, toVersion, rolledBack: Object.freeze(rolledBack), newLogins, ...limitResult}, measuredMs)
       }
       return Object.freeze({
         ok: true,
@@ -1007,7 +1021,7 @@ export class RollingUpgradeTrial {
         toVersion,
         rolledBack: Object.freeze(rolledBack),
         newLogins,
-        ...measured,
+        ...recovery(measuredMs),
         ...limitResult,
         load: loadResult,
       })
