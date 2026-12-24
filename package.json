@@ -20,6 +20,7 @@
     "./notices": "./notices.mjs",
     "./alerts": "./alerts.mjs",
     "./registration": "./registration.mjs",
+    "./cloud/quote": "./cloud/quote.mjs",
     "./email-link": "./email-link.mjs",
     "./logout": "./logout.mjs",
     "./account": "./account.mjs",
