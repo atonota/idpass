@@ -4,7 +4,8 @@
 // retention.mjs does the removal and rechecks holds at the moment of deletion.
 
 import {createHash, randomUUID} from 'node:crypto'
-import {mkdir, open, readFile, rename, rm} from 'node:fs/promises'
+import {closeSync, fsyncSync, openSync, renameSync} from 'node:fs'
+import {mkdir, open, readdir, readFile, rm} from 'node:fs/promises'
 import {join} from 'node:path'
 import {OrganizationEventRetention} from '../retention.mjs'
 
@@ -48,15 +49,18 @@ function checkReceipt(entry, organization) {
         EVENT_ID.test(item.id) && (item.retainUntil === null || timeOf(item.retainUntil)))) {
     throw receiptError()
   }
-  return entry
+  return {
+    organization, exportedAt: entry.exportedAt, count: entry.count, removed: [...entry.removed],
+    retained: entry.retained.map(({id, retainUntil}) => ({id, retainUntil})),
+  }
 }
 
 // Keeps the contract delivery receipts on disk, so they survive a server restart.
-// Each organization has its own file. The file name is a hash, so a name can never leave the directory.
+// Files are scoped by the hash of the organization, never by user-supplied path components.
 // A receipt holds the organization, the time, the count and event ids. It never holds event contents.
 // Each retained event keeps its release time (retainUntil). The remaining time is computed when it is read.
 // A retainUntil of null means a hold without a deadline.
-// The service writes one organization at a time. Writes go to a temporary file and then replace the old file.
+// Each receipt has a unique file. Concurrent writers never replace each other’s history.
 export class FileContractDeliveries {
   #directory
 
@@ -65,31 +69,37 @@ export class FileContractDeliveries {
     this.#directory = directory
   }
 
-  #file(organization) {
-    return join(this.#directory, `${createHash('sha256').update(organization).digest('hex')}.json`)
+  #prefix(organization) {
+    return createHash('sha256').update(organization).digest('hex')
   }
 
-  // Returns the stored receipts of one organization. A missing file means no delivery yet.
   async list(organization) {
-    let text
+    const prefix = this.#prefix(organization)
+    let names
     try {
-      text = await readFile(this.#file(organization), 'utf8')
+      names = await readdir(this.#directory)
     } catch (error) {
       if (error?.code === 'ENOENT') return []
       throw receiptError()
     }
-    let data
-    try {
-      data = JSON.parse(text)
-    } catch {
-      throw receiptError()
+    const receipts = []
+    // Older installations used one JSON file per organization. Keep reading it unchanged.
+    for (const name of names.sort()) {
+      if (!name.startsWith(prefix + '.') || !name.endsWith('.json')) continue
+      let data
+      try {
+        data = JSON.parse(await readFile(join(this.#directory, name), 'utf8'))
+      } catch {
+        throw receiptError()
+      }
+      if (data?.organization !== organization || !Array.isArray(data.deliveries)) throw receiptError()
+      for (const entry of data.deliveries) receipts.push(checkReceipt(entry, organization))
     }
-    if (data?.organization !== organization || !Array.isArray(data.deliveries)) throw receiptError()
-    return data.deliveries.map(entry => checkReceipt(entry, organization))
+    return receipts.sort((a, b) => a.exportedAt - b.exportedAt)
   }
 
   // Adds the receipt that MemoryOrganizationEvents.closeContract returns.
-  async add(delivery) {
+  async add(delivery, commit = publish => publish()) {
     const {organization, exportedAt} = delivery ?? {}
     if (typeof organization !== 'string' || !ORGANIZATION.test(organization) || !timeOf(exportedAt) ||
         !Array.isArray(delivery.retained)) throw new TypeError('Geçersiz teslim kaydı')
@@ -99,21 +109,34 @@ export class FileContractDeliveries {
         id, retainUntil: remainingMs === null ? null : exportedAt + remainingMs,
       })),
     }, organization)
-    const deliveries = [...await this.list(organization), entry]
-    const target = this.#file(organization)
+    // Preserve the previous fail-closed behavior if existing receipts are corrupt.
+    await this.list(organization)
+    const target = join(this.#directory, `${this.#prefix(organization)}.${randomUUID()}.json`)
     const temporary = join(this.#directory, `.${randomUUID()}.tmp`)
+    let published = false
     try {
       await mkdir(this.#directory, {recursive: true, mode: 0o700})
       const handle = await open(temporary, 'wx', 0o600)
       try {
-        await handle.writeFile(JSON.stringify({organization, deliveries}))
+        await handle.writeFile(JSON.stringify({organization, deliveries: [entry]}))
         await handle.sync()
       } finally {
         await handle.close()
       }
-      await rename(temporary, target)
+      // Only this short publication step is synchronous, so the memory store can
+      // recheck holds and remove events without yielding in between.
+      return commit(() => {
+        const directory = openSync(this.#directory, 'r')
+        try {
+          renameSync(temporary, target)
+          published = true
+          fsyncSync(directory)
+        } finally {
+          closeSync(directory)
+        }
+      })
     } catch {
-      await rm(temporary, {force: true}).catch(() => {})
+      await rm(published ? target : temporary, {force: true}).catch(() => {})
       throw new Error('Teslim kaydı yazılamadı')
     }
   }
@@ -217,10 +240,16 @@ export class RecordRetentionLimit {
       }
       const days = await this.#days(organization)
       if (days === null) throw new Error('Onaylı saklama süresi yok')
-      const result = await this.#events.closeContract({organization, days, holds: this.#holds, now: this.#now()})
-      // The events are already removed here. A failed write is reported, so the receipt can be kept by hand.
-      if (this.#deliveries) await this.#deliveries.add(result.delivery)
-      return result
+      const options = {organization, days, holds: this.#holds, now: this.#now()}
+      if (!this.#deliveries) return this.#events.closeContract(options)
+      if (typeof this.#events.prepareContract !== 'function') throw new Error('Güvenli teslim desteklenmiyor')
+      const pending = this.#events.prepareContract(options)
+      let result
+      await this.#deliveries.add(pending.delivery, publish => {
+        result = pending.commit(publish)
+      })
+      // A simple adapter may only implement add(delivery). Recheck after it succeeds.
+      return result ?? pending.commit()
     })
   }
 
@@ -231,7 +260,8 @@ export class RecordRetentionLimit {
     if (!this.#deliveries) throw new Error('Teslim kayıt deposu yok')
     const now = this.#now()
     const stored = await this.#exclusive(organization, () => this.#deliveries.list(organization))
-    return {organization, deliveries: stored.map(entry => ({
+    const receipts = stored.map(entry => checkReceipt(entry, organization))
+    return {organization, deliveries: receipts.map(entry => ({
       ...entry,
       retained: entry.retained.map(({id, retainUntil}) => ({
         id, retainUntil, remainingMs: retainUntil === null ? null : Math.max(0, retainUntil - now),

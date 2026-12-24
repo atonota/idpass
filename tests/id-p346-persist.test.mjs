@@ -10,7 +10,7 @@ const day = 86_400_000
 const now = Date.UTC(2026, 11, 24)
 
 // Synthetic trial data only. Each token names the subject and the one organization of a member.
-function server({directory, clock}) {
+function server({directory, clock, deliveries}) {
   const events = new MemoryOrganizationEvents()
   const holds = new MemoryRetentionHolds()
   for (const organization of ['ada', 'deniz']) {
@@ -31,9 +31,9 @@ function server({directory, clock}) {
     authorizeRetention: async () => true,
     authorizeContractExport: async ({subject}) => subject === 'admin',
     approved: {days: async () => 30}, legal: {maxDays: async () => 90}, events, holds,
-    deliveries: new FileContractDeliveries({directory}),
+    deliveries: deliveries ?? new FileContractDeliveries({directory}),
   })
-  return {events, service}
+  return {events, holds, service}
 }
 
 async function trialDirectory(t) {
@@ -90,4 +90,63 @@ test('ID-P346-D Bir kurum diğer kurumun teslim kaydını okuyamaz ve karışmı
   await writeFile(join(directory, denizFile), adaText)
   await assert.rejects(reopened.deliveries({organization: 'deniz', token: 'admin@deniz'}), /Teslim kaydı okunamadı/)
   assert.equal((await reopened.deliveries({organization: 'ada', token: 'admin@ada'})).deliveries.length, 1)
+})
+
+const request = {organization: 'ada', token: 'admin@ada'}
+
+test('ID-P346 Teslim kaydı yazılamazsa olaylar yeniden denenmek üzere kalır.', async t => {
+  const directory = await trialDirectory(t)
+  const deliveries = new FileContractDeliveries({directory})
+  const {service, events} = server({deliveries, clock: {now}})
+  const before = events.list()
+  const add = deliveries.add.bind(deliveries)
+  deliveries.add = async () => { throw new Error('Disk dolu') }
+  await assert.rejects(service.closeContract(request), /Disk dolu/)
+  assert.deepEqual(events.list(), before)
+  assert.deepEqual(events.deliveries('ada'), [])
+  deliveries.add = add
+  assert.deepEqual((await service.closeContract(request)).delivery.removed, ['old'])
+  assert.equal((await deliveries.list('ada')).length, 1)
+})
+
+test('ID-P346 Yazım sırasında gelen koruma kararı silmeyi ve yanlış teslim kaydını önler.', async t => {
+  const directory = await trialDirectory(t)
+  const deliveries = new FileContractDeliveries({directory})
+  const {service, events, holds} = server({deliveries, clock: {now}})
+  const before = events.list()
+  const add = deliveries.add.bind(deliveries)
+  deliveries.add = async (...args) => {
+    holds.add({organization: 'ada', events: ['old']})
+    return add(...args)
+  }
+  await assert.rejects(service.closeContract(request))
+  assert.deepEqual(events.list(), before)
+  assert.deepEqual(await deliveries.list('ada'), [])
+  deliveries.add = add
+  assert.deepEqual((await service.closeContract(request)).delivery.removed, [])
+})
+
+test('ID-P346 İki sunucu aynı anda yazınca her iki teslim kaydı da kalır.', async t => {
+  const directory = await trialDirectory(t)
+  const first = new FileContractDeliveries({directory})
+  const second = new FileContractDeliveries({directory})
+  const entry = {organization: 'ada', exportedAt: now, count: 1, retained: []}
+  await Promise.all([first.add({...entry, removed: ['one']}), second.add({...entry, removed: ['two']})])
+  assert.deepEqual((await first.list('ada')).flatMap(row => row.removed).sort(), ['one', 'two'])
+})
+
+test('ID-P346 Sunucu yalnız izin verilen teslim alanlarını gösterir.', async t => {
+  const directory = await trialDirectory(t)
+  const deliveries = new FileContractDeliveries({directory})
+  const {service} = server({deliveries, clock: {now}})
+  await service.closeContract(request)
+  const expected = await service.deliveries(request)
+  const [name] = await readdir(directory)
+  const file = join(directory, name)
+  const data = JSON.parse(await readFile(file, 'utf8'))
+  data.deliveries[0].extra = 'private'
+  data.deliveries[0].retained[0].extra = 'private'
+  await writeFile(file, JSON.stringify(data))
+  assert.equal(JSON.stringify(await deliveries.list('ada')).includes('private'), false)
+  assert.deepEqual(await service.deliveries(request), expected)
 })

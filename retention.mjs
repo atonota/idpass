@@ -22,7 +22,12 @@ export class MemoryOrganizationEvents {
   }
 
   // Snapshot, deletion and receipt must share a transaction in a durable store.
-  closeContract({organization, days, holds, now}) {
+  closeContract(options) {
+    return this.prepareContract(options).commit()
+  }
+
+  // Prepare the receipt without deleting anything while a durable store stages its write.
+  prepareContract({organization, days, holds, now}) {
     if (!validOrganization(organization) || !Number.isInteger(days) || days < 1 || days > MAX_DAYS ||
         !Number.isSafeInteger(now) || !(holds instanceof MemoryRetentionHolds)) {
       throw new TypeError('Geçersiz teslim isteği')
@@ -43,11 +48,25 @@ export class MemoryOrganizationEvents {
         protections.reduce((ms, hold) => Math.max(ms, hold.retainUntil - now), Math.max(0, remaining))
       retained.push({id: event.id, remainingMs})
     }
-    const {removed} = this.removeExpired({organization, before: now - days * DAY, ids, holds})
-    const delivery = {organization, exportedAt: now, count: records.length, removed, retained}
-    this.#deliveries.push(structuredClone(delivery))
-    // The receipt is also returned, so the caller can keep it in a durable store.
-    return {records, delivery}
+    const before = now - days * DAY
+    if (!Number.isFinite(new Date(before).getTime())) throw new TypeError('Geçersiz silme isteği')
+    const delivery = {organization, exportedAt: now, count: records.length, removed: ids, retained}
+    let committed = false
+    const commit = (publish = () => {}) => {
+      // Check immutable snapshots again after any asynchronous I/O. No await between
+      // this check, durable publication and deletion. A changed snapshot must be retried.
+      const unchanged = (a, b) => a.length === b.length && a.every((value, i) => value === b[i])
+      if (committed || !unchanged(records, this.list().filter(event => event.organization === organization)) ||
+          !unchanged(active, holds.active(organization))) {
+        throw new Error('Kurum kayıtları değişti. Yeniden deneyin.')
+      }
+      publish()
+      committed = true
+      this.removeExpired({organization, before, ids, holds})
+      this.#deliveries.push(structuredClone(delivery))
+      return {records, delivery}
+    }
+    return {delivery: structuredClone(delivery), commit}
   }
 
   record(event) {
