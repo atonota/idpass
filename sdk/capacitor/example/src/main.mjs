@@ -39,7 +39,7 @@ try {
     verify: (token, options) => jwtVerify(token, keys, options),
     authorize: capacitorBrowser({App, Browser})})
 } catch {
-  status.textContent = 'Ayar eksik. .env dosyasını .env.example dosyasına göre doldurun.'
+  status.textContent = 'Ayar eksik. .env dosyasını env.example dosyasına göre doldurun.'
   button.hidden = true
 }
 

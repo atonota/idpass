@@ -196,8 +196,8 @@ test('id-p310-example.test.mjs#uc: örnek temiz projede kurulacak dosyaları ta�
   // Each phone opens the sample only from a verified https app link.
   assert.match(config.appId, /^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+$/)
   assert.ok(existsSync(join(example, 'index.html')))
-  assert.ok(existsSync(join(example, '.env.example')))
-  const env = readFileSync(join(example, '.env.example'), 'utf8')
+  assert.ok(existsSync(join(example, 'env.example')))
+  const env = readFileSync(join(example, 'env.example'), 'utf8')
   assert.match(env, /^VITE_IDPASS_REDIRECT_URI=https:\/\//m)
   assert.doesNotMatch(env, /secret|password|parola/i)
 })
@@ -213,7 +213,7 @@ test('id-p310-example.test.mjs#dort: örnek boş klasörde kurulur ve derlenir',
     const pkg = JSON.parse(readFileSync(join(app, 'package.json'), 'utf8'))
     pkg.dependencies['@atonota/idpass'] = `file:${root}`
     writeFileSync(join(app, 'package.json'), JSON.stringify(pkg, null, 2))
-    writeFileSync(join(app, '.env'), readFileSync(join(app, '.env.example')))
+    writeFileSync(join(app, '.env'), readFileSync(join(app, 'env.example')))
     const run = (cmd, args) => execFileSync(cmd, args, {cwd: app, stdio: 'pipe', encoding: 'utf8', timeout: 300_000})
     run('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund'])
     run('npm', ['run', 'build'])

@@ -16,7 +16,7 @@ Uygulama bağlantısı, uygulamayı açan doğrulanmış bir `https` adresidir. 
 ## Kurulum
 
 1. Bu klasörde `npm install` komutunu çalıştırın.
-2. `.env.example` dosyasını `.env` adıyla kopyalayın.
+2. `env.example` dosyasını `.env` adıyla kopyalayın.
 3. `.env` dosyasına kendi Keycloak adresinizi, istemci adınızı ve uygulama bağlantınızı yazın.
 4. `npm run build` komutunu çalıştırın.
 5. `npx cap add ios` ve `npx cap add android` komutlarını çalıştırın.
