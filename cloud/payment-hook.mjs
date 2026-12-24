@@ -1,0 +1,158 @@
+// Applies a payment result from the payment provider to one invoice, at most once.
+// The provider's own library checks the signature of the raw notification. Nothing here checks a signature itself.
+// No card data is read or kept. Nothing here takes a payment.
+
+export const PAYMENT_SUCCEEDED = 'payment.succeeded'
+
+const ID = /^[A-Za-z0-9._~-]{1,128}$/
+const CURRENCY = /^[A-Z]{3}$/
+const MAX_BODY_BYTES = 64 * 1024
+
+const isId = value => typeof value === 'string' && ID.test(value)
+const isAmount = value => Number.isSafeInteger(value) && value > 0
+
+// One payment of one invoice of one account. The same three values are the same payment.
+export function paymentKey({account, invoice, amount}) {
+  return JSON.stringify([account, invoice, amount])
+}
+
+function frozen(status, reason) {
+  return Object.freeze(reason === undefined ? {status} : {status, reason})
+}
+
+// Reads the verified event. Amounts are whole minor units, for example kuruş.
+function paymentOf(event) {
+  if (!event || typeof event !== 'object' || Array.isArray(event)) return {bad: true}
+  if (event.type !== PAYMENT_SUCCEEDED) return {other: true}
+  const {account, invoice, amount, currency} = event
+  if (!isId(account) || !isId(invoice) || !isAmount(amount) || typeof currency !== 'string' || !CURRENCY.test(currency)) {
+    return {bad: true}
+  }
+  return {payment: {account, invoice, amount, currency}}
+}
+
+// verifyEvent({rawBody, signature}) is the payment provider's library call on the untouched body bytes.
+// It throws when the signature does not match and resolves to the event:
+//   {type, account, invoice, amount, currency}
+//
+// invoices is the server's trusted invoice store:
+//   read({account, invoice})      null, or {account, invoice, amount, currency, status: 'open' | 'paid' | ..., paymentKey?}
+//   markPaid({account, invoice, amount, currency, paymentKey})
+//                                 one atomic step. It turns an open invoice with this amount and currency into paid
+//                                 and keeps paymentKey. It resolves to true when it changed the invoice, otherwise false.
+export class PaymentResults {
+  #verifyEvent
+  #invoices
+
+  constructor({verifyEvent, invoices} = {}) {
+    if (typeof verifyEvent !== 'function') throw new TypeError('Geçersiz imza doğrulayıcı')
+    if (!invoices || typeof invoices.read !== 'function' || typeof invoices.markPaid !== 'function') {
+      throw new TypeError('Geçersiz fatura kaydı')
+    }
+    this.#verifyEvent = verifyEvent
+    this.#invoices = invoices
+  }
+
+  async #read(account, invoice) {
+    let row
+    try {
+      row = await this.#invoices.read({account, invoice})
+    } catch {
+      throw new Error('Fatura kaydı yanıt vermedi')
+    }
+    if (row === null) return null
+    if (!row || typeof row !== 'object' || row.account !== account || row.invoice !== invoice ||
+        !isAmount(row.amount) || typeof row.currency !== 'string' || typeof row.status !== 'string') {
+      throw new Error('Geçersiz fatura verisi')
+    }
+    return row
+  }
+
+  // input is {rawBody, signature}. rawBody is the request body exactly as it arrived.
+  // The answer is one of:
+  //   {status: 'paid'}                       the invoice was open and is now paid
+  //   {status: 'duplicate'}                  this payment was already applied
+  //   {status: 'ignored'}                    the event is not a successful payment
+  //   {status: 'kept', reason}               the invoice did not change
+  //   {status: 'rejected', reason}           the notification is not trusted
+  async apply({rawBody, signature} = {}) {
+    if (!(rawBody instanceof Uint8Array) || rawBody.byteLength === 0 || rawBody.byteLength > MAX_BODY_BYTES ||
+        typeof signature !== 'string' || signature === '') {
+      return frozen('rejected', 'bad-request')
+    }
+    let event
+    try {
+      event = await this.#verifyEvent({rawBody, signature})
+    } catch {
+      return frozen('rejected', 'bad-signature')
+    }
+    const read = paymentOf(event)
+    if (read.bad) return frozen('rejected', 'bad-event')
+    if (read.other) return frozen('ignored')
+    const {account, invoice, amount, currency} = read.payment
+    const key = paymentKey(read.payment)
+
+    const row = await this.#read(account, invoice)
+    if (row === null) return frozen('kept', 'unknown-invoice')
+    if (row.amount !== amount || row.currency !== currency) return frozen('kept', 'amount-mismatch')
+    if (row.status === 'paid') return row.paymentKey === key ? frozen('duplicate') : frozen('kept', 'already-paid')
+    if (row.status !== 'open') return frozen('kept', 'not-open')
+
+    let changed
+    try {
+      changed = await this.#invoices.markPaid({account, invoice, amount, currency, paymentKey: key})
+    } catch {
+      throw new Error('Fatura kaydı yanıt vermedi')
+    }
+    // Read back in both cases. A second copy of the same notification may have won the race.
+    const saved = await this.#read(account, invoice)
+    if (saved?.status === 'paid' && saved.paymentKey === key) return frozen(changed === true ? 'paid' : 'duplicate')
+    if (changed === true) throw new Error('Ödeme kaydedilemedi')
+    return frozen('kept', 'not-open')
+  }
+}
+
+const json = (status, body) => new Response(JSON.stringify(body), {status, headers: {'content-type': 'application/json'}})
+
+// The HTTP entry point for the provider's notification. It uses the standard Request and Response of Node.
+// signatureHeader is the header in which the provider sends its signature.
+export function paymentHookHandler(results, {signatureHeader} = {}) {
+  if (!(results instanceof PaymentResults)) throw new TypeError('Geçersiz ödeme işleyici')
+  if (typeof signatureHeader !== 'string' || !/^[a-z0-9-]+$/.test(signatureHeader)) throw new TypeError('Geçersiz imza başlığı')
+  return async request => {
+    if (request.method !== 'POST') return json(405, frozen('rejected', 'method'))
+    const length = Number(request.headers.get('content-length') ?? 0)
+    if (length > MAX_BODY_BYTES) return json(400, frozen('rejected', 'bad-request'))
+    let rawBody
+    try {
+      const reader = request.body.getReader()
+      const buffer = new Uint8Array(MAX_BODY_BYTES)
+      let used = 0
+      try {
+        while (true) {
+          const {done, value} = await reader.read()
+          if (done) break
+          if (value.byteLength > MAX_BODY_BYTES - used) {
+            await reader.cancel()
+            return json(400, frozen('rejected', 'bad-request'))
+          }
+          buffer.set(value, used)
+          used += value.byteLength
+        }
+        rawBody = buffer.slice(0, used)
+      } finally {
+        reader.releaseLock()
+      }
+    } catch {
+      return json(400, frozen('rejected', 'bad-request'))
+    }
+    let result
+    try {
+      result = await results.apply({rawBody, signature: request.headers.get(signatureHeader) ?? ''})
+    } catch {
+      // The provider sends the notification again later. Nothing changed for an invoice that could not be read.
+      return json(503, frozen('retry'))
+    }
+    return json(result.status === 'rejected' ? 400 : 200, result)
+  }
+}
