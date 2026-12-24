@@ -37,7 +37,7 @@ else:
 ORGANIZATION_DOCTYPE = "Idpass Organization"
 MEMBER_DOCTYPE = "Idpass Organization Member"
 CONSENT_DOCTYPE = "Idpass Overage Consent"
-OWNER_ROLE = "Owner"
+ADMIN_ROLE = "Admin"
 ALLOWED_FIELDS = frozenset({"organization", "quote_id", "total"})
 REQUIRED_FIELDS = frozenset({"quote_id", "total"})
 ORGANIZATION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,139}$")
@@ -78,7 +78,7 @@ def _saved(value: object, expected: Mapping) -> dict:
     if not isinstance(value, Mapping) or any(key not in value for key in ROW_FIELDS):
         raise bad
     row = {key: value[key] for key in ROW_FIELDS}
-    if row["organization"] != expected["organization"] or row["quote_id"] != expected["quote_id"]:
+    if any(row[key] != expected[key] for key in ("organization", "quote_id", "currency", "total_cents")):
         raise bad
     total = row["total_cents"]
     if isinstance(total, bool) or not isinstance(total, int) or not 0 <= total <= _plan.MAX_CENTS:
@@ -215,8 +215,10 @@ class FrappeOwnerAccess:
     def is_owner(self, user: str, organization: str) -> bool:
         f = self._frappe
         return bool(
-            f.has_permission(ORGANIZATION_DOCTYPE, ptype="read", doc=organization, user=user)
-            and f.db.exists(MEMBER_DOCTYPE, {"organization": organization, "user": user, "role": OWNER_ROLE})
+            user == f.session.user
+            and f.has_permission(ORGANIZATION_DOCTYPE, ptype="read", doc=organization, user=user)
+            and f.db.get_value(ORGANIZATION_DOCTYPE, organization, "owner_user") == user
+            and f.db.exists(MEMBER_DOCTYPE, {"organization": organization, "user": user, "role": ADMIN_ROLE})
         )
 
 

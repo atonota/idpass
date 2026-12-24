@@ -12,6 +12,7 @@ import pathlib
 import sys
 import unittest
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
@@ -47,14 +48,31 @@ class Session:
         return self.user
 
 
-class Access:
-    roles = {(OWNER, ORG): "Owner", (ADMIN, ORG): "Admin"}
+class Site:
+    """Frappe data access only. Both the creator and the other member are admins."""
 
-    def member_organizations(self, user):
-        return [org for (person, org) in self.roles if person == user]
+    def __init__(self, user, *, readable=True):
+        self.session = SimpleNamespace(user=user)
+        self.db = self
+        self.readable = readable
+        self.members = [
+            {"organization": ORG, "user": person, "role": "Admin"} for person in (OWNER, ADMIN)
+        ]
 
-    def is_owner(self, user, organization):
-        return self.roles.get((user, organization)) == "Owner"
+    def get_all(self, doctype, *, filters, pluck):
+        assert doctype == "Idpass Organization Member"
+        return [row[pluck] for row in self.members if filters.items() <= row.items()]
+
+    def exists(self, doctype, filters):
+        return bool(self.get_all(doctype, filters=filters, pluck="user"))
+
+    def get_value(self, doctype, name, field):
+        assert (doctype, name, field) == ("Idpass Organization", ORG, "owner_user")
+        return OWNER
+
+    def has_permission(self, doctype, *, ptype, doc, user):
+        return (self.readable and doctype == "Idpass Organization" and ptype == "read"
+                and doc == ORG and user == self.session.user)
 
 
 class Quotes:
@@ -86,9 +104,9 @@ class BrokenStore:
         raise OSError("database down")
 
 
-def approve(body, *, user=OWNER, record=None, store=None, clock=lambda: NOW):
+def approve(body, *, user=OWNER, record=None, store=None, clock=lambda: NOW, site=None):
     return consent.record_overage_consent(
-        body, session=Session(user), access=Access(),
+        body, session=Session(user), access=consent.FrappeOwnerAccess(site or Site(user)),
         quotes=Quotes(quote_record() if record is None else record),
         verifier=plan.HmacQuoteVerifier(KEY), store=store if store is not None else MemoryStore(),
         clock=clock,
@@ -96,6 +114,30 @@ def approve(body, *, user=OWNER, record=None, store=None, clock=lambda: NOW):
 
 
 class OverageConsentTest(unittest.TestCase):
+    def test_organization_schema_and_owner_permissions(self):
+        def fields(name):
+            path = DOCTYPE_DIR.parent / name / f"{name}.json"
+            return {f["fieldname"]: f for f in json.loads(path.read_text(encoding="utf-8"))["fields"]}
+
+        self.assertEqual(fields("idpass_organization_member")["role"]["options"], "Admin")
+        self.assertEqual(fields("idpass_organization")["owner_user"]["options"], "User")
+        missing = Site(OWNER)
+        missing.members = []
+        for site in (missing, Site(OWNER, readable=False), Site(ADMIN)):
+            with self.assertRaises(consent.PermissionDenied):
+                approve({"organization": ORG, "quote_id": "Q-P284-1", "total": "70.00"}, site=site)
+
+    def test_repeated_approval_checks_stored_amount_and_currency(self):
+        request = {"quote_id": "Q-P284-1", "total": "70.00"}
+        for field, value in (("currency", "EUR"), ("total_cents", 7001)):
+            with self.subTest(field=field):
+                store = MemoryStore()
+                approve(request, store=store)
+                store.rows[(ORG, "Q-P284-1")][field] = value
+                with self.assertRaises(consent.SaveFailed):
+                    approve(request, store=store)
+                self.assertEqual(store.writes, 1)
+
     def test_a_owner_approval_is_kept_with_moment_and_price_version(self):
         store = MemoryStore()
         result = approve({"quote_id": "Q-P284-1", "total": "70.00"}, store=store)
