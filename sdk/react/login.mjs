@@ -61,6 +61,20 @@ function readCallback(href, redirectUri, issuer) {
   return {...invalid, state, denied: values.get('error') === 'access_denied'}
 }
 
+function decodeJwtPayload(jwt) {
+  if (typeof jwt !== 'string') return null
+  const parts = jwt.split('.')
+  if (parts.length !== 3 || !parts[1]) return null
+  try {
+    const base64 = parts[1].replaceAll('-', '+').replaceAll('_', '/').padEnd(Math.ceil(parts[1].length / 4) * 4, '=')
+    const binary = atob(base64)
+    const bytes = Uint8Array.from(binary, ch => ch.charCodeAt(0))
+    return JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes))
+  } catch {
+    return null
+  }
+}
+
 export class ReactLogin {
   #registration
   #issuer
@@ -70,6 +84,8 @@ export class ReactLogin {
   #location
   #history
   #now
+  #expiresAt = null
+  #expiryTimer = null
   #listeners = new Set()
   #snapshot = snapshotOf('idle')
   #started = null
@@ -101,33 +117,45 @@ export class ReactLogin {
     this.#now = now
     this.#adapter = new Keycloak(registration.adapterConfig)
     this.#adapter.onTokenExpired = () => {
+      this.#expiresAt = null
       this.#drop()
       if (this.#snapshot.authenticated) this.#publish('guest')
     }
   }
 
-  get snapshot() { return this.#snapshot }
+  get snapshot() { return this.#isExpired() ? snapshotOf('guest') : this.#snapshot }
   get listenerCount() { return this.#listeners.size }
 
   // Returns the function that removes the listener.
   subscribe(listener) {
     if (typeof listener !== 'function') throw new TypeError('Geçersiz giriş dinleyicisi')
+    this.#expireIfNeeded()
     this.#listeners.add(listener)
-    return () => { this.#listeners.delete(listener) }
+    if (this.#listeners.size === 1) this.#watchExpiry()
+    return () => {
+      this.#listeners.delete(listener)
+      if (!this.#listeners.size) this.#watchExpiry()
+    }
   }
 
   // Runs once per page. Several calls share the same start.
   start() {
+    this.#expireIfNeeded()
     this.#started ??= this.#begin().catch(() => {
+      this.#expiresAt = null
       this.#drop()
       this.#publish('error')
     })
-    return this.#started.then(() => this.#snapshot)
+    return this.#started.then(() => {
+      this.#expireIfNeeded()
+      return this.#snapshot
+    })
   }
 
   // Sends the browser to the idpass sign-in page.
   async signIn() {
     await this.start()
+    this.#expireIfNeeded()
     if (this.#snapshot.authenticated) return this.#snapshot
     const url = this.#checkLoginUrl(await this.#adapter.createLoginUrl({redirectUri: this.#registration.redirectUri}))
     const state = url.searchParams.get('state')
@@ -162,12 +190,49 @@ export class ReactLogin {
       const access = adapter.tokenParsed
       if (!adapter.authenticated || !access || access.sub !== identity.subject || access.iss !== identity.issuer ||
           access.azp !== this.#registration.clientId) throw new Error('token')
+      if (access.exp !== undefined && (!Number.isFinite(access.exp) || access.exp * 1000 <= this.#now())) {
+        throw new Error('token')
+      }
+      const idPayload = decodeJwtPayload(adapter.idToken)
+      const ends = [idPayload?.exp, access.exp].filter(Number.isFinite).map(sec => sec * 1000)
+      if (ends.some(ms => ms <= this.#now())) throw new Error('token')
+      this.#expiresAt = ends.length > 0 ? Math.min(...ends) : null
     } catch {
+      this.#expiresAt = null
       this.#drop()
       this.#publish('rejected')
       return
     }
     this.#publish('authenticated', Object.freeze({issuer: identity.issuer, subject: identity.subject}))
+  }
+
+  // Keycloak reports access-token expiry. The verified ID token can expire sooner.
+  #watchExpiry() {
+    clearTimeout(this.#expiryTimer)
+    this.#expiryTimer = null
+    if (!this.#listeners.size || !this.#snapshot.authenticated || this.#expiresAt === null) return
+    const delay = Math.min(2_147_483_647, Math.max(0, this.#expiresAt - this.#now()))
+    this.#expiryTimer = setTimeout(() => {
+      this.#expireIfNeeded()
+      if (this.#snapshot.authenticated) this.#watchExpiry()
+    }, delay)
+    this.#expiryTimer.unref?.()
+  }
+
+  #isExpired() {
+    if (!this.#snapshot.authenticated) return false
+    if (this.#expiresAt !== null && this.#now() >= this.#expiresAt) return true
+    if (typeof this.#adapter.isTokenExpired === 'function') {
+      try { return this.#adapter.isTokenExpired() === true } catch { return true }
+    }
+    return false
+  }
+
+  #expireIfNeeded() {
+    if (!this.#isExpired()) return
+    this.#expiresAt = null
+    this.#drop()
+    this.#publish('guest')
   }
 
   // The saved state is used once. An old or broken entry counts as missing.
@@ -215,6 +280,7 @@ export class ReactLogin {
 
   #publish(status, identity = null) {
     this.#snapshot = snapshotOf(status, identity)
+    this.#watchExpiry()
     for (const listener of [...this.#listeners]) {
       try { listener(this.#snapshot) } catch {}
     }
