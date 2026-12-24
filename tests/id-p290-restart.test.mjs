@@ -89,3 +89,80 @@ test('ID-P290: aynı anda gelen bildirimler sırayla yazılır', async t => {
   assert.equal((await after.access('acme')).billing, 'paid')
   assert.equal((await after.access('beta')).billing, 'overdue')
 })
+
+test('ID-P290: iki bağımsız okuyucu aynı dosyada eski olayı reddeder ve iki kurumu da korur', async t => {
+  const path = await folder(t)
+  const first = start(paymentResultFile(path))
+  const second = start(paymentResultFile(path))
+  const results = await Promise.all([
+    first.continuity.paymentResult(declined('acme', T0 + 1)),
+    second.continuity.paymentResult(succeeded('acme', T0)),
+    second.continuity.paymentResult(declined('beta', T0)),
+  ])
+  assert.deepEqual(results, [{status: 'applied', state: 'declined'}, {status: 'stale'}, {status: 'applied', state: 'declined'}])
+  const after = start(paymentResultFile(path))
+  assert.equal((await after.access('acme')).billing, 'overdue')
+  assert.equal((await after.access('beta')).billing, 'overdue')
+  assert.deepEqual(after.notices, [])
+})
+
+test('ID-P290: ayrı depoların doğrudan yazımları birbirini silmez', async t => {
+  const path = await folder(t)
+  const record = {state: 'declined', invoice: 'INV-9', occurredAt: T0, notified: true}
+  await Promise.all(['acme', 'beta'].map(name => paymentResultFile(path).set(name, record)))
+  const saved = paymentResultFile(path)
+  assert.deepEqual(await saved.get('acme'), record)
+  assert.deepEqual(await saved.get('beta'), record)
+})
+
+test('ID-P290: özel kurum adları saklanır ve geçersiz ödeme türleri reddedilir', async t => {
+  const path = await folder(t)
+  const first = start(paymentResultFile(path))
+  await first.continuity.paymentResult(declined('__proto__', T0))
+  const after = start(paymentResultFile(path))
+  assert.equal((await after.access('__proto__')).billing, 'overdue')
+  assert.deepEqual(after.notices, [])
+  const before = await readFile(path, 'utf8')
+  for (const type of ['__proto__', 'constructor', 'toString', ['payment.succeeded']]) {
+    assert.deepEqual(await after.continuity.paymentResult(event(type, 'acme', T0)), {status: 'rejected', reason: 'bad-event'})
+  }
+  assert.equal(await readFile(path, 'utf8'), before)
+})
+
+test('ID-P290: bozuk ödeme kaydında oturum sürer ama ücretli eklenti açılamaz', async t => {
+  const path = await folder(t)
+  const app = start(paymentResultFile(path))
+  for (const data of ['{bozuk', '{"acme":null}', '{"acme":{"state":"paid"}}']) {
+    await writeFile(path, data)
+    assert.deepEqual(await app.access('acme'), {status: 'allowed', subject: 'ayse', billing: 'unknown'})
+    assert.deepEqual(await app.addon('acme'), {status: 'blocked', reason: 'billing-unknown'})
+    assert.deepEqual(app.notices, [])
+    assert.equal(await readFile(path, 'utf8'), data)
+  }
+})
+
+test('ID-P290: geciken bildirim diğer kurumu bekletmez ve yeni ödemeyi geri almaz', {timeout: 5000}, async t => {
+  const path = await folder(t)
+  const started = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const slow = new BillingContinuity({
+    session: async () => ({active: false}),
+    billing: async () => ({overdue: false}),
+    notifyAdmins: async () => { started.resolve(); await release.promise },
+    payments: paymentResultFile(path),
+  })
+  const pending = slow.paymentResult(declined('acme', T0))
+  await started.promise
+  const other = start(paymentResultFile(path))
+  try {
+    assert.equal((await other.continuity.paymentResult(declined('beta', T0))).status, 'applied')
+    assert.equal((await other.continuity.paymentResult(succeeded('acme', T0 + 1))).status, 'applied')
+  } finally {
+    release.resolve()
+    await pending
+  }
+  const after = start(paymentResultFile(path))
+  assert.equal((await after.access('acme')).billing, 'paid')
+  assert.equal((await after.access('beta')).billing, 'overdue')
+  assert.deepEqual(after.notices, [])
+})
