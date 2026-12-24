@@ -85,6 +85,7 @@ export class ReactLogin {
   #history
   #now
   #expiresAt = null
+  #expiryTimer = null
   #listeners = new Set()
   #snapshot = snapshotOf('idle')
   #started = null
@@ -130,7 +131,11 @@ export class ReactLogin {
     if (typeof listener !== 'function') throw new TypeError('Geçersiz giriş dinleyicisi')
     this.#expireIfNeeded()
     this.#listeners.add(listener)
-    return () => { this.#listeners.delete(listener) }
+    if (this.#listeners.size === 1) this.#watchExpiry()
+    return () => {
+      this.#listeners.delete(listener)
+      if (!this.#listeners.size) this.#watchExpiry()
+    }
   }
 
   // Runs once per page. Several calls share the same start.
@@ -201,6 +206,19 @@ export class ReactLogin {
     this.#publish('authenticated', Object.freeze({issuer: identity.issuer, subject: identity.subject}))
   }
 
+  // Keycloak reports access-token expiry. The verified ID token can expire sooner.
+  #watchExpiry() {
+    clearTimeout(this.#expiryTimer)
+    this.#expiryTimer = null
+    if (!this.#listeners.size || !this.#snapshot.authenticated || this.#expiresAt === null) return
+    const delay = Math.min(2_147_483_647, Math.max(0, this.#expiresAt - this.#now()))
+    this.#expiryTimer = setTimeout(() => {
+      this.#expireIfNeeded()
+      if (this.#snapshot.authenticated) this.#watchExpiry()
+    }, delay)
+    this.#expiryTimer.unref?.()
+  }
+
   #isExpired() {
     if (!this.#snapshot.authenticated) return false
     if (this.#expiresAt !== null && this.#now() >= this.#expiresAt) return true
@@ -262,6 +280,7 @@ export class ReactLogin {
 
   #publish(status, identity = null) {
     this.#snapshot = snapshotOf(status, identity)
+    this.#watchExpiry()
     for (const listener of [...this.#listeners]) {
       try { listener(this.#snapshot) } catch {}
     }

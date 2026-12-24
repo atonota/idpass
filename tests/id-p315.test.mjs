@@ -278,7 +278,7 @@ async function createOfflineProvider(issuer, clientId, now) {
   }
 }
 
-function createOfflineKeycloak(tab, provider, issuer, clientId, subject, ttlSeconds, now) {
+function createOfflineKeycloak(tab, provider, issuer, clientId, subject, ttlSeconds, now, accessTtlSeconds = ttlSeconds) {
   return class OfflineKeycloak {
     static instances = []
     authenticated = false
@@ -298,7 +298,7 @@ function createOfflineKeycloak(tab, provider, issuer, clientId, subject, ttlSeco
       if (!saved || !params.get('code')) return false
       tab.local.removeItem('kc-callback-' + state)
       const callback = JSON.parse(saved)
-      const exp = Math.floor(now() / 1000) + ttlSeconds
+      const exp = Math.floor(now() / 1000) + accessTtlSeconds
       this.idToken = await provider.sign({sub: subject, nonce: callback.nonce}, ttlSeconds)
       this.token = 'trial-access'
       this.tokenParsed = {iss: issuer, sub: subject, azp: clientId, exp}
@@ -457,7 +457,8 @@ test('ID-P315-A: temiz projeye kurulan sdk/react/example ekrandan ayrılıp dön
   }
 })
 
-test('ID-P315-B: sdk/react/example süresi geçen oturumu ekrana dönünce ve yenilemede tekrar göstermez', async () => {
+test('ID-P315-B: sdk/react/example süresi geçen oturumu ekrana dönünce ve yenilemede tekrar göstermez', async t => {
+  t.mock.timers.enable({apis: ['setTimeout']})
   const {ExampleApp, createExampleLogin} = await loadInstalledExample()
   const appConfig = {
     url: 'http://localhost:8080',
@@ -468,7 +469,7 @@ test('ID-P315-B: sdk/react/example süresi geçen oturumu ekrana dönünce ve ye
   const issuer = `${appConfig.url}/realms/${appConfig.realm}`
 
   // Both expiry paths while away on Settings: (1) clock passes token exp before timer fires, (2) onTokenExpired callback fires.
-  for (const mode of ['clock', 'callback']) {
+  for (const mode of ['clock', 'callback', 'active']) {
     let clock = 1_700_000_000_000
     const now = () => clock
     const provider = await createOfflineProvider(issuer, appConfig.clientId, now)
@@ -479,7 +480,8 @@ test('ID-P315-B: sdk/react/example süresi geçen oturumu ekrana dönünce ve ye
       location: {href: appConfig.redirectUri, assigned: null, assign(url) { this.assigned = url }},
       history: {state: null, replaceState(_s, _t, url) { tab.location.href = new URL(url, tab.location.href).href }},
     }
-    const Keycloak = createOfflineKeycloak(tab, provider, issuer, appConfig.clientId, subject, SHORT_TOKEN_SECONDS, now)
+    const Keycloak = createOfflineKeycloak(tab, provider, issuer, appConfig.clientId, subject, SHORT_TOKEN_SECONDS, now,
+      mode === 'active' ? 300 : SHORT_TOKEN_SECONDS)
 
     const initialLogin = createExampleLogin({
       app: appConfig, Keycloak, jose: offlineJose,
@@ -499,12 +501,29 @@ test('ID-P315-B: sdk/react/example süresi geçen oturumu ekrana dönünce ve ye
     assert.equal(view.findById('profil').props['data-status'], 'authenticated')
     assert.equal(view.textOf('kisi'), subject)
 
+    if (mode === 'active') {
+      // The ID token expires first. There is no access-token callback or navigation.
+      clock += SHORT_TOKEN_SECONDS * 1000 - 1
+      t.mock.timers.tick(SHORT_TOKEN_SECONDS * 1000 - 1)
+      assert.equal(view.textOf('kisi'), subject)
+      clock += 1
+      t.mock.timers.tick(1)
+      assert.equal(view.findById('profil').props['data-status'], 'guest')
+      assert.equal(view.findById('kisi'), null)
+      assert.ok(view.findById('giris'))
+      assert.equal(Keycloak.instances.at(-1).cleared, 1)
+      view.unmount()
+      continue
+    }
+
     // Leave Profile for Settings while session expires.
     view.click('ekran-ayarlar')
     assert.ok(view.findById('ayarlar'))
     assert.equal(login.listenerCount, 0)
 
     clock += (SHORT_TOKEN_SECONDS + 3) * 1000
+    t.mock.timers.tick((SHORT_TOKEN_SECONDS + 3) * 1000)
+    assert.equal(Keycloak.instances.at(-1).cleared, 0, 'son dinleyici ayrılınca zamanlayıcı iptal edilmeli')
     if (mode === 'callback') Keycloak.instances.at(-1).onTokenExpired()
 
     // Return to Profile: expired session must never be shown again.
