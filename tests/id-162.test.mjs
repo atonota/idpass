@@ -16,7 +16,16 @@ test('ID-162: paketi temiz projede kur, giriş başlat ve uyumsuz ana sürümü 
   }
   const [pack] = JSON.parse(npm(root, 'pack', '--pack-destination', temp, '--json'))
   const files = pack.files.map(item => item.path)
-  assert.ok(files.every(f => /^(?:package\.json|LICENSE|README\.md|(?:(?:sdk|cloud|account|oidc)\/)?[\w-]+\.mjs)$/.test(f)), 'Unexpected files in SDK')
+  const adapters = {
+    react: 'ReactLogin',
+    vue: 'VueLogin',
+    nextjs: 'createNextLogin',
+    reactnative: 'ReactNativeLogin',
+    capacitor: 'CapacitorLogin',
+  }
+  const entries = Object.keys(adapters).map(name => 'sdk/' + name + '/login.mjs')
+  assert.ok(files.every(f => entries.includes(f) || /^(?:package\.json|LICENSE|README\.md|(?:(?:sdk|cloud|account|oidc)\/)?[\w-]+\.mjs)$/.test(f)), 'Unexpected files in SDK')
+  for (const entry of entries) assert.ok(files.includes(entry), 'Missing SDK entry: ' + entry)
   for (const major of [26, 27]) {
     const dir = join(temp, String(major))
     const peer = join(dir, 'peer')
@@ -36,6 +45,11 @@ test('ID-162: paketi temiz projede kur, giriş başlat ve uyumsuz ana sürümü 
     const script = `
       import {Idpass} from '@atonota/idpass'
       import assert from 'node:assert/strict'
+      for (const [name, symbol] of Object.entries(${JSON.stringify(adapters)})) {
+        const entry = '@atonota/idpass/sdk/' + name + '/login'
+        const adapter = await import(entry)
+        assert.equal(typeof adapter[symbol], 'function', entry + ' does not export ' + symbol)
+      }
       let started = false
       const url = 'https://app.example/cb'
       const client = new Idpass({
