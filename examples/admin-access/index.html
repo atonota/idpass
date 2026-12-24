@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <!-- Isolated local trial settings. Never read from query parameters. -->
+  <meta name="idpass-url" content="http://localhost:8080">
+  <meta name="idpass-realm" content="idpass-local">
+  <meta name="idpass-client" content="idpass-local">
+  <title>idpass yönetim paneli örneği</title>
+  <script type="importmap">
+  {
+    "imports": {
+      "@atonota/idpass": "/idpass/headless.mjs",
+      "keycloak-js": "/node_modules/keycloak-js/lib/keycloak.js"
+    }
+  }
+  </script>
+  <style>
+    :root {
+      --font: Outfit, system-ui, sans-serif;
+      --color-text: #1d2433;
+      --color-muted: #4a5468;
+      --color-page: #f6f7f9;
+      --color-surface: #ffffff;
+      --color-border: #cfd6e4;
+      --color-action: #234f9c;
+      --color-action-hover: #1b3f7d;
+      --color-on-action: #ffffff;
+      --space: 1rem;
+      --radius: 0.5rem;
+      --hit: 2.75rem;
+    }
+    body {
+      margin: 0; padding: var(--space); font: 1rem/1.5 var(--font);
+      color: var(--color-text); background: var(--color-page);
+    }
+    main { max-width: 42rem; margin: 0 auto; }
+    #status { color: var(--color-muted); min-height: 1.5em; }
+    #panel {
+      margin-top: var(--space); padding: var(--space);
+      background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius);
+    }
+    .field { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; }
+    input {
+      min-height: var(--hit); padding: 0 0.75rem; font: inherit;
+      border: 1px solid var(--color-border); border-radius: var(--radius);
+    }
+    button {
+      min-height: var(--hit); padding: 0 1.25rem; border: 0; border-radius: var(--radius);
+      font: inherit; color: var(--color-on-action); background: var(--color-action); cursor: pointer;
+    }
+    button:hover { background: var(--color-action-hover); }
+    button:focus-visible { outline: none; text-decoration: underline; text-decoration-thickness: 0.2em; text-underline-offset: 0.25em; }
+    @media (forced-colors: active) { button:focus-visible { outline: 2px solid CanvasText; } }
+  </style>
+  <script type="module" src="/main.mjs"></script>
+</head>
+<body>
+  <main>
+    <h1>Yönetim paneli</h1>
+    <p id="status" role="status" aria-live="polite"></p>
+    <button id="sign-in" type="button">Yönetici girişi</button>
+    <section id="panel" hidden aria-labelledby="settings-title">
+      <h2 id="settings-title">Oturum süresi ayarı</h2>
+      <div class="field">
+        <label for="idle-timeout">Boşta kalma süresi (saniye)</label>
+        <input id="idle-timeout" type="number" min="60" max="36000" value="1800">
+        <button id="save-timeout" type="button">Süreyi kaydet</button>
+      </div>
+      <h2>Değişiklik kayıtları</h2>
+      <ul id="history"></ul>
+    </section>
+  </main>
+</body>
+</html>
