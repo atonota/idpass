@@ -191,7 +191,7 @@ class FrappeOrganizationStore:
         )
         return dict(found) if found else None
 
-    def insert(self, *, title: str, owner: Owner) -> dict:
+    def insert(self, *, title: str, owner: Owner) -> dict | None:
         doc = self._frappe.get_doc(
             {
                 "doctype": self._doctype,
@@ -203,13 +203,25 @@ class FrappeOrganizationStore:
         from .records import insert_record
 
         insert_record(doc)
-        return {
-            "name": doc.name,
-            "organization_name": doc.get("organization_name"),
-            "owner_subject": doc.get("owner_subject"),
-            "owner_user": doc.get("owner_user"),
-            "free_monthly_users": doc.get("free_monthly_users"),
-        }
+        # Read the stored row back. Right after insert the document may still hold the
+        # Int default as text ("10000"). The database holds the real value.
+        name = doc.name
+        if not isinstance(name, str) or not name:
+            return None
+        saved = self._frappe.db.get_value(
+            self._doctype,
+            {
+                "name": name,
+                "owner_subject": owner.subject,
+                "owner_user": owner.user,
+                "organization_name": title,
+            },
+            ["name", "organization_name", "owner_subject", "owner_user", "free_monthly_users"],
+            as_dict=True,
+        )
+        if not saved or saved.get("name") != name:
+            return None
+        return dict(saved)
 
 
 def _post_endpoint(fn):
