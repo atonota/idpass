@@ -1,28 +1,537 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {execFileSync, spawn, spawnSync} from 'node:child_process'
-import {randomBytes} from 'node:crypto'
-import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs'
+import {createHash, randomBytes, randomUUID} from 'node:crypto'
+import {cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs'
 import {createServer} from 'node:http'
 import {homedir, tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {fileURLToPath} from 'node:url'
+import {fileURLToPath, pathToFileURL} from 'node:url'
 import {KEYCLOAK_IMAGE} from '../cluster.mjs'
 
-// ID-P315 (IP-P20): the packed @atonota/idpass is installed into a clean React project.
-// The sdk/react sample is bundled there and opened in a real Chromium against a real Keycloak.
-// Keycloak runs in a throwaway local container. Every realm, person and password is made for this run.
-// No production service, real account or customer data is used.
+// ID-P315 (IP-P20): the packed @atonota/idpass is installed into a clean copy of sdk/react/example.
+// Offline tests run sdk/react/example against the packed @atonota/idpass tarball in every CI run.
+// Live tests bundle sdk/react/example and open it in a real Chromium against a real local Keycloak.
+// Every realm, person and password is made for this single run. No production service or real customer data is used.
 //
-// IDPASS_P315_CANLI=1     runs the live trial. Without it both tests are skipped, never passed.
+// IDPASS_P315_CANLI=1     runs the live Keycloak + Chromium trial. Without it the two live tests are skipped, never passed.
 // IDPASS_KEYCLOAK_IMAGE   optional Keycloak image, for example the one built from this repository
 // IDPASS_CHROME           optional Chromium path
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
+const EXAMPLE_DIR = join(ROOT, 'sdk/react/example')
 const IMAGE = process.env.IDPASS_KEYCLOAK_IMAGE || KEYCLOAK_IMAGE
-// Exact versions, so the clean project is the same on every run.
-const DEPENDENCIES = ['react@19.3.1', 'react-dom@19.3.1', 'keycloak-js@26.2.5', 'jose@6.3.1', 'esbuild@0.28.2']
 const SHORT_TOKEN_SECONDS = 15
+
+const run = (command, args, options = {}) =>
+  execFileSync(command, args, {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...options})
+const wait = ms => new Promise(done => setTimeout(done, ms))
+
+// Minimal React reconciler for component tests of sdk/react/example/src/app.mjs without DOM dependencies.
+function createTestReact() {
+  const instance = {
+    states: [],
+    effects: [],
+    cleanups: new Map(),
+    prevDeps: new Map(),
+    hookIndex: 0,
+    root: null,
+    tree: null,
+    render() {
+      this.hookIndex = 0
+      const activeHooks = new Set()
+      this.tree = renderNode(this.root, activeHooks)
+      // Run effects after render; clean up hooks that unmounted when switching screens.
+      for (const [key, cleanup] of [...this.cleanups.entries()]) {
+        if (!activeHooks.has(key)) {
+          this.cleanups.delete(key)
+          this.prevDeps.delete(key)
+          cleanup?.()
+        }
+      }
+      const pending = this.effects.splice(0)
+      for (const {key, effect, deps} of pending) {
+        const prev = this.prevDeps.get(key)
+        const changed = !prev || !deps || deps.length !== prev.length || deps.some((d, i) => !Object.is(d, prev[i]))
+        if (changed) {
+          this.cleanups.get(key)?.()
+          this.prevDeps.set(key, deps)
+          const cleanup = effect()
+          if (typeof cleanup === 'function') this.cleanups.set(key, cleanup)
+          else this.cleanups.delete(key)
+        }
+      }
+      return this.tree
+    },
+    unmount() {
+      for (const cleanup of this.cleanups.values()) cleanup?.()
+      this.cleanups.clear()
+      this.prevDeps.clear()
+      this.tree = null
+    },
+  }
+
+  let currentPath = 'root'
+
+  function renderNode(node, activeHooks, path = '0') {
+    if (node == null || typeof node === 'boolean') return null
+    if (typeof node === 'string' || typeof node === 'number') return String(node)
+    if (Array.isArray(node)) return node.map((child, idx) => renderNode(child, activeHooks, `${path}.${idx}`)).filter(Boolean)
+    if (typeof node.type === 'function') {
+      const prevPath = currentPath
+      currentPath = `${path}:${node.type.name || 'fn'}`
+      const localStart = instance.hookIndex
+      const rendered = node.type(node.props)
+      const localEnd = instance.hookIndex
+      for (let i = localStart; i < localEnd; i++) activeHooks.add(`${currentPath}#${i - localStart}`)
+      currentPath = prevPath
+      return renderNode(rendered, activeHooks, `${path}>`)
+    }
+    const children = node.children.flatMap((child, idx) => {
+      const r = renderNode(child, activeHooks, `${path}.${idx}`)
+      return Array.isArray(r) ? r : r != null ? [r] : []
+    })
+    return {type: node.type, props: node.props, children}
+  }
+
+  const slotMap = new Map()
+  let localCounter = 0
+  let activeComponentPath = ''
+
+  const React = {
+    createElement(type, props, ...children) {
+      return {type, props: {...(props || {}), children: children.length <= 1 ? children[0] : children}, children}
+    },
+    useState(initial) {
+      const key = `${currentPath}#state#${localCounter++}`
+      if (!slotMap.has(key)) slotMap.set(key, typeof initial === 'function' ? initial() : initial)
+      const set = next => {
+        const prev = slotMap.get(key)
+        const value = typeof next === 'function' ? next(prev) : next
+        slotMap.set(key, value)
+        if (!Object.is(prev, value)) fullRender()
+      }
+      return [slotMap.get(key), set]
+    },
+    useEffect(effect, deps) {
+      const key = `${currentPath}#effect#${localCounter++}`
+      instance.effects.push({key, effect, deps})
+    },
+  }
+
+  function walk(node, activeComponents, path = '0') {
+    if (node == null || typeof node === 'boolean') return null
+    if (typeof node === 'string' || typeof node === 'number') return String(node)
+    if (Array.isArray(node)) return node.flatMap((c, i) => { const r = walk(c, activeComponents, `${path}.${i}`); return r == null ? [] : [r] })
+    if (typeof node.type === 'function') {
+      const compPath = `${path}:${node.type.name || 'fn'}`
+      activeComponents.add(compPath)
+      const prevComp = activeComponentPath
+      const prevCounter = localCounter
+      const prevPath = currentPath
+      activeComponentPath = compPath
+      currentPath = compPath
+      localCounter = 0
+      const out = node.type(node.props)
+      currentPath = prevPath
+      localCounter = prevCounter
+      activeComponentPath = prevComp
+      return walk(out, activeComponents, `${compPath}>`)
+    }
+    const children = node.children.flatMap((c, i) => {
+      const r = walk(c, activeComponents, `${path}.${i}`)
+      return Array.isArray(r) ? r : r == null ? [] : [r]
+    })
+    return {type: node.type, props: node.props, children}
+  }
+
+  function fullRender() {
+    const activeComponents = new Set()
+    instance.effects.length = 0
+    instance.tree = walk(instance.root, activeComponents)
+    for (const key of [...slotMap.keys()]) {
+      const comp = key.split('#')[0]
+      if (!activeComponents.has(comp)) slotMap.delete(key)
+    }
+    for (const [key, cleanup] of [...instance.cleanups.entries()]) {
+      const comp = key.split('#')[0]
+      if (!activeComponents.has(comp)) {
+        instance.cleanups.delete(key)
+        instance.prevDeps.delete(key)
+        cleanup?.()
+      }
+    }
+    for (const [key] of [...instance.prevDeps.entries()]) {
+      const comp = key.split('#')[0]
+      if (!activeComponents.has(comp)) instance.prevDeps.delete(key)
+    }
+    const pending = instance.effects.splice(0)
+    for (const {key, effect, deps} of pending) {
+      const prev = instance.prevDeps.get(key)
+      const changed = !prev || !deps || deps.length !== prev.length || deps.some((d, i) => !Object.is(d, prev[i]))
+      if (changed) {
+        instance.cleanups.get(key)?.()
+        instance.prevDeps.set(key, deps)
+        const cleanup = effect()
+        if (typeof cleanup === 'function') instance.cleanups.set(key, cleanup)
+        else instance.cleanups.delete(key)
+      }
+    }
+    return instance.tree
+  }
+
+  return {
+    React,
+    mount(element) {
+      instance.root = element
+      fullRender()
+      return {
+        get tree() { return instance.tree },
+        findById: id => findElement(instance.tree, el => el.props?.id === id),
+        textOf: id => textContent(findElement(instance.tree, el => el.props?.id === id)),
+        click(id) {
+          const target = findElement(instance.tree, el => el.props?.id === id)
+          assert.ok(target, `#${id} bulunamadı`)
+          return target.props.onClick()
+        },
+        unmount() {
+          for (const cleanup of instance.cleanups.values()) cleanup?.()
+          instance.cleanups.clear()
+          instance.prevDeps.clear()
+          slotMap.clear()
+          instance.tree = null
+        },
+      }
+    },
+  }
+}
+
+function findElement(node, match) {
+  if (!node || typeof node !== 'object') return null
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const found = findElement(item, match)
+      if (found) return found
+    }
+    return null
+  }
+  if (match(node)) return node
+  return findElement(node.children, match)
+}
+
+function textContent(node) {
+  if (node == null) return null
+  if (typeof node === 'string') return node
+  if (Array.isArray(node)) return node.map(textContent).join('')
+  return textContent(node.children)
+}
+
+// Offline WebCrypto JOSE + PKCE stand-ins used only for the offline example package tests.
+const b64 = bytes => Buffer.from(bytes).toString('base64url')
+const jsonB64 = value => b64(new TextEncoder().encode(JSON.stringify(value)))
+const RS256 = {name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256'}
+
+const offlineJose = {
+  createLocalJWKSet(jwks) {
+    return async header => {
+      const found = jwks.keys.filter(key => key.kid === header.kid)
+      if (found.length !== 1) throw Object.assign(new Error('no key'), {code: 'ERR_JWKS_NO_MATCHING_KEY'})
+      return crypto.subtle.importKey('jwk', {kty: 'RSA', n: found[0].n, e: found[0].e}, RS256, false, ['verify'])
+    }
+  },
+  async jwtVerify(token, getKey, {issuer: iss, audience, algorithms}) {
+    const [h, p, s] = token.split('.')
+    const header = JSON.parse(Buffer.from(h, 'base64url'))
+    if (!algorithms.includes(header.alg)) throw new Error('alg')
+    const key = await getKey(header, {payload: p, signature: s})
+    const ok = await crypto.subtle.verify(RS256, key, Buffer.from(s, 'base64url'), new TextEncoder().encode(`${h}.${p}`))
+    if (!ok) throw new Error('signature')
+    const payload = JSON.parse(Buffer.from(p, 'base64url'))
+    if (payload.iss !== iss || ![payload.aud].flat().includes(audience)) throw new Error('claims')
+    return {payload, protectedHeader: header}
+  },
+}
+
+class MemoryStorage {
+  #items = new Map()
+  getItem(key) { return this.#items.has(key) ? this.#items.get(key) : null }
+  setItem(key, value) { this.#items.set(key, String(value)) }
+  removeItem(key) { this.#items.delete(key) }
+}
+
+async function createOfflineProvider(issuer, clientId, now) {
+  const pair = await crypto.subtle.generateKey(RS256, true, ['sign', 'verify'])
+  const {n, e} = await crypto.subtle.exportKey('jwk', pair.publicKey)
+  const jwk = {kid: 'p315-k1', kty: 'RSA', alg: 'RS256', use: 'sig', n, e}
+  return {
+    fetch: async url => {
+      assert.equal(url, `${issuer}/protocol/openid-connect/certs`)
+      return {ok: true, json: async () => ({keys: [jwk]})}
+    },
+    async sign(claims, ttlSeconds = 300) {
+      const issued = Math.floor(now() / 1000)
+      const head = jsonB64({alg: 'RS256', typ: 'JWT', kid: 'p315-k1'})
+      const body = jsonB64({typ: 'ID', iss: issuer, aud: clientId, azp: clientId, iat: issued, exp: issued + ttlSeconds, ...claims})
+      const sig = await crypto.subtle.sign(RS256, pair.privateKey, new TextEncoder().encode(`${head}.${body}`))
+      return `${head}.${body}.${b64(new Uint8Array(sig))}`
+    },
+  }
+}
+
+function createOfflineKeycloak(tab, provider, issuer, clientId, subject, ttlSeconds, now) {
+  return class OfflineKeycloak {
+    static instances = []
+    authenticated = false
+    cleared = 0
+
+    constructor(config) {
+      this.config = config
+      OfflineKeycloak.instances.push(this)
+    }
+
+    async init(options) {
+      this.initOptions = options
+      const url = new URL(tab.location.href)
+      const params = new URLSearchParams(url.hash.slice(1))
+      const state = params.get('state')
+      const saved = state && tab.local.getItem('kc-callback-' + state)
+      if (!saved || !params.get('code')) return false
+      tab.local.removeItem('kc-callback-' + state)
+      const callback = JSON.parse(saved)
+      const exp = Math.floor(now() / 1000) + ttlSeconds
+      this.idToken = await provider.sign({sub: subject, nonce: callback.nonce}, ttlSeconds)
+      this.token = 'trial-access'
+      this.tokenParsed = {iss: issuer, sub: subject, azp: clientId, exp}
+      this.authenticated = true
+      tab.history.replaceState(null, '', url.origin + url.pathname)
+      return true
+    }
+
+    async createLoginUrl({redirectUri}) {
+      const state = randomUUID()
+      const nonce = randomUUID()
+      const verifier = b64(crypto.getRandomValues(new Uint8Array(32)))
+      tab.local.setItem('kc-callback-' + state, JSON.stringify({state, nonce, verifier, redirectUri}))
+      const url = new URL(`${this.config.url}/realms/${this.config.realm}/protocol/openid-connect/auth`)
+      for (const [k, v] of Object.entries({
+        client_id: this.config.clientId, redirect_uri: redirectUri, state, response_mode: this.initOptions.responseMode,
+        response_type: 'code', scope: 'openid', nonce,
+        code_challenge: b64(createHash('sha256').update(verifier).digest()), code_challenge_method: 'S256',
+      })) url.searchParams.set(k, v)
+      return url.href
+    }
+
+    clearToken() {
+      this.cleared++
+      this.authenticated = false
+      this.idToken = this.token = this.tokenParsed = undefined
+    }
+  }
+}
+
+// Installs the packed @atonota/idpass tarball into an isolated copy of sdk/react/example without network access.
+function installExampleOffline() {
+  assert.ok(existsSync(join(EXAMPLE_DIR, 'package.json')), 'sdk/react/example/package.json eksik')
+  assert.ok(existsSync(join(EXAMPLE_DIR, 'build.mjs')), 'sdk/react/example/build.mjs eksik')
+  assert.ok(existsSync(join(EXAMPLE_DIR, 'index.html')), 'sdk/react/example/index.html eksik')
+  assert.ok(existsSync(join(EXAMPLE_DIR, 'src/app.mjs')), 'sdk/react/example/src/app.mjs eksik')
+  assert.ok(existsSync(join(EXAMPLE_DIR, 'src/main.mjs')), 'sdk/react/example/src/main.mjs eksik')
+
+  const work = mkdtempSync(join(tmpdir(), 'idpass-p315-offline-'))
+  const npmOffline = (cwd, ...args) =>
+    run('npm', [...args, '--offline', '--ignore-scripts', '--no-audit', '--no-fund'], {cwd})
+
+  const [pack] = JSON.parse(npmOffline(ROOT, 'pack', '--pack-destination', work, '--json'))
+  assert.ok(pack.files.some(f => f.path === 'sdk/react/login.mjs'), 'Dağıtılan pakette sdk/react/login.mjs yok')
+  assert.equal(pack.files.some(f => f.path.startsWith('sdk/react/example/')), false, 'Örnek dosyaları ana pakete sızmamalı')
+
+  const peerDir = join(work, 'peer')
+  mkdirSync(peerDir)
+  writeFileSync(join(peerDir, 'package.json'), JSON.stringify({name: 'keycloak-js', version: '26.2.5'}))
+  const [peerPack] = JSON.parse(npmOffline(peerDir, 'pack', '--pack-destination', work, '--json'))
+
+  const project = join(work, 'example')
+  cpSync(EXAMPLE_DIR, project, {
+    recursive: true,
+    filter: src => !src.endsWith('node_modules') && !src.endsWith('dist'),
+  })
+  const examplePkg = JSON.parse(readFileSync(join(project, 'package.json'), 'utf8'))
+  assert.equal(examplePkg.dependencies?.['@atonota/idpass'], '0.1.0', 'Örnek proje @atonota/idpass paketini istemeli')
+  assert.ok(examplePkg.dependencies?.react, 'Örnek proje react bağımlılığını tanımlamalı')
+  assert.ok(examplePkg.dependencies?.['react-dom'], 'Örnek proje react-dom bağımlılığını tanımlamalı')
+  assert.ok(examplePkg.dependencies?.['keycloak-js'], 'Örnek proje keycloak-js bağımlılığını tanımlamalı')
+  assert.ok(examplePkg.dependencies?.jose, 'Örnek proje jose bağımlılığını tanımlamalı')
+
+  writeFileSync(join(project, 'package.json'), JSON.stringify({
+    name: examplePkg.name,
+    private: true,
+    type: 'module',
+    dependencies: {
+      '@atonota/idpass': `file:../${pack.filename}`,
+      'keycloak-js': `file:../${peerPack.filename}`,
+    },
+  }))
+  npmOffline(project, 'install', '--strict-peer-deps')
+  return {work, project}
+}
+
+let offlineEnv = null
+test.after(() => {
+  if (offlineEnv) rmSync(offlineEnv.work, {recursive: true, force: true})
+})
+
+async function loadInstalledExample() {
+  offlineEnv ??= installExampleOffline()
+  return import(pathToFileURL(join(offlineEnv.project, 'src/app.mjs')).href)
+}
+
+test('ID-P315-A: temiz projeye kurulan sdk/react/example ekrandan ayrılıp dönünce doğru profili gösterir', async () => {
+  const {ExampleApp, createExampleLogin} = await loadInstalledExample()
+  const appConfig = {
+    url: 'http://localhost:8080',
+    realm: 'p315-deneme',
+    clientId: 'p315-react-ornek',
+    redirectUri: 'http://localhost:4173/',
+  }
+  const issuer = `${appConfig.url}/realms/${appConfig.realm}`
+  let clock = 1_700_000_000_000
+  const now = () => clock
+  const provider = await createOfflineProvider(issuer, appConfig.clientId, now)
+
+  const subjects = {ayse: `ayse-${randomUUID()}`, berk: `berk-${randomUUID()}`}
+  for (const [name, subject] of Object.entries(subjects)) {
+    const tab = {
+      session: new MemoryStorage(),
+      local: new MemoryStorage(),
+      location: {href: appConfig.redirectUri, assigned: null, assign(url) { this.assigned = url }},
+      history: {state: null, replaceState(_s, _t, url) { tab.location.href = new URL(url, tab.location.href).href }},
+    }
+    const Keycloak = createOfflineKeycloak(tab, provider, issuer, appConfig.clientId, subject, 300, now)
+
+    // 1. Guest opens the profile screen and initiates sign-in.
+    const firstLogin = createExampleLogin({
+      app: appConfig, Keycloak, jose: offlineJose,
+      storage: tab.session, location: tab.location, history: tab.history, now, fetch: provider.fetch,
+    })
+    const firstRenderer = createTestReact()
+    const firstApp = firstRenderer.mount(firstRenderer.React.createElement(ExampleApp, {React: firstRenderer.React, login: firstLogin}))
+    await firstLogin.start()
+    assert.equal(firstApp.findById('profil').props['data-status'], 'guest')
+    assert.ok(firstApp.findById('giris'))
+    await firstApp.click('giris')
+    firstApp.unmount()
+    const authUrl = new URL(tab.location.assigned)
+    assert.equal(authUrl.searchParams.get('code_challenge_method'), 'S256')
+
+    // 2. Browser returns from Keycloak with authorization code.
+    tab.location.href = `${appConfig.redirectUri}#state=${authUrl.searchParams.get('state')}&session_state=s1&code=c1`
+    let mounts = 0
+    const login = createExampleLogin({
+      app: appConfig, Keycloak, jose: offlineJose,
+      storage: tab.session, location: tab.location, history: tab.history, now, fetch: provider.fetch,
+    })
+    const renderer = createTestReact()
+    const view = renderer.mount(renderer.React.createElement(ExampleApp, {
+      React: renderer.React, login, onProfileMount: () => { mounts++ },
+    }))
+    await login.start()
+
+    assert.equal(view.findById('profil').props['data-status'], 'authenticated', `${name}: giriş tamamlanmalı`)
+    assert.equal(view.textOf('kisi'), subject, `${name}: kendi profil kimliği görünmeli`)
+    assert.equal(tab.location.href, appConfig.redirectUri)
+    assert.equal(mounts, 1)
+    assert.equal(login.listenerCount, 1)
+
+    // 3. Person leaves the profile screen for Settings, then returns to Profile.
+    view.click('ekran-ayarlar')
+    assert.equal(view.findById('profil'), null, 'profil ekranı kapanmalı')
+    assert.ok(view.findById('ayarlar'), 'ayarlar ekranı açılmalı')
+    assert.equal(login.listenerCount, 0, 'kapanan profil bileşeninin dinleyicisi kalkmalı')
+
+    view.click('ekran-profil')
+    assert.equal(mounts, 2, 'profil ekranı yeniden açılmalı')
+    assert.equal(login.listenerCount, 1)
+    assert.equal(view.findById('profil').props['data-status'], 'authenticated')
+    assert.equal(view.textOf('kisi'), subject, `${name}: ekrana dönünce yine kendi profili görünmeli`)
+    view.unmount()
+  }
+})
+
+test('ID-P315-B: sdk/react/example süresi geçen oturumu ekrana dönünce ve yenilemede tekrar göstermez', async () => {
+  const {ExampleApp, createExampleLogin} = await loadInstalledExample()
+  const appConfig = {
+    url: 'http://localhost:8080',
+    realm: 'p315-deneme',
+    clientId: 'p315-react-ornek',
+    redirectUri: 'http://localhost:4173/',
+  }
+  const issuer = `${appConfig.url}/realms/${appConfig.realm}`
+
+  // Both expiry paths while away on Settings: (1) clock passes token exp before timer fires, (2) onTokenExpired callback fires.
+  for (const mode of ['clock', 'callback']) {
+    let clock = 1_700_000_000_000
+    const now = () => clock
+    const provider = await createOfflineProvider(issuer, appConfig.clientId, now)
+    const subject = `ayse-${mode}-${randomUUID()}`
+    const tab = {
+      session: new MemoryStorage(),
+      local: new MemoryStorage(),
+      location: {href: appConfig.redirectUri, assigned: null, assign(url) { this.assigned = url }},
+      history: {state: null, replaceState(_s, _t, url) { tab.location.href = new URL(url, tab.location.href).href }},
+    }
+    const Keycloak = createOfflineKeycloak(tab, provider, issuer, appConfig.clientId, subject, SHORT_TOKEN_SECONDS, now)
+
+    const initialLogin = createExampleLogin({
+      app: appConfig, Keycloak, jose: offlineJose,
+      storage: tab.session, location: tab.location, history: tab.history, now, fetch: provider.fetch,
+    })
+    await initialLogin.signIn()
+    const authUrl = new URL(tab.location.assigned)
+
+    tab.location.href = `${appConfig.redirectUri}#state=${authUrl.searchParams.get('state')}&code=c1`
+    const login = createExampleLogin({
+      app: appConfig, Keycloak, jose: offlineJose,
+      storage: tab.session, location: tab.location, history: tab.history, now, fetch: provider.fetch,
+    })
+    const renderer = createTestReact()
+    const view = renderer.mount(renderer.React.createElement(ExampleApp, {React: renderer.React, login}))
+    await login.start()
+    assert.equal(view.findById('profil').props['data-status'], 'authenticated')
+    assert.equal(view.textOf('kisi'), subject)
+
+    // Leave Profile for Settings while session expires.
+    view.click('ekran-ayarlar')
+    assert.ok(view.findById('ayarlar'))
+    assert.equal(login.listenerCount, 0)
+
+    clock += (SHORT_TOKEN_SECONDS + 3) * 1000
+    if (mode === 'callback') Keycloak.instances.at(-1).onTokenExpired()
+
+    // Return to Profile: expired session must never be shown again.
+    view.click('ekran-profil')
+    assert.equal(view.findById('profil').props['data-status'], 'guest', `${mode}: süresi geçen oturum kapalı olmalı`)
+    assert.equal(view.findById('kisi'), null, `${mode}: eski profil tekrar gösterilmemeli`)
+    assert.ok(view.findById('giris'), `${mode}: yeniden giriş düğmesi görünmeli`)
+    assert.equal(Keycloak.instances.at(-1).authenticated, false)
+    view.unmount()
+
+    // Full page reload also stays guest.
+    const reloadLogin = createExampleLogin({
+      app: appConfig, Keycloak, jose: offlineJose,
+      storage: tab.session, location: tab.location, history: tab.history, now, fetch: provider.fetch,
+    })
+    const reloadRenderer = createTestReact()
+    const reloadView = reloadRenderer.mount(reloadRenderer.React.createElement(ExampleApp, {
+      React: reloadRenderer.React, login: reloadLogin,
+    }))
+    await reloadLogin.start()
+    assert.equal(reloadView.findById('profil').props['data-status'], 'guest')
+    assert.equal(reloadView.findById('kisi'), null)
+    reloadView.unmount()
+  }
+})
+
+// --- Live Keycloak + real Chromium trial on a clean copy of sdk/react/example ---
 
 function findChrome() {
   if (process.env.IDPASS_CHROME) return existsSync(process.env.IDPASS_CHROME) ? process.env.IDPASS_CHROME : null
@@ -41,14 +550,11 @@ function findChrome() {
 
 const live = process.env.IDPASS_P315_CANLI === '1'
 const chrome = live ? findChrome() : null
-const dockerReady = live && spawnSync('docker', ['info'], {stdio: 'ignore', timeout: 20000}).status === 0
+const dockerReady = live &&
+  spawnSync('docker', ['version', '--format', '{{.Server.Version}}'], {stdio: 'ignore', timeout: 20000}).status === 0
 const skip = !live ? 'IDPASS_P315_CANLI=1 verilmedi. Gerçek Keycloak ve tarayıcı denemesi yapılmadı.'
   : !dockerReady ? 'Docker çalışmıyor. Gerçek Keycloak denemesi yapılmadı.'
     : !chrome ? 'Chromium bulunamadı. Gerçek tarayıcı denemesi yapılmadı.' : false
-
-const run = (command, args, options = {}) =>
-  execFileSync(command, args, {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...options})
-const wait = ms => new Promise(done => setTimeout(done, ms))
 
 async function until(check, what, tries = 600) {
   let last
@@ -56,85 +562,41 @@ async function until(check, what, tries = 600) {
     try {
       const value = await check()
       if (value) return value
-    } catch (error) { last = error }
+    } catch (error) {
+      if (error?.fatal) throw error
+      last = error
+    }
     await wait(100)
   }
   throw new Error(`Beklenen durum gelmedi: ${what}${last ? ` (${last.message})` : ''}`)
 }
 
-// The React sample written by a developer who follows the sdk/react comments.
-// The profile screen uses the hook. The settings screen does not.
-const APP_SOURCE = `
-import React, {useEffect, useState} from 'react'
-import {createRoot} from 'react-dom/client'
-import Keycloak from 'keycloak-js'
-import * as jose from 'jose'
-import {IdentityTokenVerifier} from '@atonota/idpass'
-import {ReactLogin, useIdpassLogin} from '@atonota/idpass/sdk/react/login'
-
-const app = {url: IDPASS_URL, realm: IDPASS_REALM, clientId: IDPASS_CLIENT, redirectUri: location.origin + '/'}
-const verifier = new IdentityTokenVerifier({issuer: app.url + '/realms/' + app.realm, clientId: app.clientId, library: jose})
-const login = new ReactLogin({app, Keycloak, verifier})
-window.p315 = {mounts: 0}
-
-function Profile() {
-  const session = useIdpassLogin(React, login)
-  useEffect(() => { window.p315.mounts++ }, [])
-  return (
-    <section id="profil" data-status={session.status}>
-      <h1>Profil</h1>
-      {session.authenticated
-        ? <p>Giriş yapan kişi: <span id="kisi">{session.identity.subject}</span></p>
-        : <button id="giris" onClick={() => login.signIn()}>Giriş yap</button>}
-    </section>
-  )
-}
-
-function Settings() {
-  return <section id="ayarlar"><h1>Ayarlar</h1></section>
-}
-
-function App() {
-  const [screen, setScreen] = useState('profil')
-  return (
-    <>
-      <nav>
-        <button id="ekran-profil" onClick={() => setScreen('profil')}>Profil</button>
-        <button id="ekran-ayarlar" onClick={() => setScreen('ayarlar')}>Ayarlar</button>
-      </nav>
-      {screen === 'profil' ? <Profile /> : <Settings />}
-    </>
-  )
-}
-
-createRoot(document.getElementById('kok')).render(<App />)
-`
-
-// npm pack is what a registry would ship. The clean project installs only that file.
+// Copies sdk/react/example to a clean temp directory, installs the packed @atonota/idpass tarball, and runs npm run build.
 function cleanProject(work, keycloak, realm, clientId) {
-  const project = join(work, 'react-app')
-  mkdirSync(project)
+  const project = join(work, 'react-example')
+  cpSync(EXAMPLE_DIR, project, {
+    recursive: true,
+    filter: src => !src.endsWith('node_modules') && !src.endsWith('dist'),
+  })
   const [pack] = JSON.parse(run('npm', ['pack', '--json', '--pack-destination', work], {cwd: ROOT}))
-  writeFileSync(join(project, 'package.json'), JSON.stringify({name: 'id-p315-react-app', private: true, type: 'module'}))
-  run('npm', ['install', '--no-audit', '--no-fund', '--ignore-scripts', '--save-exact', join(work, pack.filename), ...DEPENDENCIES],
+  const files = pack.files.map(file => file.path)
+  run('npm', ['install', '--no-audit', '--no-fund', '--ignore-scripts', '--save-exact', join(work, pack.filename)],
     {cwd: project, timeout: 300000})
   const installed = JSON.parse(readFileSync(join(project, 'node_modules/@atonota/idpass/package.json'), 'utf8'))
-  const files = pack.files.map(file => file.path)
-  // Without the React file the sample cannot be bundled. The tests report this instead of a build stack.
   if (!files.includes('sdk/react/login.mjs')) return {version: installed.version, files}
-  mkdirSync(join(project, 'src'))
-  writeFileSync(join(project, 'src/main.jsx'), APP_SOURCE)
-  const out = join(project, 'dist')
-  run(join(project, 'node_modules/.bin/esbuild'), ['src/main.jsx', '--bundle', '--format=esm', '--platform=browser',
-    '--jsx=automatic', `--outfile=${join(out, 'app.js')}`, `--define:IDPASS_URL=${JSON.stringify(keycloak)}`,
-    `--define:IDPASS_REALM=${JSON.stringify(realm)}`, `--define:IDPASS_CLIENT=${JSON.stringify(clientId)}`,
-    '--define:process.env.NODE_ENV="production"'], {cwd: project})
-  writeFileSync(join(out, 'index.html'), '<!doctype html><html lang="tr"><meta charset="utf-8"><title>ID-P315</title>' +
-    '<div id="kok"></div><script type="module" src="/app.js"></script></html>')
-  return {out, version: installed.version, files}
+  run('npm', ['run', 'build'], {
+    cwd: project,
+    env: {...process.env, IDPASS_URL: keycloak, IDPASS_REALM: realm, IDPASS_CLIENT: clientId},
+  })
+  const examplePkg = JSON.parse(readFileSync(join(project, 'package.json'), 'utf8'))
+  return {
+    out: join(project, 'dist'),
+    version: installed.version,
+    files,
+    dependencies: {...examplePkg.dependencies, ...examplePkg.devDependencies},
+  }
 }
 
-// Serves the built sample on a loopback port. Every path that is not the bundle gets the page.
 function serve(dir) {
   const server = createServer((req, res) => {
     const path = new URL(req.url, 'http://localhost').pathname
@@ -145,7 +607,6 @@ function serve(dir) {
   return new Promise(done => server.listen(0, '127.0.0.1', () => done(server)))
 }
 
-// A real Chromium driven over the DevTools protocol. No extra package is needed.
 async function launchChrome(work) {
   const profile = join(work, 'chrome')
   mkdirSync(profile)
@@ -172,7 +633,6 @@ async function launchChrome(work) {
     socket.send(JSON.stringify({id, method, params, sessionId}))
   })
   return {
-    // Each person gets a fresh browser profile with its own cookies and storage.
     async tab() {
       const {browserContextId} = await send('Target.createBrowserContext')
       const {targetId} = await send('Target.createTarget', {url: 'about:blank', browserContextId})
@@ -201,6 +661,7 @@ async function launchChrome(work) {
 
 let trial = null
 
+test.describe('ID-P315 canlı Keycloak ve Chromium denemesi', () => {
 test.before(async () => {
   if (skip) return
   const work = mkdtempSync(join(tmpdir(), 'idpass-p315-'))
@@ -208,14 +669,26 @@ test.before(async () => {
   const container = `idpass-p315-kc-${tag}`
   const adminPassword = randomBytes(18).toString('base64url')
   trial = {work, container, steps: []}
-  // The admin password travels through the environment, never through a command argument.
-  run('docker', ['run', '-d', '--rm', '--name', container, '-p', '127.0.0.1::8080',
-    '-e', 'KC_BOOTSTRAP_ADMIN_USERNAME=deneme-yonetici', '-e', 'KC_BOOTSTRAP_ADMIN_PASSWORD', IMAGE, 'start-dev'],
+  run('docker', ['run', '-d', '--name', container, '-p', '127.0.0.1::8080',
+    '--tmpfs', '/tmp:rw,exec,nosuid,size=1024m,mode=1777',
+    '-e', 'JAVA_OPTS_APPEND=-Xms256m -Xmx512m',
+    '-e', 'KC_BOOTSTRAP_ADMIN_USERNAME=deneme-yonetici', '-e', 'KC_BOOTSTRAP_ADMIN_PASSWORD',
+    '--entrypoint', 'sh', IMAGE, '-c', 'cp -a /opt/keycloak /tmp/keycloak && exec /tmp/keycloak/bin/kc.sh start-dev'],
   {env: {...process.env, KC_BOOTSTRAP_ADMIN_PASSWORD: adminPassword}})
   const port = run('docker', ['port', container, '8080/tcp']).trim().split('\n')[0].split(':').pop()
   const keycloak = `http://localhost:${port}`
   trial.keycloak = keycloak
-  await until(async () => (await fetch(`${keycloak}/realms/master`)).ok, 'Keycloak', 1800)
+  let polls = 0
+  await until(async () => {
+    if (++polls % 20 === 0) {
+      const state = run('docker', ['inspect', '-f', '{{.State.Running}}', container]).trim()
+      if (state !== 'true') {
+        const logs = spawnSync('docker', ['logs', '--tail', '40', container], {encoding: 'utf8'})
+        throw Object.assign(new Error(`Keycloak kabı kapandı: ${(logs.stdout || '') + (logs.stderr || '')}`), {fatal: true})
+      }
+    }
+    return (await fetch(`${keycloak}/realms/master`)).ok
+  }, 'Keycloak', 1200)
   const token = await (await fetch(`${keycloak}/realms/master/protocol/openid-connect/token`, {method: 'POST',
     body: new URLSearchParams({grant_type: 'password', client_id: 'admin-cli', username: 'deneme-yonetici', password: adminPassword})})).json()
   const api = async (path, method = 'GET', body) => {
@@ -251,7 +724,7 @@ test.before(async () => {
   trial.browser = await launchChrome(work)
   trial.versions = {
     idpass: project.version, keycloak: IMAGE, node: process.version,
-    chromium: run(chrome, ['--version']).trim(), dependencies: DEPENDENCIES,
+    chromium: run(chrome, ['--version']).trim(), dependencies: project.dependencies,
   }
   console.log(`ID-P315 ortam: ${JSON.stringify(trial.versions)}`)
 })
@@ -259,12 +732,12 @@ test.before(async () => {
 test.after(async () => {
   if (!trial) return
   await trial.browser?.close().catch(() => {})
+  trial.server?.closeAllConnections?.()
   trial.server?.close()
   spawnSync('docker', ['rm', '-f', trial.container], {stdio: 'ignore'})
   rmSync(trial.work, {recursive: true, force: true})
 })
 
-// Opens the sample, waits for the first decision and returns what the profile screen shows.
 async function profileScreen(tab) {
   await until(() => tab.evaluate(`!!document.querySelector('#profil') &&
     !['idle', 'loading'].includes(document.querySelector('#profil').dataset.status)`), 'profil ekranı')
@@ -273,7 +746,6 @@ async function profileScreen(tab) {
     mounts: window.p315.mounts, href: location.href})`)
 }
 
-// The person presses the sign-in button and types the trial name and password into the real Keycloak page.
 async function signIn(tab, name) {
   await tab.click('#giris')
   await until(() => tab.evaluate(`location.href.startsWith(${JSON.stringify(trial.keycloak)}) &&
@@ -287,7 +759,6 @@ async function signIn(tab, name) {
   return profileScreen(tab)
 }
 
-// Leaves the profile screen for the settings screen inside the app, then comes back.
 async function leaveAndReturn(tab, pause = 0) {
   await tab.click('#ekran-ayarlar')
   await until(() => tab.evaluate(`!!document.querySelector('#ayarlar') && !document.querySelector('#profil')`), 'ayarlar ekranı')
@@ -301,7 +772,7 @@ async function setTokenLifespan(seconds) {
   await trial.api(`/${trial.realm}/clients/${trial.client.id}`, 'PUT', {...trial.client, attributes})
 }
 
-test('id-p315.test.mjs#bir: React örneği gerçek Keycloak girişinden sonra ekrana dönünce doğru profili gösterir', {skip}, async () => {
+test('id-p315.test.mjs#bir: sdk/react/example gerçek Keycloak girişinden sonra ekrana dönünce doğru profili gösterir', {skip}, async () => {
   assert.ok(trial.project.files.includes('sdk/react/login.mjs'), 'Dağıtılan pakette sdk/react/login.mjs yok')
   await setTokenLifespan(300)
   for (const name of ['ayse', 'berk']) {
@@ -315,7 +786,6 @@ test('id-p315.test.mjs#bir: React örneği gerçek Keycloak girişinden sonra ek
       const back = await signIn(tab, name)
       assert.equal(back.status, 'authenticated', `${name}: giriş tamamlandı`)
       assert.equal(back.person, trial.people[name].id, `${name}: kendi Keycloak kimliği görünür`)
-      // The callback data was removed from the address bar.
       assert.equal(back.href, trial.app)
 
       const returned = await leaveAndReturn(tab)
@@ -331,7 +801,7 @@ test('id-p315.test.mjs#bir: React örneği gerçek Keycloak girişinden sonra ek
   console.log(`ID-P315 bir: ${JSON.stringify(trial.steps)}`)
 })
 
-test('id-p315.test.mjs#iki: süresi geçen oturum ekrana dönünce ve sayfa yenilenince yeniden gösterilmez', {skip}, async () => {
+test('id-p315.test.mjs#iki: sdk/react/example süresi geçen oturumu ekrana dönünce ve sayfa yenilenince yeniden göstermez', {skip}, async () => {
   assert.ok(trial.project.files.includes('sdk/react/login.mjs'), 'Dağıtılan pakette sdk/react/login.mjs yok')
   await setTokenLifespan(SHORT_TOKEN_SECONDS)
   const tab = await trial.browser.tab()
@@ -342,13 +812,11 @@ test('id-p315.test.mjs#iki: süresi geçen oturum ekrana dönünce ve sayfa yeni
     assert.equal(back.status, 'authenticated')
     assert.equal(back.person, trial.people.ayse.id)
 
-    // The person stays on the settings screen longer than the token lives.
     const returned = await leaveAndReturn(tab, (SHORT_TOKEN_SECONDS + 3) * 1000)
     assert.equal(returned.status, 'guest', 'süresi geçen oturum ekrana dönünce kapalı')
     assert.equal(returned.person, null, 'eski profil gösterilmez')
     assert.equal(returned.button, true)
 
-    // A full page load does not bring the old person back either.
     await tab.go(trial.app)
     const reloaded = await profileScreen(tab)
     assert.equal(reloaded.status, 'guest')
@@ -358,4 +826,5 @@ test('id-p315.test.mjs#iki: süresi geçen oturum ekrana dönünce ve sayfa yeni
     await tab.close()
     await setTokenLifespan(300)
   }
+})
 })
