@@ -6,7 +6,8 @@ The caller names the organization and the application. Everything else, includin
 public client id, is made on the server. A public client has no secret, so no secret is
 ever created or returned.
 
-One organization cannot hold two applications with the same name. Different organizations
+One organization cannot hold two applications with the same name in one environment. The
+same name may exist once in "test" and once in "live" (ID-P225). Different organizations
 may use the same name. Their client ids still differ because the id is random.
 
 Standalone use: register_application() takes injected session, access, store and token.
@@ -102,7 +103,7 @@ def register_application(
     access.has_write_permission(user, organization) -> bool
     access.is_admin_member(user, organization) -> bool
     store.lock_organization(organization) -> bool       False when it does not exist
-    store.has_application(organization, key) -> bool
+    store.has_application(organization, key, environment) -> bool
     store.client_id_taken(client_id) -> bool
     store.insert(organization=, application_name=, name_key=, client_id=) -> dict
     """
@@ -142,7 +143,7 @@ def register_application(
         raise denied
 
     try:
-        duplicate = store.has_application(organization, key)
+        duplicate = store.has_application(organization, key, environment)
     except BACKEND_ERRORS:
         raise SaveFailed("Uygulama kaydedilemedi") from None
     if duplicate is not False:
@@ -239,10 +240,11 @@ class FrappeApplicationStore:
         )
         return found == organization
 
-    def has_application(self, organization: str, key: str) -> bool:
+    def has_application(self, organization: str, key: str, environment: str) -> bool:
         return bool(
             self._frappe.db.exists(
-                APPLICATION_DOCTYPE, {"organization": organization, "name_key": key}
+                APPLICATION_DOCTYPE,
+                {"organization": organization, "name_key": key, "environment": environment},
             )
         )
 
