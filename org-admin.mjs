@@ -7,6 +7,7 @@
 // The answer never carries a secret, a certificate, a password, a code or a token.
 import {EnterpriseRegistry} from './enterprise.mjs'
 import {recordProviderConfigChange} from './config-audit.mjs'
+import {SecondFactorPolicy} from './second-factor.mjs'
 
 export const ORG_ADMIN_ROLE = 'idpass-org-admin'
 // End of the admin right. Keycloak keeps it on the admin's user record.
@@ -96,11 +97,21 @@ export class OrganizationConnections {
   #keycloak
   #registry
   #role
+  #secondFactor
   #now
   #audit
   #timeZone
 
-  constructor({keycloak, registry, role = ORG_ADMIN_ROLE, now = Date.now, audit, timeZone = 'Europe/Istanbul'}) {
+  constructor({
+    keycloak,
+    registry,
+    role = ORG_ADMIN_ROLE,
+    organizationPolicies = {},
+    secondFactor = false,
+    now = Date.now,
+    audit,
+    timeZone = 'Europe/Istanbul',
+  }) {
     for (const method of ['accountOf', 'realmRoles', 'user', 'identityProvider', 'identityProviderMappers', 'updateIdentityProvider']) {
       if (typeof keycloak?.[method] !== 'function') throw new TypeError('Eksik Keycloak bağlantısı')
     }
@@ -110,10 +121,33 @@ export class OrganizationConnections {
     if (audit !== undefined && (typeof audit?.append !== 'function' || typeof keycloak?.issuer !== 'string' || !keycloak.issuer)) {
       throw new TypeError('Eksik değişiklik kaydı deposu')
     }
+    const organizations = typeof organizationPolicies?.toSecondFactorMap === 'function'
+      ? organizationPolicies.toSecondFactorMap()
+      : organizationPolicies
+    let policy
+    let checksSecondFactor = false
+    if (secondFactor instanceof SecondFactorPolicy) {
+      if (!plain(organizations) || Object.keys(organizations).length > 0) {
+        throw new TypeError('Geçersiz ikinci doğrulama kuralı')
+      }
+      policy = secondFactor
+      checksSecondFactor = true
+    } else if (typeof secondFactor === 'boolean') {
+      policy = secondFactor
+        ? new SecondFactorPolicy({adminRole: role, organizations})
+        : new SecondFactorPolicy({organizations})
+      checksSecondFactor = secondFactor || Object.values(organizations).some(rule => rule?.secondFactor === true)
+    } else {
+      throw new TypeError('Geçersiz ikinci doğrulama kuralı')
+    }
+    if (checksSecondFactor && typeof keycloak?.signInMethods !== 'function') {
+      throw new TypeError('Eksik Keycloak bağlantısı')
+    }
     this.#keycloak = keycloak
     this.#now = now
     this.#registry = registry
     this.#role = role
+    this.#secondFactor = policy
     this.#audit = audit
     this.#timeZone = timeZone
   }
@@ -125,11 +159,19 @@ export class OrganizationConnections {
     const roles = await this.#keycloak.realmRoles(account)
     if (!Array.isArray(roles) || !roles.includes(this.#role)) return {status: 403}
     const user = await this.#keycloak.user(account)
+    if (user?.enabled === false) return {status: 403}
     const organization = tenantOf(user)
     // The managed organization must be a registered one. A typo or an empty value manages nothing.
     if (!organization || this.#registry.providerFor(organization) === undefined) return {status: 403}
     // A login can change idp_tenant. Only a separate realm role grants administration.
     if (!roles.includes(this.#role + ':' + organization)) return {status: 403}
+    if (this.#secondFactor.required({realm_access: {roles}, idp_tenant: organization})) {
+      if (typeof this.#keycloak.signInMethods !== 'function') return {status: 403}
+      const amr = await this.#keycloak.signInMethods(accessToken, account)
+      if (!Array.isArray(amr) || !this.#secondFactor.met({realm_access: {roles}, idp_tenant: organization, amr})) {
+        return {status: 403}
+      }
+    }
     // The right ends at the stored instant. Every call reads it again, so an old token stops working too.
     // A missing or unclear end means no right.
     const until = untilOf(user)
