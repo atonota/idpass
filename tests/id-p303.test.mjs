@@ -1,21 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {spawn} from 'node:child_process'
-import {createHash, generateKeyPairSync, randomUUID} from 'node:crypto'
-import {cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync} from 'node:fs'
-import {createServer} from 'node:http'
+import {existsSync, mkdtempSync, readdirSync, readFileSync, rmSync} from 'node:fs'
 import {homedir, tmpdir} from 'node:os'
-import {dirname, join} from 'node:path'
-import {fileURLToPath} from 'node:url'
-
-// ID-P303: a real Chromium loads two keyed (signed-identity) trial extensions.
-// Extension A starts sign-in through chrome.identity.launchWebAuthFlow, the browser's own
-// auth window. A local OpenID Connect stand-in plays Keycloak's authorization and token
-// endpoints with PKCE (S256), so no real account or production service is touched.
-// Extension B is a different app. Its return and its requests must never complete A's request.
-
-const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
-const REALM = 'id-p303'
+import {join} from 'node:path'
+import {createTrial, REALM} from '../examples/extension/trial.mjs'
 
 function findChrome() {
   const candidates = [process.env.IDPASS_CHROME]
@@ -34,164 +23,6 @@ function findChrome() {
   candidates.push('/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser',
     '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
   return candidates.find(path => path && existsSync(path))
-}
-
-// The manifest "key" fixes the extension ID the same way a signed package does.
-function keyedExtension() {
-  const {publicKey} = generateKeyPairSync('rsa', {modulusLength: 2048})
-  const der = publicKey.export({type: 'spki', format: 'der'})
-  const id = [...createHash('sha256').update(der).digest('hex').slice(0, 32)]
-    .map(c => String.fromCharCode('a'.charCodeAt(0) + parseInt(c, 16))).join('')
-  return {id, key: der.toString('base64')}
-}
-
-const b64url = value => Buffer.from(JSON.stringify(value)).toString('base64url')
-
-// Plays Keycloak's authorization and token endpoints. Only registered redirect URIs are accepted.
-function startProvider(clients) {
-  const codes = new Map()
-  const log = []
-  const server = createServer(async (req, res) => {
-    const url = new URL(req.url, 'http://127.0.0.1')
-    const base = `/realms/${REALM}/protocol/openid-connect`
-    res.setHeader('cache-control', 'no-store')
-    if (req.method === 'OPTIONS') {
-      res.writeHead(204, {'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type'}).end()
-      return
-    }
-    if (url.pathname === `${base}/auth`) {
-      const p = url.searchParams
-      const client = clients[p.get('client_id')]
-      log.push({kind: 'auth', client: p.get('client_id'), redirectUri: p.get('redirect_uri')})
-      if (!client || client.redirectUri !== p.get('redirect_uri') || p.get('response_type') !== 'code' ||
-          p.get('code_challenge_method') !== 'S256' || !p.get('code_challenge') || !p.get('state')) {
-        res.writeHead(400, {'content-type': 'text/plain'}).end('Invalid parameter: redirect_uri')
-        return
-      }
-      const code = randomUUID()
-      codes.set(code, {client: p.get('client_id'), redirectUri: p.get('redirect_uri'), challenge: p.get('code_challenge')})
-      res.writeHead(302, {location: `${p.get('redirect_uri')}#state=${encodeURIComponent(p.get('state'))}&code=${code}`}).end()
-      return
-    }
-    if (url.pathname === `${base}/token` && req.method === 'POST') {
-      let body = ''
-      for await (const chunk of req) body += chunk
-      const p = new URLSearchParams(body)
-      const entry = codes.get(p.get('code'))
-      codes.delete(p.get('code'))
-      const verifier = p.get('code_verifier') ?? ''
-      const ok = entry && entry.client === p.get('client_id') && entry.redirectUri === p.get('redirect_uri') &&
-        createHash('sha256').update(verifier).digest('base64url') === entry.challenge
-      log.push({kind: 'token', client: p.get('client_id'), ok: Boolean(ok)})
-      const headers = {'content-type': 'application/json', 'access-control-allow-origin': '*'}
-      if (!ok) {
-        res.writeHead(400, headers).end(JSON.stringify({error: 'invalid_grant'}))
-        return
-      }
-      const issuer = `http://127.0.0.1:${server.address().port}/realms/${REALM}`
-      const exp = Math.floor(Date.now() / 1000) + 300
-      const subject = clients[entry.client].subject
-      const access = {iss: issuer, sub: subject, azp: entry.client, exp, email_verified: true}
-      const id = {iss: issuer, sub: subject, aud: entry.client, exp}
-      res.writeHead(200, headers).end(JSON.stringify({
-        access_token: `x.${b64url(access)}.x`, id_token: `x.${b64url(id)}.x`, refresh_token: 'trial-refresh',
-      }))
-      return
-    }
-    res.writeHead(404).end()
-  })
-  return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve({server, log, port: server.address().port})))
-}
-
-// Same shape as keycloak-js: builds the login URL with PKCE and exchanges the code on return.
-const ADAPTER = String.raw`
-export function createAdapter({authServerUrl, realm, clientId}) {
-  const issuer = authServerUrl + '/realms/' + realm
-  let pending = null
-  const b64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
-  const parse = token => JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')))
-  const adapter = {
-    authServerUrl, realm, clientId, authenticated: false,
-    async init() { return false },
-    async login() { throw new Error('page redirect is not used in an extension') },
-    async createLoginUrl(options) {
-      const verifier = b64(crypto.getRandomValues(new Uint8Array(32)))
-      const state = crypto.randomUUID()
-      const challenge = b64(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)))
-      pending = {verifier, state, redirectUri: options.redirectUri}
-      const params = new URLSearchParams({client_id: clientId, redirect_uri: options.redirectUri, state,
-        response_mode: 'fragment', response_type: 'code', scope: 'openid',
-        code_challenge: challenge, code_challenge_method: 'S256'})
-      return issuer + '/protocol/openid-connect/auth?' + params
-    },
-    async acceptCallback(callbackUrl) {
-      const params = new URLSearchParams(new URL(callbackUrl).hash.slice(1))
-      if (!pending || params.get('state') !== pending.state) throw new Error('state mismatch')
-      const {verifier, redirectUri} = pending
-      pending = null
-      const response = await fetch(issuer + '/protocol/openid-connect/token', {method: 'POST',
-        headers: {'content-type': 'application/x-www-form-urlencoded'},
-        body: new URLSearchParams({grant_type: 'authorization_code', code: params.get('code'),
-          code_verifier: verifier, redirect_uri: redirectUri, client_id: clientId})})
-      if (!response.ok) throw new Error('code exchange refused')
-      const tokens = await response.json()
-      Object.assign(adapter, {authenticated: true, token: tokens.access_token, idToken: tokens.id_token,
-        refreshToken: tokens.refresh_token, tokenParsed: parse(tokens.access_token), idTokenParsed: parse(tokens.id_token)})
-    },
-    async updateToken() { return adapter.authenticated },
-    async logout() { adapter.clearToken() },
-    clearToken() {
-      Object.assign(adapter, {authenticated: false, token: undefined, idToken: undefined, refreshToken: undefined,
-        tokenParsed: undefined, idTokenParsed: undefined})
-    },
-  }
-  return adapter
-}
-`
-
-// Service worker of an extension. It wires the product's BrowserExtension to chrome.identity.
-const worker = ({authServerUrl, clientId, registered}) => `
-import {Idpass, BrowserExtension} from './idpass/headless.mjs'
-import {createAdapter} from './adapter.mjs'
-
-let extension
-let setupError = null
-try {
-  const adapter = createAdapter({authServerUrl: ${JSON.stringify(authServerUrl)}, realm: ${JSON.stringify(REALM)}, clientId: ${JSON.stringify(clientId)}})
-  extension = new BrowserExtension({
-    id: chrome.runtime.id,
-    redirects: ${JSON.stringify(registered)},
-    launchWebAuthFlow: url => chrome.identity.launchWebAuthFlow({url, interactive: true}),
-    resume: callbackUrl => adapter.acceptCallback(callbackUrl),
-  })
-  new Idpass(adapter, {extension})
-} catch (error) {
-  setupError = error.message
-}
-
-const answer = (message, sender, sendResponse) => {
-  if (message?.type === 'setup') { sendResponse({ok: true, value: {setupError, returnTo: extension?.returnTo ?? null}}); return }
-  if (!extension) { sendResponse({ok: false, error: setupError}); return }
-  extension.handleMessage(message, sender).then(
-    value => sendResponse({ok: true, value}),
-    error => sendResponse({ok: false, error: error.message}))
-  return true
-}
-chrome.runtime.onMessage.addListener(answer)
-chrome.runtime.onMessageExternal.addListener(answer)
-`
-
-function writeExtension(dir, {name, key, worker: source}) {
-  writeFileSync(join(dir, 'manifest.json'), JSON.stringify({
-    manifest_version: 3, name, version: '0.0.1', key,
-    permissions: ['identity'], host_permissions: ['http://127.0.0.1/*'],
-    background: {service_worker: 'worker.mjs', type: 'module'},
-  }))
-  writeFileSync(join(dir, 'worker.mjs'), source)
-  writeFileSync(join(dir, 'adapter.mjs'), ADAPTER)
-  writeFileSync(join(dir, 'page.html'), '<!doctype html><meta charset="utf-8"><title>ID-P303</title>')
-  cpSync(ROOT, join(dir, 'idpass'), {recursive: true, filter: src =>
-    src === ROOT || (dirname(src) === ROOT && src.endsWith('.mjs'))})
 }
 
 // Talks to Chromium over the DevTools pipe. No extra package is needed.
@@ -293,29 +124,21 @@ async function setupSpace(t) {
     return null
   }
   const work = mkdtempSync(join(tmpdir(), 'idpass-p303-'))
-  const a = keyedExtension(), b = keyedExtension()
-  const returnA = `https://${a.id}.chromiumapp.org/auth/callback`
-  const returnB = `https://${b.id}.chromiumapp.org/auth/callback`
-  // Keycloak stand-in: each client has exactly one registered redirect URI.
-  const provider = await startProvider({
-    'idpass-ext-a': {redirectUri: returnA, subject: 'user-p303-a'},
-    'idpass-ext-b': {redirectUri: 'https://not-registered.example.test/callback', subject: 'user-p303-b'},
-  })
-  const authServerUrl = `http://127.0.0.1:${provider.port}`
-  for (const [ext, name, clientId] of [[a, 'a', 'idpass-ext-a'], [b, 'b', 'idpass-ext-b']]) {
-    ext.dir = join(work, name)
-    mkdirSync(ext.dir)
-    // Only extension A is in the redirect registry. B uses the same registry and must be refused.
-    writeExtension(ext.dir, {name: `ID-P303 ${name}`, key: ext.key,
-      worker: worker({authServerUrl, clientId, registered: {[a.id]: returnA}})})
-  }
-  const browser = Browser.launch(binary, join(work, 'profile'))
+  let browser, server
   t.after(async () => {
-    await browser.close()
-    provider.server.close()
-    provider.server.closeAllConnections()
+    await browser?.close()
+    server?.close()
+    server?.closeAllConnections()
     rmSync(work, {recursive: true, force: true})
   })
+  const {a, b, returnA, returnB, provider, authServerUrl} = await createTrial(work, binary)
+  server = provider.server
+  const crx = readFileSync(a.dir + '.crx')
+  assert.equal(crx.toString('ascii', 0, 4), 'Cr24')
+  assert.equal(crx.readUInt32LE(4), 3)
+  assert.ok(crx.subarray(12, 12 + crx.readUInt32LE(8)).includes(Buffer.from(a.key, 'base64')))
+  // Chromium's debugging API loads the source directory, not the signed CRX.
+  browser = Browser.launch(binary, join(work, 'profile'))
   for (const ext of [a, b]) {
     const {id} = await browser.send('Extensions.loadUnpacked', {path: ext.dir})
     assert.equal(id, ext.id, 'manifest anahtarı eklenti kimliğini belirlemeli')
@@ -325,7 +148,7 @@ async function setupSpace(t) {
   return {browser, provider, a, b, returnA, returnB, authServerUrl, call}
 }
 
-test('ID-P303-A kayıtlı imzalı eklenti sistem tarayıcısıyla kendi isteğini tamamlar', async t => {
+test('ID-P303-A kayıtlı eklenti sistem tarayıcısıyla kendi isteğini tamamlar', async t => {
   const space = await setupSpace(t)
   if (!space) return
   const {browser, provider, a, returnA, authServerUrl, call} = space
