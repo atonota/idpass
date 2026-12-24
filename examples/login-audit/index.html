@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <!-- Write your Keycloak address, realm and idpass app number here. -->
+  <meta name="idpass-url" content="http://localhost:8080">
+  <meta name="idpass-realm" content="idpass-local">
+  <meta name="idpass-app" content="idpass-local">
+  <title>idpass giriş kaydı örneği</title>
+  <script type="importmap">
+  {
+    "imports": {
+      "@atonota/idpass/frappe": "/node_modules/@atonota/idpass/frappe.mjs",
+      "keycloak-js": "/node_modules/keycloak-js/lib/keycloak.js"
+    }
+  }
+  </script>
+  <style>
+    :root {
+      --font: Outfit, system-ui, sans-serif;
+      --text-size: 1rem;
+      --color-text: #1d2433;
+      --color-muted: #4a5468;
+      --color-page: #f6f7f9;
+      --color-surface: #ffffff;
+      --color-success: #1f6b3a;
+      --color-failure: #a32626;
+      --color-action: #234f9c;
+      --color-action-hover: #1b3f7d;
+      --color-on-action: #ffffff;
+      --space: 1rem;
+      --radius: 0.5rem;
+      --hit: 2.75rem;
+      --motion: 160ms cubic-bezier(.65, 0, .35, 1);
+    }
+    body {
+      margin: 0; padding: var(--space); font: var(--text-size)/1.5 var(--font);
+      color: var(--color-text); background: var(--color-page);
+    }
+    main { max-width: 40rem; margin: 0 auto; }
+    #status, #empty { color: var(--color-muted); }
+    #status { min-height: 1.5em; }
+    #sign-in button {
+      min-height: var(--hit); padding: 0 calc(var(--space) * 1.25); border: 0; border-radius: var(--radius);
+      font: inherit; color: var(--color-on-action); background: var(--color-action); cursor: pointer;
+      transition: background-color var(--motion);
+    }
+    #sign-in button:hover { background: var(--color-action-hover); }
+    /* Keyboard focus is an underline, not a ring around the button. */
+    #sign-in button:focus-visible { outline: none; text-decoration: underline; text-decoration-thickness: 0.2em; text-underline-offset: 0.25em; }
+    @media (forced-colors: active) { #sign-in button:focus-visible { outline: 2px solid CanvasText; } }
+    @media (prefers-reduced-motion: reduce) { #sign-in button { transition: none; } }
+    #audit { list-style: none; margin: 0; padding: 0; display: grid; gap: calc(var(--space) * 0.75); }
+    #audit li {
+      display: grid; gap: 0.25rem; padding: var(--space); border-radius: var(--radius);
+      background: var(--color-surface); overflow-wrap: break-word;
+    }
+    #audit li[data-result="success"] strong { color: var(--color-success); }
+    #audit li[data-result="failure"] strong { color: var(--color-failure); }
+    #audit time { color: var(--color-muted); }
+  </style>
+  <script type="module" src="/main.mjs"></script>
+</head>
+<body>
+  <main>
+    <h1>Giriş kaydı</h1>
+    <p id="status" role="status" aria-live="polite"></p>
+    <div id="sign-in"></div>
+    <h2>Son girişler</h2>
+    <p id="empty">Henüz giriş kaydı yok.</p>
+    <ol id="audit" aria-live="polite"></ol>
+  </main>
+</body>
+</html>
