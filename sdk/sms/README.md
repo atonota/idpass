@@ -20,8 +20,8 @@ Numaraları ülke koduyla ve başında artı işaretiyle yazın.
 
 Sunucu onaylı kullanıcının kimliğini ve numarasını önceden belirler.
 Onay bilgilerini tarayıcıdan almayın.
-Her onay için sunucuda benzersiz bir izin kimliği oluşturun.
-Kimliği onaylı kullanıcı ve numarayla birlikte sunucu ayarlarında tutun.
+Her izin kimliğini sunucunun gizli bilgi deposunda tutun.
+İzin kimliğini günlüğe veya tarayıcıya göndermeyin.
 Yeniden başlatmada aynı kimliği kullanın.
 
 ## İzni tek kez kaydedin
@@ -34,16 +34,22 @@ Aşağıdaki kodu yalnız yetkili onay sırasında çalıştırın.
 Gönderim isteği sırasında yeni izin üretmeyin.
 
 ```js
-import {randomUUID} from 'node:crypto'
-import {DatabaseSync} from 'node:sqlite'
+import {issueTwilioApproval} from './sdk/sms/twilio-trial.mjs'
 
-const approvalId = randomUUID()
-const db = new DatabaseSync(approvalDatabase)
-try {
-  db.exec('CREATE TABLE IF NOT EXISTS sms_approvals (id TEXT PRIMARY KEY, used INTEGER NOT NULL DEFAULT 0)')
-  db.prepare('INSERT INTO sms_approvals (id) VALUES (?)').run(approvalId)
-} finally { db.close() }
+const approvalId = issueTwilioApproval({
+  approvalDatabase,
+  approvedIdentity: {issuer, subject},
+  approvedPhone,
+})
 ```
+
+Linux veya macOS üzerinde sunucuya özel bir klasör kullanın.
+Klasör izni `0700`, dosya izni `0600` olmalı.
+Sunucu yalnızca kendi hesabına ait izin dosyasını açar.
+İzin sağlayıcıya, kullanıcıya ve ülke kodlu numaraya bağlıdır.
+Veritabanı bunların yalnızca anahtarlı özetini tutar.
+Önceki sürümün kişiye bağlanmamış izinleri çalışmaz.
+Yeni izin için ayrıca onay alın.
 
 Sunucu mesajı göndermeden önce izin kaydını tek işlemde tüketir.
 Dosya eksikse veya izin kullanılmışsa gönderim durur.

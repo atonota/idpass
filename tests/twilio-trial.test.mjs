@@ -1,11 +1,10 @@
 import test, {after} from 'node:test'
-import {randomUUID} from 'node:crypto'
-import {mkdtempSync, rmSync} from 'node:fs'
+import {chmodSync, mkdtempSync, rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {DatabaseSync} from 'node:sqlite'
 import assert from 'node:assert/strict'
-import {createTwilioTrial} from '../sdk/sms/twilio-trial.mjs'
+import {createTwilioTrial, issueTwilioApproval} from '../sdk/sms/twilio-trial.mjs'
 
 const identity = {issuer: 'https://auth.example.org/realms/trial', subject: 'one'}
 const other = {...identity, subject: 'two'}
@@ -21,13 +20,7 @@ const folder = mkdtempSync(join(tmpdir(), 'idpass-approval-'))
 after(() => rmSync(folder, {recursive: true}))
 const approvalDatabase = join(folder, 'trial.sqlite')
 function issueApproval() {
-  const id = randomUUID()
-  const db = new DatabaseSync(approvalDatabase)
-  try {
-    db.exec('CREATE TABLE IF NOT EXISTS sms_approvals (id TEXT PRIMARY KEY, used INTEGER NOT NULL DEFAULT 0)')
-    db.prepare('INSERT INTO sms_approvals (id) VALUES (?)').run(id)
-  } finally { db.close() }
-  return id
+  return issueTwilioApproval({approvalDatabase, approvedIdentity: identity, approvedPhone: phone})
 }
 
 function fixture(options = {}) {
@@ -144,9 +137,44 @@ test('IP-P05: refuse missing, unknown or unavailable grants before any network c
   for (const opts of [{approvalId: undefined}, {approvalId: ''}, {approvalDatabase: ':memory:'}]) {
     assert.throws(() => fixture(opts))
   }
-  for (const opts of [{approvalId: randomUUID()}, {approvalDatabase: join(folder, 'missing.sqlite')}]) {
+  for (const opts of [{approvalId: 'a'.repeat(64)}, {approvalDatabase: join(folder, 'missing.sqlite')}]) {
     const {trial, sent} = fixture(opts)
     await assert.rejects(trial.request(request), {message: 'SMS denemesine izin verilmedi'})
     assert.equal(sent.length, 0)
   }
+})
+
+test('IP-P05: wrong server configuration cannot spend the real recipient’s grant', async () => {
+  const approvalId = issueApproval()
+  for (const [approvedIdentity, approvedPhone] of [
+    [other, phone], [{...identity, issuer: identity.issuer + '-other'}, phone],
+    [{...identity, subject: identity.subject.toUpperCase()}, phone], [identity, '+12025550125'],
+  ]) {
+    const {trial, sent} = fixture({approvalId, approvedIdentity, approvedPhone})
+    await assert.rejects(trial.request({identity: approvedIdentity, phone: approvedPhone}), {message: 'SMS denemesine izin verilmedi'})
+    assert.equal(sent.length, 0)
+  }
+  const correct = fixture({approvalId})
+  await correct.trial.request(request)
+  assert.equal(correct.sent.length, 1)
+})
+
+test('IP-P05: canonical phone binding, private storage and no plaintext records', async () => {
+  const approvalId = issueTwilioApproval({approvalDatabase, approvedIdentity: identity, approvedPhone: '+1 (202) 555-0123'})
+  const db = new DatabaseSync(approvalDatabase)
+  try {
+    for (const row of db.prepare('SELECT * FROM sms_bound_approvals').all()) {
+      assert.deepEqual(Object.keys(row), ['binding', 'used'])
+      assert.match(row.binding, /^[a-f0-9]{64}$/)
+      assert.notEqual(row.binding, approvalId)
+    }
+  } finally { db.close() }
+  const {trial, sent} = fixture({approvalId})
+  chmodSync(approvalDatabase, 0o644)
+  try {
+    await assert.rejects(trial.request(request))
+    assert.equal(sent.length, 0)
+  } finally { chmodSync(approvalDatabase, 0o600) }
+  await trial.request(request)
+  assert.equal(sent.length, 1)
 })
