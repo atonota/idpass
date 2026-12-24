@@ -807,6 +807,99 @@ export class RollingUpgradeTrial {
       activeClusters.delete(this.#cluster)
     }
   }
+
+  // ID-P248: returns every node not on the previous image back to it, one node at a time.
+  // Each restored node stays drained until a trial sign-in returns the same Keycloak identity.
+  // A lost or changed account is data loss: the rollback stops and release approval is refused.
+  async rollback(credentials, {previous} = {}) {
+    if (typeof previous !== 'string' || !previous.trim()) throw new TypeError('Önceki sürüm gerekli')
+    const toVersion = imageVersion(previous)
+    const fail = (reason, extra = {}) => Object.freeze({ok: false, reason, releaseApproved: false, ...extra})
+    if (activeClusters.has(this.#cluster)) return fail('upgrade-busy')
+
+    activeClusters.add(this.#cluster)
+    try {
+      const targets = this.#cluster.nodes.filter(node => node.version !== toVersion)
+      if (targets.length === 0) return fail('nothing-to-rollback', {toVersion})
+
+      let attempted = 0
+      let succeeded = 0
+      let expectedSubject
+      const phases = []
+      const verifyNewLogin = async phase => {
+        attempted++
+        const check = await this.#headless.signIn(credentials, {theme: attempted % 2 === 0 ? 'dark' : 'light'})
+        expectedSubject ??= check.ok ? check.subject : undefined
+        const ok = check.ok && check.subject === expectedSubject
+        if (ok) succeeded++
+        phases.push(Object.freeze({phase, ok, node: check.node}))
+        if (this.#onPhase) await this.#onPhase(Object.freeze({phase, node: check.node, ok}))
+        return ok
+      }
+      const loginSummary = () => Object.freeze({
+        attempted,
+        succeeded,
+        interrupted: attempted !== succeeded,
+        phases: Object.freeze([...phases]),
+      })
+
+      if (!(await verifyNewLogin('before-rollback'))) {
+        return fail('baseline-sign-in', {newLogins: loginSummary()})
+      }
+
+      const rolledBack = []
+      for (let i = 0; i < targets.length; i++) {
+        const current = targets[i]
+        const untouched = () => Object.freeze(targets.slice(i + 1).map(node => node.name))
+        this.#servers.drain(current.name)
+        let restored
+        try {
+          await this.#cluster.stop(current.name)
+          await verifyNewLogin(`during-rollback-${i + 1}-stop`)
+          restored = await this.#cluster.upgrade(current.name, previous)
+        } catch {}
+        if (!(restored instanceof UpgradeNode)) {
+          return fail('rollback-failed', {failedNode: current.name, untouched: untouched(), newLogins: loginSummary()})
+        }
+        this.#headless.updateNodes(this.#cluster.nodes)
+        await verifyNewLogin(`before-rollback-${i + 1}-probe`)
+
+        const probe = await this.#probe.measure(restored, credentials, {expectedVersion: toVersion, expectedSubject})
+        if (!probe.ok) {
+          const dataLoss = probe.reason === 'login-incompatible'
+          return fail(dataLoss ? 'data-loss' : probe.reason, {
+            dataLoss,
+            failedNode: current.name,
+            probe,
+            toVersion,
+            rolledBack: Object.freeze([...rolledBack]),
+            untouched: untouched(),
+            newLogins: loginSummary(),
+          })
+        }
+        this.#servers.release(current.name)
+        rolledBack.push(Object.freeze({name: current.name, from: current.version, to: restored.version}))
+      }
+
+      for (let step = 0; step < this.#cluster.nodes.length; step++) {
+        await verifyNewLogin(`after-rollback-${step + 1}`)
+      }
+      const newLogins = loginSummary()
+      if (newLogins.interrupted) {
+        return fail('login-interrupted', {dataLoss: false, toVersion, rolledBack: Object.freeze(rolledBack), newLogins})
+      }
+      return Object.freeze({
+        ok: true,
+        releaseApproved: true,
+        dataLoss: false,
+        toVersion,
+        rolledBack: Object.freeze(rolledBack),
+        newLogins,
+      })
+    } finally {
+      activeClusters.delete(this.#cluster)
+    }
+  }
 }
 
 // Isolated local Docker two-node Keycloak cluster for ID-129 rolling upgrade trials.
@@ -1008,11 +1101,14 @@ export class LocalUpgradeCluster {
   }
 }
 
-// node upgrade.mjs [fromImage] [targetImage] [space]: runs an isolated local rolling upgrade trial.
+// node upgrade.mjs [fromImage] [targetImage] [space] [--rollback]: runs an isolated local rolling upgrade trial.
+// With --rollback the trial then returns every node to fromImage and checks that sign-in works again.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const fromImage = process.argv[2] ?? `idpass-keycloak:${KEYCLOAK_IMAGE.split(':')[1]}`
-  const targetImage = process.argv[3] ?? fromImage
-  const space = process.argv[4] ?? 'id-129'
+  const args = process.argv.slice(2).filter(arg => arg !== '--rollback')
+  const withRollback = process.argv.includes('--rollback')
+  const fromImage = args[0] ?? `idpass-keycloak:${KEYCLOAK_IMAGE.split(':')[1]}`
+  const targetImage = args[1] ?? fromImage
+  const space = args[2] ?? 'id-129'
   const cluster = new LocalUpgradeCluster(new DockerRuntime(), {space, image: fromImage})
   try {
     await cluster.start()
@@ -1021,6 +1117,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const result = await trial.run(credentials, {target: targetImage})
     console.log(JSON.stringify(result))
     process.exitCode = result.ok ? 0 : 1
+    if (withRollback) {
+      const rollback = await trial.rollback(credentials, {previous: fromImage})
+      console.log(JSON.stringify(rollback))
+      process.exitCode = rollback.ok && rollback.releaseApproved ? 0 : 1
+    }
   } finally {
     await cluster.remove()
   }
