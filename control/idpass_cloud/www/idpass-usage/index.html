@@ -1,0 +1,38 @@
+{% extends "templates/web.html" %}
+
+{% block title %}{{ _("Aylık kullanım") }}{% endblock %}
+
+{% block page_content %}
+<main class="idpass-usage">
+  <h1>{{ _("Aylık kullanım") }}</h1>
+
+  <dl>
+    <dt>{{ _("Ücretsiz sınır") }}</dt>
+    <dd>{{ usage.free_limit }} {{ _("kullanıcı") }}</dd>
+    <dt>{{ _("Bu ay giriş yapan") }}</dt>
+    <dd>{{ usage.active_users }} {{ _("kullanıcı") }}</dd>
+    <dt>{{ _("Kalan ücretsiz hak") }}</dt>
+    <dd>{{ usage.free_remaining }} {{ _("kullanıcı") }}</dd>
+  </dl>
+
+  {% if usage.overage %}
+  <p>{{ _("Ücretsiz sınır {0} kullanıcı aşıldı.").format(usage.overage) }}</p>
+  {% endif %}
+
+  {% if usage.status == "grace" %}
+  <p>{{ _("Aşım {0} tarihine kadar ücretsizdir.").format(frappe.format_date(usage.grace_ends_at, "d MMMM y")) }}</p>
+  {% endif %}
+
+  {% if usage.show_approval_option %}
+  <section aria-labelledby="idpass-approval-title">
+    <h2 id="idpass-approval-title">{{ _("Ücretli kullanım onayı") }}</h2>
+    <p>{{ _("Siz onay vermeden ücret çıkmaz.") }}</p>
+    <p>{{ _("Ücretli kullanıma geçmek için açık onayınız gerekir.") }}</p>
+    <p>{{ _("Onay bu sayfada henüz kaydedilmiyor.") }}</p>
+    <button type="button" disabled>{{ _("Ücretli kullanımı onayla") }}</button>
+  </section>
+  {% elif usage.charge_allowed %}
+  <p>{{ _("Ücretli kullanımı onayladınız. Aşım ücretlendirilir.") }}</p>
+  {% endif %}
+</main>
+{% endblock %}
