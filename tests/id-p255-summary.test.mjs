@@ -251,7 +251,7 @@ test('ID-P255-D geçersiz oturum, yanlış kurum, istemci verisi ve eski onay re
   const tinyFirst = await (await handler(get())).json()
   assert.equal(tinyFirst.status, 'grace')
   assert.equal(tinyFirst.overage, 1)
-  assert.equal(tinyFirst.overageCents, 1)
+  assert.equal(tinyFirst.overageCents, 0)
   assert.equal(tinyFirst.chargeCents, 0)
 
   // Simulate a stale approval older than the first overage stored earlier in the database.
@@ -280,4 +280,67 @@ test('ID-P255-D geçersiz oturum, yanlış kurum, istemci verisi ve eski onay re
   assert.throws(() => graceSummaryHandler({grace: {}, usage: {total() {}}, session: {check() {}}}), /Geçersiz geçiş/)
   assert.throws(() => graceSummaryHandler({grace: new OverageGrace({store: {markFirstOverage() {}}}), usage: {}, session: {check() {}}}), /Geçersiz kullanım/)
   assert.throws(() => graceSummaryHandler({grace: new OverageGrace({store: {markFirstOverage() {}}}), usage: {total() {}}, session: {}}), /Geçersiz oturum/)
+})
+
+test('ID-P255 panel and quote agree at each rounding boundary', async () => {
+  const {quoteMonthly} = await import('../cloud/quote.mjs')
+  for (const extra of [1, 2, 3, 5, 6, 7, 8]) {
+    const retainedUsers = FREE_LIMIT + extra
+    const {usageCents} = quoteMonthly({retainedUsers, branding: false, connections: 0})
+    const {handler, setNow, graceRows} = trial({counts: new Map([
+      ['deneme-kurum\n2026-11', retainedUsers],
+      ['deneme-kurum\n2026-12', retainedUsers],
+    ])})
+    setNow(FIRST)
+    const initial = await handler(get())
+    assert.equal(initial.status, 200)
+    assert.equal((await initial.json()).overageCents, usageCents)
+    graceRows.get('deneme-kurum').approved_ms = String(FIRST + DAY)
+    setNow(FIRST + GRACE_MS)
+    const billed = await handler(get())
+    assert.equal(billed.status, 200)
+    assert.equal((await billed.json()).chargeCents, usageCents)
+  }
+})
+
+test('ID-P255 the first limit crossing survives elapsed server time during a read', async () => {
+  let at = FIRST
+  const grace = new OverageGrace({
+    store: {markFirstOverage: async ({at}) => ({firstOverageAt: at, approvedAt: null})},
+    now: () => at,
+  })
+  const handler = graceSummaryHandler({
+    grace, now: () => at, session: {check: async () => SESSIONS['token-okuma']},
+    usage: {total: async () => { at += 17; return FREE_LIMIT + 10 }},
+  })
+  const res = await handler(get())
+  assert.equal(res.status, 200)
+  assert.equal((await res.json()).firstOverageAt, FIRST + 17)
+})
+
+test('ID-P255 rejects ambiguous session status before reading usage', async () => {
+  for (const active of [0, 'false', null]) {
+    const {handler, sqlCalls} = trial({session: {check: async () => ({...SESSIONS['token-okuma'], active})}})
+    assert.equal((await handler(get())).status, 401)
+    assert.equal(sqlCalls.length, 0)
+  }
+})
+
+test('ID-P255 a usage read crossing into a new month cannot start grace for stale usage', async () => {
+  let at = Date.parse('2026-11-30T23:59:59.995Z')
+  let writes = 0
+  const grace = new OverageGrace({
+    store: {markFirstOverage: async ({at}) => { writes++; return {firstOverageAt: at, approvedAt: null} }},
+    now: () => at,
+  })
+  const handler = graceSummaryHandler({
+    grace, now: () => at, session: {check: async () => SESSIONS['token-okuma']},
+    usage: {total: async ({month}) => { at += 10; return month === '2026-11' ? FREE_LIMIT + 10 : 0 }},
+  })
+  assert.equal((await handler(get())).status, 503)
+  assert.equal(writes, 0)
+  const next = await handler(get())
+  assert.equal(next.status, 200)
+  assert.equal((await next.json()).status, 'within-limit')
+  assert.equal(writes, 0)
 })

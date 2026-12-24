@@ -6,12 +6,12 @@
 // Nothing here writes an approval, starts a subscription, creates an invoice or takes a payment.
 // The session token is only passed to the session check. It is never stored or returned.
 
+import {quoteMonthly} from './quote.mjs'
 import {GRACE_MS, OverageGrace} from './grace.mjs'
 
 export const PERMISSION = 'billing:read'
 export const FREE_LIMIT = 10_000
 
-const USERS_PER_CENT = 5
 const BEARER = /^Bearer +([A-Za-z0-9._~+/=-]{1,8192})$/i
 const CUSTOMER = /^[A-Za-z0-9._~-]{1,128}$/
 const MAX_MS = Date.parse('9999-12-31T23:59:59.999Z')
@@ -45,7 +45,7 @@ function forbiddenMessage(key) {
 }
 
 function defaultPriceOf({overage}) {
-  return Math.ceil(overage / USERS_PER_CENT)
+  return quoteMonthly({retainedUsers: FREE_LIMIT + overage, branding: false, connections: 0}).usageCents
 }
 
 function rejectClientOverrides(request, url) {
@@ -63,9 +63,9 @@ function rejectClientOverrides(request, url) {
   }
 }
 
-function verifyDecision(decision, {customer, overageCents, at}) {
+function verifyDecision(decision, {customer, overage, overageCents, at}) {
   if (!decision || typeof decision !== 'object' || decision.customer !== customer) throw new Error(UNCLEAR)
-  if (overageCents === 0) {
+  if (overage === 0) {
     if (decision.status !== 'within-limit' || decision.chargeCents !== 0) throw new Error(UNCLEAR)
     return {status: 'within-limit', chargeCents: 0, approvalRequired: false, firstOverageAt: null, graceEndsAt: null}
   }
@@ -133,7 +133,7 @@ export function graceSummaryHandler({
       } catch {
         throw new HttpError(503, 'Oturum doğrulanamadı')
       }
-      if (!verified || typeof verified !== 'object' || verified.active === false) {
+      if (!verified || typeof verified !== 'object' || ('active' in verified && verified.active !== true)) {
         throw new HttpError(401, 'Giriş gerekli')
       }
       if (verified.customer !== undefined && verified.organization !== undefined && verified.customer !== verified.organization) {
@@ -176,16 +176,20 @@ export function graceSummaryHandler({
         } catch {
           throw new Error(UNCLEAR)
         }
-        if (!Number.isSafeInteger(overageCents) || overageCents <= 0) throw new Error(UNCLEAR)
+        if (!Number.isSafeInteger(overageCents) || overageCents < 0 || (overageCents === 0 && priceOf !== defaultPriceOf)) throw new Error(UNCLEAR)
       }
 
       let decision
       try {
-        decision = await grace.evaluate(Object.freeze({customer, overageCents}))
+        decision = await grace.evaluate(Object.freeze({customer, overageCents, exceeded: overage > 0, usageMonth: month}))
       } catch {
         throw new Error(UNCLEAR)
       }
-      const checked = verifyDecision(decision, {customer, overageCents, at})
+      // Reading usage may take time. Recheck the clock before trusting the decision.
+      const end = now()
+      if (!Number.isSafeInteger(end) || end < at || end > MAX_MS ||
+          new Date(end).toISOString().slice(0, 7) !== month) throw new Error(UNCLEAR)
+      const checked = verifyDecision(decision, {customer, overage, overageCents, at: end})
 
       return json(200, {
         customer,
