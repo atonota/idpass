@@ -5,6 +5,8 @@
 
 const ALGORITHMS = ['RS256', 'PS256', 'ES256']
 const MAX_TOKEN_AGE = 300
+// A sign-in saved for a closed app may finish within 10 minutes of its start.
+const PENDING_LIFETIME = 600
 const encoder = new TextEncoder()
 
 function base64url(bytes) {
@@ -67,18 +69,22 @@ export class ReactNativeLogin {
   #verify
   #crypto
   #now
+  #store
   #running = false
   #session = null
 
   // verify(token, {issuer, audience, algorithms, maxTokenAge}) comes from jose:
   // (token, options) => jwtVerify(token, createRemoteJWKSet(certsUrl), options)
   // React Native needs a WebCrypto provider for crypto, for example react-native-quick-crypto.
+  // store keeps the started sign-in while the phone closes the app. It needs the async
+  // getItem, setItem and removeItem methods, for example a secure store such as react-native-keychain.
   constructor({issuer, clientId, redirectUri, verify, authorize = reactNativeLinking(),
-    fetch = globalThis.fetch?.bind(globalThis), crypto = globalThis.crypto, now = Date.now} = {}) {
+    fetch = globalThis.fetch?.bind(globalThis), crypto = globalThis.crypto, now = Date.now, store} = {}) {
     if (!checkIssuer(issuer) || typeof clientId !== 'string' || !clientId || !checkRedirect(redirectUri) ||
         typeof verify !== 'function' || typeof authorize !== 'function' || typeof fetch !== 'function' ||
         typeof crypto?.getRandomValues !== 'function' || typeof crypto?.subtle?.digest !== 'function' ||
-        typeof now !== 'function') {
+        typeof now !== 'function' || (store !== undefined &&
+          ['getItem', 'setItem', 'removeItem'].some(name => typeof store?.[name] !== 'function'))) {
       throw new TypeError('Geçersiz React Native girişi')
     }
     this.#issuer = issuer
@@ -89,7 +95,10 @@ export class ReactNativeLogin {
     this.#fetch = fetch
     this.#crypto = crypto
     this.#now = now
+    this.#store = store
   }
+
+  get #key() { return `idpass:reactnative:${this.#clientId}` }
 
   get account() { return this.#current()?.account ?? null }
 
@@ -122,20 +131,59 @@ export class ReactNativeLogin {
         code_challenge: base64url(new Uint8Array(digest)),
         code_challenge_method: 'S256',
       }).toString()
-      const callback = await this.#authorize({url: url.href, redirectUri: this.#redirectUri})
+      // The phone may close the app while the browser is open. The new app process finishes with resume().
+      await this.#store?.setItem(this.#key, JSON.stringify({state, nonce, verifier,
+        startedAt: Math.floor(this.#now() / 1000)}))
+      let callback
+      try {
+        callback = await this.#authorize({url: url.href, redirectUri: this.#redirectUri})
+      } finally {
+        await this.#store?.removeItem(this.#key)
+      }
       if (callback == null) return null
       const code = this.#readCallback(callback, state)
       if (code === null) return null
-      const requestedAt = Math.floor(this.#now() / 1000)
-      const tokens = await this.#exchange(code, verifier)
-      const {account, expiresAt} = await this.#check(tokens.id_token, nonce)
-      const end = Math.min(expiresAt, requestedAt + tokens.expires_in)
-      if (end <= this.#now() / 1000) throw new Error('Erişim süresi doldu')
-      this.#session = {account, accessToken: tokens.access_token, expiresAt: end}
-      return account
+      return await this.#finish(code, verifier, nonce)
     } finally {
       this.#running = false
     }
+  }
+
+  // Finishes a sign-in after the phone closed the app and opened it again with the return address.
+  // Pass the address from Linking.getInitialURL() or a Linking url event.
+  // Resolves the account, or null when the address is not this app's return or no sign-in is waiting.
+  // A return that comes after the sign-in expired opens no session.
+  async resume(callback) {
+    if (!this.#store) throw new TypeError('Kapalı uygulamadan dönüş için kayıt yeri gerekir')
+    if (typeof callback !== 'string' || withoutQuery(callback) !== this.#redirectUri) return null
+    if (this.#running) throw new Error('Başka bir giriş sürüyor')
+    this.#running = true
+    try {
+      const saved = await this.#store.getItem(this.#key)
+      // A saved sign-in is used once, also when it fails.
+      await this.#store.removeItem(this.#key)
+      let pending
+      try { pending = JSON.parse(saved) } catch { return null }
+      if (!pending || typeof pending.state !== 'string' || typeof pending.nonce !== 'string' ||
+          typeof pending.verifier !== 'string' || !Number.isFinite(pending.startedAt)) return null
+      const age = Math.floor(this.#now() / 1000) - pending.startedAt
+      if (age < 0 || age > PENDING_LIFETIME) throw new Error('Giriş isteğinin süresi doldu')
+      const code = this.#readCallback(callback, pending.state)
+      if (code === null) return null
+      return await this.#finish(code, pending.verifier, pending.nonce)
+    } finally {
+      this.#running = false
+    }
+  }
+
+  async #finish(code, verifier, nonce) {
+    const requestedAt = Math.floor(this.#now() / 1000)
+    const tokens = await this.#exchange(code, verifier)
+    const {account, expiresAt} = await this.#check(tokens.id_token, nonce)
+    const end = Math.min(expiresAt, requestedAt + tokens.expires_in)
+    if (end <= this.#now() / 1000) throw new Error('Erişim süresi doldu')
+    this.#session = {account, accessToken: tokens.access_token, expiresAt: end}
+    return account
   }
 
   #random() {

@@ -53,9 +53,11 @@ class MemoryStore:
         self.locked.append(organization)
         return organization in self.organizations
 
-    def has_application(self, organization, key):
+    def has_application(self, organization, key, environment):
         return any(
-            r["organization"] == organization and r["name_key"] == key
+            r["organization"] == organization
+            and r["name_key"] == key
+            and r.get("environment", "test") == environment
             for r in self.records
         )
 

@@ -29,10 +29,12 @@ def site():
 
 def test_only_own_verified_directory_is_activated():
     f = site()
-    result = activate_for_admin(f, "ada", "ada-sso")
+    result = activate_for_admin(f, "ada", "ada-sso", now=lambda: 1)
     assert result == {"organization": "ada", "directory": "ada-sso", "enabled": True}
     f.db.set_value.assert_called_once_with(
-        "Idpass Directory Connection", "ada-sso", "enabled", 1
+        "Idpass Directory Connection",
+        "ada-sso",
+        {"enabled": 1, "charge_approved_by": "admin-row", "charge_approved_at": 1},
     )
     f.db.get_value.assert_any_call(
         "Idpass Organization Member",

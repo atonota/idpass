@@ -4,6 +4,7 @@
 // Non-secret settings such as session durations keep their previous and new values so changes
 // can be traced. Secret settings such as provider client secrets or certificates never enter
 // the history, responses, UI state, or error messages.
+import {SecondFactorPolicy} from './second-factor.mjs'
 
 export const ADMIN_ROLE = 'idpass-admin'
 export const ORG_AUDITOR_ROLE = 'idpass-org-auditor'
@@ -700,7 +701,7 @@ export class IdentityConfigManager {
     timeZone = 'Europe/Istanbul',
     idPrefix,
   } = {}) {
-    for (const method of ['accountOf', 'realmRoles', 'user', 'realm', 'updateRealm', 'identityProvider', 'updateIdentityProvider']) {
+    for (const method of ['accountOf', 'signInMethods', 'realmRoles', 'user', 'realm', 'updateRealm', 'identityProvider', 'updateIdentityProvider']) {
       if (typeof keycloak?.[method] !== 'function') throw new TypeError('Eksik Keycloak bağlantısı')
     }
     this.#issuer = realmIssuer(keycloak?.issuer)
@@ -753,6 +754,10 @@ export class IdentityConfigManager {
     if (!user || user.id !== subject || user.enabled === false) return {status: 403}
     const roles = await this.#keycloak.realmRoles(subject)
     if (!Array.isArray(roles) || !roles.includes(this.#role)) return {status: 403}
+    // The admin must have proved the second step at sign-in. A password-only session never changes settings.
+    const amr = await this.#keycloak.signInMethods(accessToken, subject)
+    const proof = {realm_access: {roles}, amr: Array.isArray(amr) ? amr : []}
+    if (!new SecondFactorPolicy({adminRole: this.#role}).met(proof)) return {status: 403}
     const actor = Object.freeze({issuer: this.#issuer, subject})
     if (this.#authorize) {
       const allowed = await this.#authorize(actor, operation)

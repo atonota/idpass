@@ -10,6 +10,9 @@ The client is always public (no secret) and only the authorization code flow wit
 stays on. Implicit flow, password grant, service accounts and device grant are switched off.
 Return addresses come only from the saved and checked Frappe list, never from the request.
 
+The admin token asks for Keycloak's built-in "kc-admin-api" scope. Keycloak 26.8 answers 401 to
+admin calls without it. The operator links that scope to the panel's admin client.
+
 Success is reported only after Keycloak was read back and matches. Any error or timeout from
 Keycloak leaves the Frappe record unmarked, so the panel shows no success and the user can retry.
 
@@ -45,6 +48,7 @@ KEYCLOAK_ID = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 REALM = re.compile(r"^[A-Za-z0-9._-]{1,255}$")
 MAX_NAME_LENGTH = 140
 MAX_REDIRECTS = 50
+ADMIN_API_SCOPE = "kc-admin-api"
 
 # Flags that must have exactly these values on the Keycloak client.
 REQUIRED_FLAGS = {
@@ -297,6 +301,8 @@ class KeycloakClientAdmin:
             "grant_type": "client_credentials",
             "client_id": self._admin_client_id,
             "client_secret": self._admin_secret,
+            # Keycloak 26.8 refuses admin calls (401) unless the token carries this scope.
+            "scope": ADMIN_API_SCOPE,
         }).encode()
         url = f"{self._base}/realms/{urllib.parse.quote(self._realm, safe='')}/protocol/openid-connect/token"
         request = urllib.request.Request(url, data=form, method="POST",

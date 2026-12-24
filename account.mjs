@@ -81,6 +81,23 @@ export class KeycloakAccount {
     return methods
   }
 
+  // Aliases of providers the realm offers that are not yet linked to this account.
+  async linkableProviders() {
+    const links = await this.#request('GET', '/linked-accounts')
+    return (Array.isArray(links) ? links : [])
+      .filter(link => link?.connected === false && typeof link.providerAlias === 'string' && link.providerAlias)
+      .map(link => link.providerAlias)
+  }
+
+  // Starts Keycloak's idp_link action for the signed-in user. Keycloak links the identity only to this
+  // account. It refuses an identity that already belongs to another account. Email is never compared.
+  link(providerAlias, {redirectUri} = {}) {
+    const alias = cleanIdentifier(providerAlias, 'Geçersiz sağlayıcı')
+    if (typeof this.#client.token !== 'string' || !this.#client.token) return Promise.reject(new Error('Giriş gerekli'))
+    if (typeof redirectUri !== 'string' || !redirectUri) return Promise.reject(new TypeError('Geçersiz dönüş adresi'))
+    return this.#client.login({redirectUri, action: 'idp_link:' + alias})
+  }
+
   // Removes only the Keycloak link. The account at the external provider stays.
   unlink(providerAlias) {
     return this.#request('DELETE', '/linked-accounts/' + encodeURIComponent(providerAlias))
@@ -146,9 +163,12 @@ export class SignInMethods {
   #state = Object.freeze({status: 'idle', methods: Object.freeze([])})
   #pending = null
 
-  constructor(auth, account) {
+  #returnTo
+
+  constructor(auth, account, {returnTo} = {}) {
     this.#auth = auth
     this.#account = account
+    this.#returnTo = returnTo
     auth.subscribe(state => {
       if (!state.authenticated && this.#state.status !== 'idle') this.#publish('idle', [])
     })
@@ -220,6 +240,44 @@ export class SignInMethods {
         return this.#state
       } catch (error) {
         if (!['ready', 'needsSecondMethod'].includes(this.#state.status)) this.#fail()
+        throw error
+      }
+    })
+  }
+
+  // The signed-in owner links a social identity to this account. A same-email identity is never merged.
+  // keycloak-js leaves the page. On return, Keycloak reports the result through auth.lastAction.
+  link(providerAlias) {
+    let alias
+    try { alias = cleanIdentifier(providerAlias, 'Geçersiz sağlayıcı') } catch (error) { return Promise.reject(error) }
+    if (!this.#auth.state.authenticated) return Promise.reject(new Error('Giriş gerekli'))
+    return this.#exclusive(async () => {
+      this.#publish('linking')
+      try {
+        const {ticket, methods} = await this.#fresh()
+        if (methods.some(method => method.kind === 'link' && method.id === alias)) {
+          this.#publish('ready', methods)
+          return this.#state
+        }
+        const linkable = await this.#account.linkableProviders()
+        if (!this.#auth.isCurrent(ticket)) throw new Error('Oturum değişti')
+        if (!linkable.includes(alias)) {
+          this.#publish('ready', methods)
+          throw new Error('Sağlayıcı bağlanamıyor')
+        }
+        const action = 'idp_link:' + alias
+        await this.#account.link(alias, {redirectUri: this.#returnTo})
+        const result = this.#auth.lastAction
+        const after = await this.#account.methods()
+        if (!this.#auth.isCurrent(ticket)) throw new Error('Oturum değişti')
+        this.#publish('ready', after)
+        if (result?.action !== action || result.status !== 'success' ||
+            !after.some(method => method.kind === 'link' && method.id === alias)) {
+          throw new Error('Bağlantı kurulamadı')
+        }
+        return this.#state
+      } catch (error) {
+        if (this.#state.status !== 'ready') this.#fail()
         throw error
       }
     })

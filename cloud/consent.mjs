@@ -4,6 +4,8 @@
 // An acceptance of an older price version, another amount or another currency never starts a tariff.
 // The database primary key (customer, plan) keeps one subscription per plan, even for two clicks at once.
 // The free start in free.mjs needs no acceptance and is not handled here.
+// The saved acceptance moment is also written to the overage grace record in grace.mjs.
+// Only usage evaluated at or after that moment can be charged. A new overage starts no second free period.
 
 const SEGMENT = /^[A-Za-z0-9._~-]+$/
 const CURRENCY = /^[A-Z]{3}$/
@@ -59,6 +61,26 @@ function subscription(value) {
   })
 }
 
+// Writes the approval moment into idpass_overage_grace. The first approval after the first overage is kept.
+// A later click never moves it. A customer without an overage row gets no approval written.
+export const APPROVE_GRACE_SQL = 'UPDATE idpass_overage_grace SET approved_ms = $2 WHERE customer = $1 AND $2 >= first_overage_ms AND (approved_ms IS NULL OR approved_ms < first_overage_ms)'
+
+export class SqlGraceApproval {
+  #query
+
+  constructor({query} = {}) {
+    if (typeof query !== 'function') throw new TypeError('Geçersiz veritabanı bağlantısı')
+    this.#query = query
+  }
+
+  async record({customer, approvedAt} = {}) {
+    const name = segment(customer, 'Geçersiz müşteri')
+    if (!Number.isSafeInteger(approvedAt) || approvedAt <= 0 || approvedAt > MAX_MS) throw new Error('Geçersiz saat')
+    const result = await this.#query(APPROVE_GRACE_SQL, [name, approvedAt])
+    if (result?.rowCount !== 0 && result?.rowCount !== 1) throw new Error('Onay kaydı doğrulanamadı')
+  }
+}
+
 // PostgreSQL store. query(text, values) is a pg style client call, for example pg Pool.query.
 // Run SUBSCRIPTIONS_TABLE_SQL once when the database is prepared.
 export class SqlSubscriptions {
@@ -97,18 +119,22 @@ export class SqlSubscriptions {
 // prices.current(plan) is the server's price table. It returns {version, amount, currency} or null for an unknown plan.
 // isAdmin({customer, userId}) is the server's role table. It returns true only for an administrator of that customer.
 // store is SqlSubscriptions in production: activateOnce(row).
+// approvals is SqlGraceApproval in production: record({customer, approvedAt}). It is optional.
 // now() is the server clock in UTC epoch milliseconds.
 export class PaidPlanConsent {
   #prices
   #isAdmin
   #store
+  #approvals
   #now
 
-  constructor({prices, isAdmin, store, now = () => Date.now()} = {}) {
+  constructor({prices, isAdmin, store, approvals = null, now = () => Date.now()} = {}) {
     if (!prices || typeof prices.current !== 'function') throw new TypeError('Geçersiz fiyat tablosu')
     if (typeof isAdmin !== 'function') throw new TypeError('Geçersiz yetki tablosu')
     if (!store || typeof store.activateOnce !== 'function') throw new TypeError('Geçersiz abonelik deposu')
+    if (approvals !== null && typeof approvals?.record !== 'function') throw new TypeError('Geçersiz onay deposu')
     if (typeof now !== 'function') throw new TypeError('Geçersiz saat')
+    this.#approvals = approvals
     this.#prices = prices
     this.#isAdmin = isAdmin
     this.#store = store
@@ -159,6 +185,15 @@ export class PaidPlanConsent {
     if (saved.customer !== name || saved.plan !== planName) throw new Error(UNCLEAR)
     if (result.created) {
       for (const key of Object.keys(row)) if (saved[key] !== row[key]) throw new Error(UNCLEAR)
+    }
+    // The saved moment is recorded every time, so a retry after a failure still records it. The SQL keeps the first one.
+    if (this.#approvals) {
+      try {
+        await this.#approvals.record(Object.freeze({customer: name, approvedAt: saved.acceptedAt}))
+      } catch (error) {
+        if (error?.message === 'Onay kaydı doğrulanamadı') throw error
+        throw new Error('Onay kaydı yanıt vermedi')
+      }
     }
     return Object.freeze({status: result.created ? 'activated' : 'already-active', subscription: saved})
   }

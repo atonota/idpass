@@ -1,6 +1,7 @@
 package dev.idpass;
 
 import java.net.URI;
+import java.util.Map;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -10,6 +11,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.security.oauth2.client.oidc.web.logout.OidcClientInitiatedLogoutSuccessHandler;
 import org.springframework.security.oauth2.client.registration.ClientRegistration;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
 import org.springframework.security.oauth2.client.registration.InMemoryClientRegistrationRepository;
@@ -23,7 +25,8 @@ import org.springframework.security.web.servlet.util.matcher.PathPatternRequestM
  * Standalone Spring Security 7 login. Scan dev.idpass and configure idpass.issuer
  * (Keycloak realm URL), idpass.client-id (public client) and idpass.callback
  * (registered HTTPS URL ending in /login/oauth2/code/idpass). Start login at
- * /oauth2/authorization/idpass. Keep the HTTP session across the redirect.
+ * /oauth2/authorization/idpass. Keep the HTTP session across the redirect. POST /logout
+ * also ends the Keycloak session, so the next login asks for the password again.
  */
 @Configuration(proxyBeanMethods = false)
 @EnableWebSecurity
@@ -54,6 +57,7 @@ class IdpassLogin {
                 .authorizationUri(endpoints + "auth")
                 .tokenUri(endpoints + "token")
                 .jwkSetUri(endpoints + "certs")
+                .providerConfigurationMetadata(Map.of("end_session_endpoint", endpoints + "logout"))
                 .build();
         return new InMemoryClientRegistrationRepository(registration);
     }
@@ -94,6 +98,8 @@ class IdpassLogin {
                 .oauth2Login(login -> login.redirectionEndpoint(endpoint -> endpoint.baseUri(CALLBACK_PATH))
                         .defaultSuccessUrl("/", true)
                         .failureHandler((request, response, error) -> response.sendError(401)))
+                // Without this the Keycloak SSO cookie silently signs the person in again after logout.
+                .logout(logout -> logout.logoutSuccessHandler(new OidcClientInitiatedLogoutSuccessHandler(clients)))
                 .build();
     }
 }

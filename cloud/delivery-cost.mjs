@@ -26,28 +26,50 @@ function priceOf(tariff, channel) {
 }
 
 // deliveries are the provider's delivery reports:
-//   {messageId, channel, status}
+//   {messageId, channel, status, retryOf?}
+// retryOf names the earlier attempt that a resend repeats. All attempts of one message cost once,
+// even when the provider later reports the first attempt as delivered too.
 // A repeated report of the same message, or a resend that was not delivered, adds no cost.
 export function deliveryCostLines(tariff, deliveries) {
   if (!tariff || typeof tariff !== 'object' || Array.isArray(tariff)) throw new TypeError('Geçersiz tarife')
   if (!Array.isArray(deliveries)) throw new TypeError('Geçersiz teslim listesi')
 
   const channelOf = new Map()
+  const parentOf = new Map()
   const delivered = new Set()
   for (const report of deliveries) {
     if (!report || typeof report !== 'object' || !isId(report.messageId) ||
-        !isChannel(report.channel) || typeof report.status !== 'string') {
+        !isChannel(report.channel) || typeof report.status !== 'string' ||
+        (report.retryOf !== undefined && (!isId(report.retryOf) || report.retryOf === report.messageId))) {
       throw new TypeError('Geçersiz teslim kaydı')
     }
     const known = channelOf.get(report.messageId)
     if (known !== undefined && known !== report.channel) throw new Error('Aynı iletinin kanalı tutarsız')
     channelOf.set(report.messageId, report.channel)
+    const parent = report.retryOf ?? null
+    if (parentOf.has(report.messageId) && parentOf.get(report.messageId) !== parent) throw new Error('Yeniden deneme bağı tutarsız')
+    parentOf.set(report.messageId, parent)
     if (report.status === DELIVERED) delivered.add(report.messageId)
   }
 
+  // Each attempt belongs to the first attempt of its chain. One delivered chain is one paid message.
+  const rootOf = messageId => {
+    const seen = new Set()
+    let id = messageId
+    while (parentOf.get(id)) {
+      if (seen.has(id)) throw new Error('Yeniden deneme bağı tutarsız')
+      seen.add(id)
+      const parent = parentOf.get(id)
+      if (channelOf.has(parent) && channelOf.get(parent) !== channelOf.get(id)) throw new Error('Aynı iletinin kanalı tutarsız')
+      id = parent
+    }
+    return id
+  }
+  const paid = new Map()
+  for (const messageId of delivered) paid.set(rootOf(messageId), channelOf.get(messageId))
+
   const counts = new Map()
-  for (const messageId of delivered) {
-    const channel = channelOf.get(messageId)
+  for (const channel of paid.values()) {
     counts.set(channel, (counts.get(channel) ?? 0) + 1)
   }
 

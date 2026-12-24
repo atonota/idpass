@@ -105,10 +105,15 @@ export class OrganizationEventExport {
 
   // Exports the events with from <= time < to. Returns one entry per subscribed organization:
   // {organization, sent, events, error?}. A failed delivery never moves its summary to another organization.
-  async run({from, to}) {
+  // A retry sends only the matching event to its verified organization. No match means no request.
+  async run({from, to, retry}) {
     if (!Number.isFinite(from) || !Number.isFinite(to) || from >= to ||
         !Number.isFinite(new Date(from).getTime()) || !Number.isFinite(new Date(to).getTime())) {
       throw new TypeError('Geçersiz zaman aralığı')
+    }
+    if (retry !== undefined && (!nonEmpty(retry?.organization) || !ORGANIZATION.test(retry.organization) ||
+        !nonEmpty(retry.eventId) || !ID.test(retry.eventId))) {
+      throw new TypeError('Geçersiz kurum veya olay kimliği')
     }
     const rows = new Map(this.#subscriptions.map(entry => [entry.organization, []]))
     if (this.#types.length) await this.#collect({from, to, rows})
@@ -116,7 +121,11 @@ export class OrganizationEventExport {
     const report = []
     for (const subscription of this.#subscriptions) {
       const {organization, endpoint, token} = subscription
-      const events = rows.get(organization).sort((a, b) => a.time.localeCompare(b.time) || a.id.localeCompare(b.id))
+      if (retry && retry.organization !== organization) continue
+      const candidates = rows.get(organization)
+      const events = retry ? candidates.filter(event => event.id === retry.eventId) : candidates
+      if (retry && !events.length) continue
+      events.sort((a, b) => a.time.localeCompare(b.time) || a.id.localeCompare(b.id))
       const counts = Object.fromEntries(subscription.types.map(type => [type, 0]))
       for (const event of events) counts[event.type]++
       const summary = {
