@@ -31,21 +31,29 @@ export function mountPage(Keycloak, {
   }
   const login = createLogin(Keycloak, {fetch, origin: place.origin, location, storage, screens: [PROFILE_PATH]})
 
+  function render(content) {
+    profile.textContent = content ?? ''
+    profile.hidden = content === null
+    signIn.hidden = content !== null
+    status.textContent = ''
+  }
+
+  function failed() {
+    page?.close()
+    render(null)
+    status.textContent = FAILED
+  }
+
   async function show(client) {
+    page?.close()
     if (client.state.authenticated) {
-      page?.close()
       page = new ProtectedPage(client, async () => SIGNED_IN, {path: PROFILE_PATH})
-      const content = await page.open()
-      if (content !== null) {
-        profile.textContent = content
-        profile.hidden = false
-        signIn.hidden = true
-        status.textContent = ''
-      }
+      // ProtectedPage publishes null when the session ends. Do not keep a copy in the DOM.
+      page.subscribe(render)
+      await page.open()
       return client.state
     }
-    profile.hidden = true
-    signIn.hidden = false
+    render(null)
     if (client.state.status === 'cancelled') {
       status.textContent = CANCELLED
       // The next press asks to come back to the profile page again.
@@ -55,15 +63,15 @@ export function mountPage(Keycloak, {
   }
 
   const button = createLoginButton({login: async () => show(await login(clientId))}, {
-    document, onError: () => { status.textContent = FAILED },
+    document, onError: failed,
   })
   signIn.replaceChildren(button.element)
-  profile.hidden = true
+  render(null)
 
   // Only the return from Keycloak is read on load. Other addresses wait for the button.
   let ready = Promise.resolve()
   if (place.pathname === CALLBACK_PATH) {
-    ready = login(clientId).then(show, () => { status.textContent = FAILED })
+    ready = login(clientId).then(show).catch(failed)
   } else if (place.pathname !== PROFILE_PATH) {
     history.replaceState(history.state, '', PROFILE_PATH)
   }

@@ -33,7 +33,8 @@ function element() {
 }
 
 // One browser tab. The same storage survives the trip to Keycloak and back.
-function tab(href, storage, redirects) {
+function tab(href, storage, redirects, {failRefresh = false} = {}) {
+  let provider
   const ids = {status: element(), profile: element(), 'sign-in': element()}
   const location = {
     get href() { return this.url.href }, get pathname() { return this.url.pathname },
@@ -47,6 +48,7 @@ function tab(href, storage, redirects) {
   class Provider {
     constructor({url, realm, clientId}) { Object.assign(this, {authServerUrl: url, realm, clientId}) }
     init() {
+      provider = this
       const params = new URLSearchParams(location.url.hash.slice(1))
       if (params.has('error')) return Promise.reject({error: params.get('error')})
       if (!params.has('code')) return false
@@ -57,13 +59,16 @@ function tab(href, storage, redirects) {
       this.idTokenParsed = {...claims, aud: this.clientId}
       return true
     }
-    async updateToken() { return false }
+    async updateToken() {
+      if (failRefresh) throw new Error('refresh failed')
+      return false
+    }
     login({redirectUri}) { redirects.push(redirectUri) }
   }
   const page = mountPage(Provider, {
     clientId: 'portal', window, storage, fetch: async () => Response.json(config),
   })
-  return {...ids, location, page}
+  return {...ids, location, page, expire: () => provider.onTokenExpired()}
 }
 
 function store() {
@@ -110,6 +115,35 @@ test('ID-P237 örnek A düğmeyle girişten sonra korumalı profil açılır', a
   assert.match(back.profile.textContent, /korumalı profil/)
   assert.equal(back['sign-in'].hidden, true)
   assert.deepEqual(redirects, [config.redirectUri])
+})
+
+test('ID-P237 oturum süresi dolunca profil silinir ve düğme yeniden çalışır', async () => {
+  const storage = store(), redirects = []
+  const first = tab(origin + PROFILE_PATH, storage, redirects)
+  await click(first.page.button, redirects, 1)
+  const back = tab(config.redirectUri + '#state=test&code=ok', storage, redirects)
+  await back.page.ready
+  assert.equal(back.profile.hidden, false)
+  back.expire()
+  assert.equal(back.profile.textContent, '')
+  assert.equal(back.profile.hidden, true)
+  assert.equal(back['sign-in'].hidden, false)
+  await click(back.page.button, redirects, 2)
+  assert.deepEqual(redirects, [config.redirectUri, config.redirectUri])
+})
+
+test('ID-P237 profil açılırken doğrulama başarısız olursa kullanıcı yeniden deneyebilir', async () => {
+  const storage = store(), redirects = []
+  const first = tab(origin + PROFILE_PATH, storage, redirects)
+  await click(first.page.button, redirects, 1)
+  const back = tab(config.redirectUri + '#state=test&code=ok', storage, redirects, {failRefresh: true})
+  await back.page.ready
+  assert.equal(back.profile.hidden, true)
+  assert.equal(back.profile.textContent, '')
+  assert.equal(back['sign-in'].hidden, false)
+  assert.match(back.status.textContent, /yeniden deneyin/)
+  await click(back.page.button, redirects, 2)
+  assert.deepEqual(redirects, [config.redirectUri, config.redirectUri])
 })
 
 test('ID-P237 örnek B iptalden sonra düğme yeniden giriş başlatır', async () => {
