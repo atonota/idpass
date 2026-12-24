@@ -1,0 +1,12 @@
+{
+    "name": "idpass/symfony",
+    "description": "Keycloak sign-in for Symfony with the KnpU OAuth2 client",
+    "require": {
+        "php": "^8.2",
+        "ext-openssl": "*",
+        "firebase/php-jwt": "^7.0",
+        "knpuniversity/oauth2-client-bundle": "^2.20",
+        "league/oauth2-client": "^2.8"
+    },
+    "autoload": { "files": ["login.php"] }
+}
