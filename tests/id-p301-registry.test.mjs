@@ -277,3 +277,23 @@ test('ID-P301-D yeniden açılışta ve unutmada başka hesaba cihaz ayrıntıs�
     await box.close()
   }
 })
+
+test('ID-P301-E iki sunucu aynı cihazın son durumunu görür', async t => {
+  const folder = mkdtempSync(join(tmpdir(), 'idpass-p301-shared-'))
+  const path = join(folder, 'registry.sqlite')
+  const stores = []
+  t.after(() => {
+    for (const store of stores) store.close()
+    rmSync(folder, {recursive: true, force: true})
+  })
+  stores.push(new PersistentDeviceRegistry(path))
+  stores.push(new PersistentDeviceRegistry(path))
+  const [first, second] = stores.map(store => new ForgettingDeviceRegistry(store))
+  await first.remember('account-a', 'phone')
+  assert.equal(await second.knows('account-a', 'phone'), true)
+  await first.forget('account-a', 'phone')
+  assert.equal(await second.knows('account-a', 'phone'), false)
+  await second.remember('account-a', 'phone')
+  assert.equal(await first.knows('account-a', 'phone'), true)
+  assert.equal(await first.knows('account-b', 'phone'), false)
+})

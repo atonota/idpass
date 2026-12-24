@@ -255,7 +255,7 @@ export class ForgettingDeviceRegistry {
   seen(event) { return this.#inner.seen(event) }
   markSeen(event) { return this.#inner.markSeen(event) }
   async forget(account, device) {
-    if (typeof this.#inner.forget === 'function') await this.#inner.forget(account, device)
+    if (typeof this.#inner.forget === 'function') return this.#inner.forget(account, device)
     this.#forgotten.add(account + '\n' + device)
   }
 }
