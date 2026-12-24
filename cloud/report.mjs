@@ -2,7 +2,8 @@
 // The summary counts failed sign-ins of the admin's own organization, one total per day.
 // Keycloak checks the admin's access token through token introspection. No token is read locally.
 // The admin, the organization and the application always come from Keycloak, never from the request.
-// The answer holds only the organization, the period, dates and counts. It never carries a user name,
+// An optional organization audit adds administrator IDs and setting names, never setting values.
+// The answer never carries a user name,
 // an email address, an IP address, a session id, a password, a code or a token.
 import {KeycloakAdmin} from '../alerts.mjs'
 import {ORG_ADMIN_ROLE, ORG_ADMIN_UNTIL} from '../org-admin.mjs'
@@ -102,6 +103,7 @@ export class KeycloakTokenIntrospection {
 
 export class OrganizationSecurityReport {
   #keycloak
+  #audit
   #organizationAt
   #tokens
   #applications
@@ -111,7 +113,7 @@ export class OrganizationSecurityReport {
   #dateKey
   #label
 
-  constructor({keycloak, tokens, organizationAt, applications, role = ORG_ADMIN_ROLE, now = Date.now, timeZone = 'Europe/Istanbul', maxDays = 31}) {
+  constructor({keycloak, tokens, organizationAt, audit, applications, role = ORG_ADMIN_ROLE, now = Date.now, timeZone = 'Europe/Istanbul', maxDays = 31}) {
     for (const method of ['realmRoles', 'user', 'events']) {
       if (typeof keycloak?.[method] !== 'function') throw new TypeError('Eksik Keycloak bağlantısı')
     }
@@ -124,6 +126,10 @@ export class OrganizationSecurityReport {
     if (typeof now !== 'function') throw new TypeError('Geçersiz saat')
     if (!Number.isInteger(maxDays) || maxDays < 1 || maxDays > 366) throw new TypeError('Geçersiz dönem sınırı')
     if (typeof organizationAt !== 'function') throw new TypeError('Üyelik geçmişi eksik')
+    if (audit !== undefined && (typeof audit?.providerChanges !== 'function' || !nonEmpty(keycloak.issuer))) {
+      throw new TypeError('Eksik değişiklik kaydı deposu')
+    }
+    this.#audit = audit
     this.#organizationAt = organizationAt
     this.#keycloak = keycloak
     this.#tokens = tokens
@@ -194,6 +200,17 @@ export class OrganizationSecurityReport {
     // A cut-off list would show a total that is too small. Show no total instead.
     if (!complete) throw new Error('Rapor tamamlanamadı')
 
+    let audit
+    if (this.#audit) {
+      const issuer = this.#keycloak.issuer
+      const records = await this.#audit.providerChanges({issuer, organization: admin.organization, from, to})
+      audit = records.map(({time, actor, target, changes}) => {
+        const ms = instantOf(time)
+        if (target.organization !== admin.organization || actor.issuer !== issuer || target.kind !== 'identity-provider' ||
+            !Number.isFinite(ms) || ms < from || ms >= to) throw new Error('Geçersiz değişiklik kaydı')
+        return {time, actor: actor.subject, provider: target.alias, settings: changes.map(change => change.setting)}
+      })
+    }
     const days = [...counts.keys()].sort().map(date => Object.freeze({date, label: this.#labels.get(date), failures: counts.get(date)}))
     return {
       status: 200,
@@ -202,6 +219,7 @@ export class OrganizationSecurityReport {
       to: new Date(to).toISOString(),
       total: days.reduce((sum, day) => sum + day.failures, 0),
       days,
+      ...(audit && {audit}),
     }
   }
 
@@ -252,7 +270,7 @@ export function securityReportHandler(report, {path = '/organization/security-re
         organization,
       })
       if (answer.status !== 200) return json(answer.status, {error: ERRORS[answer.status] ?? ERRORS[403]})
-      return json(200, {organization: answer.organization, from: answer.from, to: answer.to, total: answer.total, days: answer.days})
+      return json(200, {organization: answer.organization, from: answer.from, to: answer.to, total: answer.total, days: answer.days, audit: answer.audit})
     } catch {
       // The error text may come from Keycloak. Only a fixed message is shown.
       return json(502, {error: ERRORS[502]})
@@ -266,7 +284,7 @@ export function securityReportHandler(report, {path = '/organization/security-re
 // applications lists the client ids whose tokens may ask for the report.
 // organizationAt({subject, time, eventId}) uses trusted membership history. Return null
 // for no membership and throw if history is unavailable. Never substitute the current tenant.
-export function createSecurityReport({url, realm, serviceToken, client, organizationAt, applications, fetch = globalThis.fetch, now = Date.now, timeZone, maxDays, path}) {
+export function createSecurityReport({url, realm, serviceToken, client, organizationAt, audit, applications, fetch = globalThis.fetch, now = Date.now, timeZone, maxDays, path}) {
   // KeycloakAdmin normally treats a non-list as an empty page. Reports must fail closed.
   const strictFetch = async (input, options) => {
     const response = await fetch(input, options)
@@ -277,5 +295,5 @@ export function createSecurityReport({url, realm, serviceToken, client, organiza
   }
   const keycloak = new KeycloakAdmin({url, realm, token: serviceToken, fetch: strictFetch})
   const tokens = new KeycloakTokenIntrospection({issuer: keycloak.issuer, client, fetch, now})
-  return securityReportHandler(new OrganizationSecurityReport({keycloak, tokens, organizationAt, applications, now, timeZone, maxDays}), {path})
+  return securityReportHandler(new OrganizationSecurityReport({keycloak, tokens, organizationAt, audit, applications, now, timeZone, maxDays}), {path})
 }
