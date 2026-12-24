@@ -48,6 +48,17 @@ export function periodCharges(subscription, periodStart) {
   return Object.freeze({total, lines: Object.freeze(lines)})
 }
 
+// Whether the account may still use the add-on at the UTC instant at, given in milliseconds.
+// A cancelled add-on stays open until its end and closes exactly at that moment.
+export function addonActive(subscription, addon, at) {
+  if (cleanId(addon, 'Geçersiz ek hizmet') === '__proto__') throw new TypeError('Geçersiz ek hizmet')
+  if (!Number.isFinite(at)) throw new TypeError('Geçersiz zaman')
+  const addons = addonsOf(subscription, TypeError)
+  if (!Object.hasOwn(addons, addon)) return false
+  const line = addons[addon]
+  return line.cancelAt === undefined || at < instant(line.cancelAt, TypeError)
+}
+
 // verifyAccessToken(token) is the server's trusted check of a Keycloak access token: signature, expiry and type.
 // It resolves to the verified claims {iss, aud, sub}.
 //
