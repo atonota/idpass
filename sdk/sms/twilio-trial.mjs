@@ -92,7 +92,9 @@ export function createTwilioTrial({
         throw new Error('SMS isteği reddedildi')
       }
       const result = await response.json()
+      // A returned sender must be the fixed sender. The provider must never swap it silently.
       if (result.account_sid !== accountSid || result.to !== approvedPhone || !/^SM[a-f0-9]{32}$/i.test(result.sid) ||
+          (Object.hasOwn(result, 'from') && result.from !== from) ||
           result.error_code != null || !accepted.has(result.status)) throw new Error('SMS yanıtı geçersiz')
     },
   }
