@@ -7,7 +7,7 @@ import {OrganizationSecurityReport, securityReportHandler} from '../cloud/report
 const from = '2026-12-01T00:00:00Z'
 const to = '2026-12-02T00:00:00Z'
 
-async function download() {
+async function download(corrupt) {
   const audit = new MemoryConfigChangeLog()
   const providers = ['ada', 'bora'].map(alias => ({
     alias, enabled: true, providerId: 'saml',
@@ -43,6 +43,14 @@ async function download() {
   time = Date.parse(to)
   await change('outside', {enabled: false})
 
+  if (corrupt) {
+    const read = audit.providerChanges.bind(audit)
+    audit.providerChanges = args => {
+      const rows = structuredClone(read(args))
+      corrupt(rows[0])
+      return rows
+    }
+  }
   const report = new OrganizationSecurityReport({
     keycloak, audit, now, applications: ['panel'], organizationAt: () => null,
     tokens: {check: () => ({subject: 'first', application: 'panel'})},
@@ -51,6 +59,7 @@ async function download() {
     `https://panel.invalid/organization/security-report?from=${from}&to=${to}`,
     {headers: {authorization: 'Bearer trial'}},
   ))
+  if (corrupt) return response
   assert.equal(response.status, 200)
   return response.json()
 }
@@ -68,4 +77,17 @@ test('ID-P339-B rapor ayar değerini, diğer kurumu ve dönem dışı işlemi g�
   const report = await download()
   assert.equal(report.audit?.length, 2)
   assert.doesNotMatch(JSON.stringify(report), /gizli-deneme|bora|other|outside|previous|next/)
+})
+
+test('IP-E06 rapor hatalı kaydın içeriğini dışarı vermez', async () => {
+  for (const corrupt of [
+    row => { row.actor.subject = {value: 'gizli-deneme'} },
+    row => { row.target.alias = '  ' },
+    row => { row.changes[0].setting = {value: 'gizli-deneme'} },
+    row => { row.changes = [] },
+  ]) {
+    const response = await download(corrupt)
+    assert.equal(response.status, 502)
+    assert.doesNotMatch(await response.text(), /gizli-deneme/)
+  }
 })

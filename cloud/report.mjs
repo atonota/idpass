@@ -21,6 +21,8 @@ const MAX_TOKEN = 8192
 
 const nonEmpty = value => typeof value === 'string' && value !== ''
 
+const auditLabel = value => nonEmpty(value) && value.trim() !== '' && !CONTROL.test(value)
+
 const tenantOf = user => {
   const value = user?.attributes?.idp_tenant
   if (Array.isArray(value) && value.length !== 1) return null
@@ -207,6 +209,8 @@ export class OrganizationSecurityReport {
       audit = records.map(({time, actor, target, changes}) => {
         const ms = instantOf(time)
         if (target.organization !== admin.organization || actor.issuer !== issuer || target.kind !== 'identity-provider' ||
+            !auditLabel(actor.subject) || !auditLabel(target.alias) ||
+            !Array.isArray(changes) || changes.length === 0 || changes.some(change => !auditLabel(change?.setting)) ||
             !Number.isFinite(ms) || ms < from || ms >= to) throw new Error('Geçersiz değişiklik kaydı')
         return {time, actor: actor.subject, provider: target.alias, settings: changes.map(change => change.setting)}
       })
