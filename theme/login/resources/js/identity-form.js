@@ -12,6 +12,7 @@
 (function () {
   var ERROR_CLASS = 'at-m-error';
   var DISABLED_CLASS = 'at-m-aria-disabled';
+  var registrationWarnings = new WeakMap();
 
   function isHiddenOrDisabled(el) {
     if (!el || el.disabled || el.type === 'hidden') return true;
@@ -48,6 +49,7 @@
   }
 
   function clearError(parts, name) {
+    registrationWarnings.delete(parts.input);
     var id = 'input-error-' + name;
     if (parts.container) parts.container.textContent = '';
     parts.input.removeAttribute('aria-invalid');
@@ -73,10 +75,22 @@
     helper.appendChild(list);
     parts.container.textContent = '';
     parts.container.appendChild(helper);
+    if (parts.input.form && parts.input.form.id === 'kc-register-form') {
+      registrationWarnings.set(parts.input, { parts: parts, name: name, helper: helper });
+    }
     parts.input.setAttribute('aria-invalid', 'true');
     if (parts.control) parts.control.classList.add(ERROR_CLASS);
     describe(parts.input, id, true);
   }
+
+  document.addEventListener('input', function (event) {
+    var warning = registrationWarnings.get(event.target);
+    if (!warning || !event.target.value.trim()) return;
+    // Sunucunun sonradan yazdığı hata ve diğer alanların uyarıları korunur.
+    if (warning.parts.container.firstElementChild === warning.helper) {
+      clearError(warning.parts, warning.name);
+    }
+  });
 
   function codeLength(input) {
     var length = parseInt(input.getAttribute('data-at-code-length') || '', 10);
