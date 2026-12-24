@@ -30,9 +30,13 @@ export function normalizeDomain(value) {
   return domain
 }
 
-// A stored record is {domain, version, owner, challenge}.
+// Older records have only one challenge. Keep other pending proofs until ownership changes.
 // owner is the organization that proved control, or null.
-// challenge is {organization, token, expiresAt} for the one open proof, or null.
+function proofs(record) {
+  if (!record) return []
+  return [record.challenge, ...(record.otherChallenges ?? [])].filter(item => item !== null)
+}
+
 function checked(record, domain) {
   if (record === null) return null
   const bad = () => new Error('Geçersiz alan kaydı')
@@ -41,12 +45,12 @@ function checked(record, domain) {
     throw bad()
   }
   if (record.owner !== null && (typeof record.owner !== 'string' || !SEGMENT.test(record.owner))) throw bad()
-  const challenge = record.challenge
-  if (challenge !== null && (!challenge || typeof challenge !== 'object' ||
+  if (record.otherChallenges !== undefined && !Array.isArray(record.otherChallenges)) throw bad()
+  for (const challenge of proofs(record)) {
+    if (!challenge || typeof challenge !== 'object' ||
       typeof challenge.organization !== 'string' || !SEGMENT.test(challenge.organization) ||
       typeof challenge.token !== 'string' || !TOKEN.test(challenge.token) ||
-      !Number.isSafeInteger(challenge.expiresAt))) {
-    throw bad()
+      !Number.isSafeInteger(challenge.expiresAt)) throw bad()
   }
   return record
 }
@@ -161,7 +165,7 @@ export class CustomDomains {
   }
 
   // Opens a new proof for the caller's organization. input is {token, organization, domain}.
-  // A new value always replaces the old one. A value left over from an earlier attempt or owner proves nothing.
+  // A new value replaces the same organization's old one. A value left over from an earlier attempt or owner proves nothing.
   async start(input) {
     const {organization, domain} = await this.#caller(input)
     if (!await this.#active(organization)) throw new Error('Marka paketi etkin değil')
@@ -169,12 +173,15 @@ export class CustomDomains {
     if (record?.owner === organization) return Object.freeze({status: 'verified', domain, organization})
     const token = this.#newToken()
     if (typeof token !== 'string' || !TOKEN.test(token)) throw new Error('Doğrulama değeri üretilemedi')
-    const expiresAt = this.#clock() + this.#ttl
+    const now = this.#clock()
+    const expiresAt = now + this.#ttl
+    const others = proofs(record).filter(item => item.organization !== organization && item.expiresAt > now)
     await this.#write(domain, {
       domain,
       version: (record?.version ?? 0) + 1,
       owner: record?.owner ?? null,
       challenge: Object.freeze({organization, token, expiresAt}),
+      ...(others.length ? {otherChallenges: others} : {}),
     }, record?.version ?? null)
     return Object.freeze({
       status: 'pending',
@@ -192,8 +199,8 @@ export class CustomDomains {
     const pending = reason => Object.freeze({status: 'pending', domain, reason})
     const record = await this.#read(domain)
     if (record?.owner === organization) return verified
-    const challenge = record?.challenge
-    if (!challenge || challenge.organization !== organization) return pending('no-challenge')
+    const challenge = proofs(record).find(item => item.organization === organization)
+    if (!challenge) return pending('no-challenge')
     if (this.#clock() >= challenge.expiresAt) return pending('expired')
     if (!await this.#active(organization)) return pending('branding-inactive')
     const values = await this.#lookup(domain)

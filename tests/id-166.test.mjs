@@ -154,3 +154,16 @@ test('ID-166: a proof that expires during DNS lookup cannot transfer ownership',
   assert.equal(records.get(DOMAIN).owner, null)
   assert.equal(writes.length, 1)
 })
+
+test('ID-166 bir kurum diğerinin alan adı doğrulamasını silemez', async () => {
+  const {domains, dns} = trial()
+  const a = {token: 'ayse', organization: 'acme', domain: DOMAIN}
+  const b = {token: 'bora', organization: 'beta', domain: DOMAIN}
+  const first = await domains.start(a)
+  const other = await domains.start(b)
+  dns.set(NAME, [[first.record.value]])
+  assert.equal((await domains.verify(b)).status, 'pending')
+  assert.equal((await domains.verify(a)).status, 'verified')
+  dns.set(NAME, [[other.record.value]])
+  assert.equal((await domains.verify(b)).reason, 'no-challenge')
+})
