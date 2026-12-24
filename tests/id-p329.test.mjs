@@ -89,7 +89,7 @@ function keycloakServer() {
   }
 }
 
-async function trial(t, {panelTimeout = 500} = {}) {
+async function trial(t) {
   const panel = frappePanel()
   const keycloak = keycloakServer()
   await panel.start()
@@ -97,7 +97,7 @@ async function trial(t, {panelTimeout = 500} = {}) {
   t.after(async () => { await panel.stop(); await keycloak.stop() })
   panel.set('kurum-p329', 'muhasebe-p329', {enabled: true, version: 1})
   const store = new MemorySettingsStore()
-  const login = new ControlOutageLogin({
+  const createLogin = panelTimeout => new ControlOutageLogin({
     audience,
     store,
     maxAge: 5 * 60_000,
@@ -106,7 +106,7 @@ async function trial(t, {panelTimeout = 500} = {}) {
   })
   const token = (extra = {}) => keycloak.issue({sub: 'deneme-kisi-p329', azp: 'muhasebe-p329', organization: ['kurum-p329'], ...extra})
   const request = (extra = {}) => ({organization: 'kurum-p329', clientId: 'muhasebe-p329', accessToken: token(extra), ...extra.request})
-  return {panel, keycloak, store, login, token, request}
+  return {panel, keycloak, store, login: createLogin(), createLogin, token, request}
 }
 
 const signedIn = source => ({ok: true, subject: 'deneme-kisi-p329', organization: 'kurum-p329', clientId: 'muhasebe-p329', source})
@@ -171,7 +171,7 @@ test('IP-S06 red: panel kesintide kaldırılan izni dönüşte kapatır', async 
 })
 
 test('IP-S06: yanıt vermeyen panel bekleme süresi dolunca kayıtlı ayara döner', async t => {
-  const {panel, login, request} = await trial(t, {panelTimeout: 200})
+  const {panel, login, request, createLogin} = await trial(t)
   assert.deepEqual(await login.login(request()), signedIn('panel'))
   // The panel accepts the connection but never answers, as a hung Frappe worker would.
   await panel.stop()
@@ -179,8 +179,10 @@ test('IP-S06: yanıt vermeyen panel bekleme süresi dolunca kayıtlı ayara dön
   const hung = createServer(() => { held++ })
   await listen(hung, Number(new URL(panel.url).port))
   t.after(() => shut(hung))
+  // Only the stalled panel call uses the short deadline. Keep the primed store.
+  const stalled = createLogin(200)
   const started = performance.now()
-  assert.deepEqual(await login.login(request()), signedIn('cache'))
+  assert.deepEqual(await stalled.login(request()), signedIn('cache'))
   const waited = performance.now() - started
   assert.equal(held, 1, 'İstek askıda kalan panele ulaştı')
   assert.ok(waited >= 150 && waited < 2000, 'Giriş bekleme süresi kadar bekler, sonra sürer')
