@@ -1896,6 +1896,11 @@ export class Idpass {
       const tokenTenant = access.idp_tenant
       if (tokenTenant !== undefined && tokenTenant !== this.#expectedOrganization) return null
     }
+    // An organization registered for enterprise SAML accepts only its assigned provider.
+    for (const org of [access.idp_tenant, this.#expectedOrganization, this.#organization]) {
+      const assigned = this.#enterprises.providerFor(org)
+      if (assigned !== undefined && (provider !== assigned || access.idp_tenant !== org)) return null
+    }
     if (provider === undefined) return Object.freeze({issuer, subject: access.sub})
     if (typeof provider !== 'string' || (!this.#providers.has(provider) && provider !== this.#brokeredProvider)) return null
     // idp_tenant comes from the Keycloak user record. Keycloak copies it from the provider at each login.
@@ -1938,6 +1943,11 @@ export class Idpass {
     }
     const providerKey = provider ?? this.#expectedProvider ?? this.#lastProvider ?? undefined
     if (providerKey !== undefined) {
+      const fixed = this.#enterprises.organizationOf(providerKey)
+      if (fixed !== undefined) {
+        const fixedAge = this.#organizationPolicy.maxAgeFor(fixed)
+        if (fixedAge !== undefined) return fixedAge
+      }
       const allowed = this.#organizations.get(providerKey)
       if (allowed) {
         const providerAge = this.#organizationPolicy.maxAgeForOrganizations(allowed)
@@ -2199,7 +2209,7 @@ export class Idpass {
         typeof alias !== 'string' || !alias) throw new Error('Geçersiz giriş dönüşü')
     this.#expectedProvider = alias
     if (!this.#identityProviders && this.#providers.has(alias)) return
-    if (!(await this.#visibleProviders()).has(alias)) throw new Error('Sağlayıcı kullanılamıyor')
+    if (!(await this.#availableProvider(alias))) throw new Error('Sağlayıcı kullanılamıyor')
     this.#brokeredProvider = alias
   }
 
@@ -2486,13 +2496,20 @@ export class Idpass {
         if (renewal ? generation === this.#session : this.state.status === action) {
           if (action === 'logout' || action === 'logoutAll') this.#publish('guest')
           else {
-            this.#settle('guest')
+            try {
+              this.#settle('guest')
+            } finally {
+              if (action === 'login') this.#expectedOrganization = undefined
+            }
             if (action === 'login' && this.state.authenticated) this.#signedOut = false
           }
+        } else if (action === 'login') {
+          this.#expectedOrganization = undefined
         }
         return this.state
       } catch (reason) {
         if (this.#pending?.promise !== promise || this.#closed) throw new Error('Oturum değişti')
+        if (action === 'login') this.#expectedOrganization = undefined
         // The session ended while the request ran. A late answer from another node cannot restore it.
         if (renewal && this.#signedOut) {
           this.#dropToken()
@@ -2694,20 +2711,16 @@ export class Idpass {
       this.#rememberProvider()
       this.#remember(args[0]?.returnPath)
       const options = this.#entryOptions({kind: 'login', organization: requestedOrganization})
-      try {
-        await this.#onReadyServer(async () => {
-          if (this.#extension) return this.#openExtension('login', options)
-          if (this.#desktop) return this.#openDesktop('login', options)
-          if (this.#app) return this.#openMobile('login', options)
-          started = this.#markLoginStart()
-          await this.#limitLogin(() => this.#client.login(options), () => { timedOut = this.#clock.now() })
-        })
-        if (this.#client.authenticated) {
-          this.#reauth = false
-          this.#staleAuth = false
-        }
-      } finally {
-        this.#expectedOrganization = undefined
+      await this.#onReadyServer(async () => {
+        if (this.#extension) return this.#openExtension('login', options)
+        if (this.#desktop) return this.#openDesktop('login', options)
+        if (this.#app) return this.#openMobile('login', options)
+        started = this.#markLoginStart()
+        await this.#limitLogin(() => this.#client.login(options), () => { timedOut = this.#clock.now() })
+      })
+      if (this.#client.authenticated) {
+        this.#reauth = false
+        this.#staleAuth = false
       }
     }, state => {
       if (state.authenticated) this.#resume()
@@ -2849,6 +2862,17 @@ export class Idpass {
     return visible
   }
 
+  async #availableProvider(alias) {
+    if (!this.#enterprises.has(alias)) return (await this.#visibleProviders()).has(alias)
+    let found = false
+    for (const item of await this.#providerRecords()) {
+      if (item?.alias !== alias) continue
+      if (item.enabled !== true) return false
+      found = true
+    }
+    return found
+  }
+
   async identityProviders() {
     const visible = await this.#offeredProviders()
     return Object.freeze([...visible].map(([alias, label]) => Object.freeze({label, action: 'idp:' + alias})))
@@ -2926,14 +2950,10 @@ export class Idpass {
         this.#expectedProvider = alias
         this.#expectedOrganization = requestedOrganization
         this.#rememberProvider(alias)
-        try {
-          await this.#onReadyServer(() => this.#providerLogin(alias, requestedOrganization))
-          if (this.#client.authenticated) {
-            this.#reauth = false
-            this.#staleAuth = false
-          }
-        } finally {
-          this.#expectedOrganization = undefined
+        await this.#onReadyServer(() => this.#providerLogin(alias, requestedOrganization))
+        if (this.#client.authenticated) {
+          this.#reauth = false
+          this.#staleAuth = false
         }
       })
     }
@@ -2942,7 +2962,7 @@ export class Idpass {
         const allowed = this.#organizations.get(target)
         if (allowed && !allowed.has(requestedOrganization)) throw new Error('Geçersiz kuruluş')
       }
-      if (this.#identityProviders && !(await this.#visibleProviders()).has(target)) {
+      if (this.#identityProviders && !(await this.#availableProvider(target))) {
         throw new Error('Sağlayıcı kullanılamıyor')
       }
       this.#admitProvider(target)
@@ -2951,14 +2971,10 @@ export class Idpass {
         this.#expectedOrganization = requestedOrganization
         this.#rememberProvider(target)
         this.#brokeredProvider = undefined
-        try {
-          await this.#onReadyServer(() => this.#providerLogin(target, requestedOrganization))
-          if (this.#client.authenticated) {
-            this.#reauth = false
-            this.#staleAuth = false
-          }
-        } finally {
-          this.#expectedOrganization = undefined
+        await this.#onReadyServer(() => this.#providerLogin(target, requestedOrganization))
+        if (this.#client.authenticated) {
+          this.#reauth = false
+          this.#staleAuth = false
         }
       })
     }
@@ -3378,7 +3394,7 @@ export class Idpass {
       const priorId = this.#client.idTokenParsed
       const providerHint = expectedIdentity.provider ?? this.#lastProvider ?? undefined
 
-      if (providerHint && this.#identityProviders && !(await this.#visibleProviders()).has(providerHint)) {
+      if (providerHint && this.#identityProviders && !(await this.#availableProvider(providerHint))) {
         throw new Error('Sağlayıcı kullanılamıyor')
       }
       await this.#run('reauthenticate', async () => {
