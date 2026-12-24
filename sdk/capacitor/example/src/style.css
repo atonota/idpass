@@ -1,0 +1,35 @@
+/* Tokens of the sample. Components read only these values. */
+:root {
+  --font-body: Outfit, system-ui, sans-serif;
+  --text-body: 1rem;
+  --text-title: 1.5rem;
+  --space-page: max(1rem, env(safe-area-inset-left));
+  --space-gap: 0.75rem;
+  --color-text: #1d2433;
+  --color-surface: #f6f4ef;
+  --color-action: #1f5f4a;
+  --color-action-text: #ffffff;
+  --color-action-hover: #174837;
+  --color-disabled: #8a8f98;
+  --target-size: 3rem;
+  --radius-control: 0.5rem;
+  --focus-line: 0.1875rem solid var(--color-action);
+  --motion-time: 160ms;
+  --motion-curve: cubic-bezier(.65, 0, .35, 1);
+}
+body { margin: 0; font-family: var(--font-body); font-size: var(--text-body); color: var(--color-text);
+  background: var(--color-surface); }
+main { display: grid; gap: var(--space-gap); padding: var(--space-page); max-width: 40rem; }
+h1 { font-size: var(--text-title); margin: 0; }
+p { margin: 0; }
+p:empty { display: none; }
+button { min-height: var(--target-size); padding: 0 1.25rem; font: inherit; border: 0;
+  border-radius: var(--radius-control); background: var(--color-action); color: var(--color-action-text);
+  justify-self: start; transition: background-color var(--motion-time) var(--motion-curve); }
+button:hover { background: var(--color-action-hover); }
+button:disabled { background: var(--color-disabled); }
+button:focus { outline: none; }
+/* Keyboard focus shows a line under the button, not a ring around it. */
+button:focus-visible { box-shadow: 0 0.375rem 0 -0.1875rem var(--color-text); border-radius: var(--radius-control) var(--radius-control) 0 0; }
+@media (forced-colors: active) { button:focus-visible { outline: 2px solid CanvasText; } }
+@media (prefers-reduced-motion: reduce) { button { transition-duration: 1ms; } }
