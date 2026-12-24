@@ -181,6 +181,7 @@ test('Ölçülmeyen giriş eksik ölçüm sayılır ve deneme geçmez', async ()
   assert.ok(evidence.reasons.includes('missing'))
   assert.equal(evidence.observed.total, 20)
   assert.equal(evidence.observed.missing, 1)
+  assert.match(evidence.steps.join(' '), /19 giriş ölçüldü. 1 girişin ölçümü eksik/)
   assert.equal(evidence.observed.errorRate, 0.05)
 })
 

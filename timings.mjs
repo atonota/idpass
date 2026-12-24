@@ -134,7 +134,7 @@ export class LoginLoadTrial {
       environment: this.#environment,
       steps: Object.freeze([
         `Saniyede ${perSecond} giriş, ${seconds} saniye boyunca başlatıldı. Toplam ${total} giriş denendi.`,
-        'Her giriş Idpass.login() ile yapıldı. Süre ve sonuç her giriş için kaydedildi.',
+        `${entries.length} giriş ölçüldü. ${missing} girişin ölçümü eksik.`,
         'Yavaş, reddedilen ve zaman aşımına uğrayan girişler hesaba katıldı.',
         'Ölçümler onaylı sınırlarla karşılaştırıldı.',
       ]),
