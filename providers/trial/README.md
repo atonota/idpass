@@ -12,8 +12,12 @@ Ret yanıtını da ayrı gösterir. Araç Plane görevlerini kapatmaz.
 5. Yalnız şu dönüş adresini kaydedin. `http://127.0.0.1:49360/callback`
 6. Yanıtta sağlayıcı adresini taşıyan `iss` alanını koruyun.
 7. Depodaki `keycloak.json` örneğinin `identity_provider` eşlemesini kullanın.
-8. Microsoft için `idp_tenant` eşlemesini de kullanın.
-9. Sağlayıcıya ait gerçek deneme uygulamasını Keycloak'a bağlayın.
+8. Microsoft sağlayıcısında `tid` bilgisini `idp_tenant` kullanıcı alanına aktarın.
+   `oidc-user-attribute-idp-mapper` için `syncMode` değerini `FORCE` yapın.
+9. İstemcide `idp_tenant` alanını imzalı kimlik yanıtına ekleyin.
+   `oidc-usermodel-attribute-mapper` ile aynı adlı metin alanını seçin.
+   `id.token.claim` değerini `true` yapın.
+10. Sağlayıcıya ait gerçek deneme uygulamasını Keycloak'a bağlayın.
 
 Sağlayıcının dönüş adresi Keycloak panelinde görünür.
 Bu adres `/broker/google/endpoint` gibi biter.
@@ -52,9 +56,15 @@ Bir önceki özel pencereyi kapatın. Deneme on dakika sonra durur.
   Yalnız deneme sırasında `adb reverse tcp:49360 tcp:49360` kullanın.
   İş bitince `adb reverse --remove tcp:49360` çalıştırın.
 - **IP-B51.** Facebook ile doğrulanmış bir hesap kullanın.
-  Sonra doğrulanmamış adresi olan ikinci deneme hesabını seçin.
-  İlk hesabın bağlantılarını ve oturumlarını panelde karşılaştırın.
-  İkinci kullanıcı ilk hesabın verisini görmemeli.
+  İlk hesabın bağlı kimliklerini ve oturumlarını panelden inceleyin.
+  İkinci kimlik ayrı ve deneme için yetkili olmalı.
+  İkinci kimlik ilk hesabın e-posta adresini doğrulanmamış olarak sunmalı.
+  Adres farklıysa veya sağlayıcı adresi göndermiyorsa “denenmedi” yazın.
+  Ret yanıtı tek başına gözlemdir. Aynı adresin sunulduğunu doğrulayın.
+  İlk hesabın bağlı kimliklerini ve oturumlarını önceki durumla karşılaştırın.
+  Yeni bağlantı veya yetkisiz oturum varsa “başarısız” kaydı açın.
+  İki denetimde de tüm koşullar doğrulanırsa terminale “evet” yazın.
+  Denetim eksikse araç “denenmedi” yazar.
 - **IP-P01.** Apple ekranında adresi gizleyin. İkinci girişi tamamlayın.
   Araç ilk yanıtta gizli adresi arar. Sonra kullanıcı kimliklerini karşılaştırır.
   Uygulamadaki eski veriyi ve tek hesap bulunduğunu doğrulayın.

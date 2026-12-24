@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {SignJWT, exportJWK, generateKeyPair} from 'jose'
-import {createTrial, checkIdentity, callback} from './trial.mjs'
+import {createTrial, checkIdentity, callback, facebookReview} from './trial.mjs'
 
 const issuer = 'https://login.example.invalid/realms/trial'
 const tenant = 'aaaaaaaa-1111-2222-3333-444444444444'
@@ -56,7 +56,10 @@ test('Microsoft requires the configured tenant. Facebook requires a verified add
   assert.doesNotThrow(() => checkIdentity('microsoft', ms, undefined, tenant))
   assert.throws(() => checkIdentity('microsoft', {...ms, idp_tenant:'other'}, undefined, tenant))
   assert.throws(() => checkIdentity('microsoft', {...ms, idp_tenant:undefined}, undefined, tenant))
-  assert.throws(() => checkIdentity('facebook', {...claims, identity_provider:'facebook', email_verified:false}))
+  const fb = {...claims, identity_provider:'facebook', email:'trial@example.invalid'}
+  assert.doesNotThrow(() => checkIdentity('facebook', fb))
+  assert.throws(() => checkIdentity('facebook', {...fb, email:undefined}))
+  assert.throws(() => checkIdentity('facebook', {...fb, email_verified:false}))
 })
 
 test('Signed fixture returns the same user twice. Refusal never calls the token endpoint', async t => {
@@ -89,4 +92,19 @@ test('Signed fixture returns the same user twice. Refusal never calls the token 
   assert.equal(exchanges, 2)
   assert.equal(run.instruction, undefined)
   await assert.rejects(run.start())
+})
+
+test('Facebook requires a separate unverified identity with the same address and panel checks', async () => {
+  const prompts = []
+  const confirm = async text => { prompts.push(text); return true }
+  await facebookReview('before', confirm)
+  await facebookReview('after', confirm)
+  assert.match(prompts[0], /aynı e-posta adresini/)
+  assert.match(prompts[0], /doğrulanmamış/)
+  assert.match(prompts[0], /ayrı/)
+  for (const prompt of prompts) assert.match(prompt, /bağlı kimlikleri ve oturumları/)
+  for (const phase of ['before', 'after']) {
+    await assert.rejects(facebookReview(phase, async () => false), /denenmedi/)
+    await assert.rejects(facebookReview(phase, async () => undefined), /denenmedi/)
+  }
 })

@@ -1,6 +1,7 @@
 // Operator-run test only. Never persist the browser response, tokens or identifiers.
 import * as oidc from 'openid-client'
 import {createServer} from 'node:http'
+import {createInterface} from 'node:readline/promises'
 import {pathToFileURL} from 'node:url'
 
 const origin = 'http://127.0.0.1:49360'
@@ -8,7 +9,7 @@ export const callback = origin + '/callback'
 const steps = new Map([
   ['google', ['Google ile girin.', 'İkinci cihazdan aynı hesapla girin.', 'Google ekranından iptal edin.']],
   ['apple', ['Apple girişinde adresi gizleyin.', 'Aynı Apple hesabıyla tekrar girin.']],
-  ['facebook', ['Onaylı Facebook hesabıyla girin.', 'Adresi doğrulanmamış deneme hesabını kullanın.']],
+  ['facebook', ['Onaylı Facebook hesabıyla girin.', 'Aynı adresi sunan ayrı ve doğrulanmamış deneme kimliğiyle girin.']],
   ['microsoft', ['İzinli kuruluştan girin.', 'Diğer deneme kuruluşundan giriş deneyin.']],
 ])
 
@@ -24,6 +25,7 @@ export function checkIdentity(provider, claims, previous, tenant) {
     ensure(tenant && claims.idp_tenant === tenant)
   } else if (provider !== 'apple' || previous === undefined) {
     ensure(claims.email_verified === true)
+    if (provider === 'facebook') ensure(typeof claims.email === 'string' && claims.email.trim())
     if (provider === 'apple') ensure(/^[^@\s]+@privaterelay\.appleid\.com$/i.test(claims.email))
   }
 }
@@ -84,8 +86,30 @@ export function createTrial({issuer, clientId, provider, tenant}) {
   }
 }
 
-function serve(run) {
-  let accepting = true, finished = false
+// A refused redirect has no signed e-mail claim. Only the operator can confirm the collision.
+export async function facebookReview(phase, confirm) {
+  ensure(phase === 'before' || phase === 'after')
+  const prompt = phase === 'before'
+    ? 'İlk hesabın bağlı kimlikleri ve oturumları panelde kontrol edildi mi?\n' +
+      'İkinci kimlik ayrı ve yetkili mi? İlk hesapla aynı e-posta adresini doğrulanmamış olarak sunuyor mu?'
+    : 'İlk hesabın bağlı kimlikleri ve oturumları önceki hâliyle karşılaştırıldı mı?\n' +
+      'Aynı adresin sunulduğunu ve ikinci kimliğin erişim alamadığını doğruladınız mı?'
+  if (await confirm(prompt) !== true) throw new Error('IP-B51 denenmedi.')
+}
+
+async function confirmPanel(prompt) {
+  if (!process.stdin.isTTY) return false
+  const input = createInterface({input:process.stdin, output:process.stdout})
+  try {
+    const answer = await input.question(prompt + '\nTüm koşullar doğrulandıysa “evet” yazın. ', {
+      signal:AbortSignal.timeout(90_000),
+    })
+    return answer.trim() === 'evet'
+  } finally { input.close() }
+}
+
+function serve(run, provider) {
+  let accepting = true, finished = false, reviewing = false
   const server = createServer(async (request, response) => {
     response.setHeader('Cache-Control', 'no-store')
     response.setHeader('Referrer-Policy', 'no-referrer')
@@ -96,7 +120,7 @@ function serve(run) {
       if (finished) stop()
       return
     }
-    if (finished) return response.writeHead(410).end()
+    if (finished || reviewing) return response.writeHead(410).end()
     if (request.url === '/start' && accepting) {
       accepting = false
       try {
@@ -106,9 +130,18 @@ function serve(run) {
     }
     if (!request.url.startsWith('/callback?') || accepting) return response.writeHead(404).end()
     try {
+      reviewing = true
       const outcome = await run.finish(origin + request.url)
       console.log(outcome)
       response.writeHead(303, {Location:'/result'}).end()
+      if (provider === 'facebook') {
+        await facebookReview(run.instruction ? 'before' : 'after', confirmPanel)
+        if (!run.instruction) {
+          console.log('IP-B51 için deneme sorumlusu panel kontrollerini doğruladı. Ret yanıtı yalnızca bir gözlemdir.')
+          return stop()
+        }
+      }
+      reviewing = false
       if (!run.instruction) { finished = true; return }
       accepting = true
       prompt()
@@ -117,9 +150,10 @@ function serve(run) {
   function prompt() { console.log(run.instruction, origin + '/start') }
   function stop() { clearTimeout(timer); server.close() }
   function fail(response) {
-    console.error('Dönüş doğrulanamadı. Kimlik sunucusundaki deneme kaydını kontrol edin.')
+    if (provider === 'facebook') console.error('IP-B51 denenmedi. Panel ve hesap koşullarını doğrulayın.')
+    else console.error('Dönüş doğrulanamadı. Kimlik sunucusundaki deneme kaydını kontrol edin.')
     process.exitCode = 1
-    if (!response) return stop()
+    if (!response || response.headersSent) return stop()
     accepting = false
     finished = true
     response.writeHead(303, {Location:'/result'}).end()
@@ -132,7 +166,7 @@ function serve(run) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const [provider, issuer, clientId, tenant] = process.argv.slice(2)
-    serve(createTrial({provider, issuer, clientId, tenant}))
+    serve(createTrial({provider, issuer, clientId, tenant}), provider)
   } catch {
     console.error('Sağlayıcıyı, HTTPS adresini, istemciyi ve gerekiyorsa kuruluşu kontrol edin.')
     process.exitCode = 1
