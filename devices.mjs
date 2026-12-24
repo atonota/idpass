@@ -232,7 +232,7 @@ export class RecognizedDevices {
 }
 
 // Server side, next to NewDeviceAlerts. Wraps its registry so a forgotten device counts as new again.
-// Forgotten marks stay in memory, like MemoryDeviceRegistry.
+// Delegates forget() when the inner registry persists it, and keeps an in-memory mark otherwise.
 export class ForgettingDeviceRegistry {
   #inner
   #forgotten = new Set()
@@ -254,7 +254,10 @@ export class ForgettingDeviceRegistry {
   }
   seen(event) { return this.#inner.seen(event) }
   markSeen(event) { return this.#inner.markSeen(event) }
-  async forget(account, device) { this.#forgotten.add(account + '\n' + device) }
+  async forget(account, device) {
+    if (typeof this.#inner.forget === 'function') await this.#inner.forget(account, device)
+    this.#forgotten.add(account + '\n' + device)
+  }
 }
 
 const plain = (value, limit) => typeof value === 'string'
