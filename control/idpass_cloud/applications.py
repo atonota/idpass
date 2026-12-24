@@ -433,8 +433,8 @@ def disable_application(body: object, *, session, access, store, keycloak=None) 
 
     Only an administrator member with write permission on the application's organization may
     close it. The Keycloak client is switched off first (enabled=false), then read back. Keycloak
-    refuses new logins, refreshes and introspection for a disabled client, so old access ends
-    too. Only then is the Frappe record marked as disabled. Other applications are not touched.
+    must report the linked client as disabled before the Frappe record is marked disabled.
+    Resources verifying access tokens offline need their own revocation check.
 
     store.mark_disabled(client_id) -> None
     keycloak.find_clients(client_id) -> list[dict]
@@ -489,8 +489,8 @@ def disable_application(body: object, *, session, access, store, keycloak=None) 
         if keycloak is None:
             keycloak = KeycloakClientAdmin.from_frappe(record["environment"])
         found = _find_one(keycloak, client_id)
-        if expected_id and (found is None or found["id"] != expected_id):
-            # Never switch off a client that is not the one this record made.
+        # An identical client name alone does not prove ownership in this realm.
+        if (found["id"] if found is not None else None) != expected_id:
             raise failed
         if found is not None:
             if found.get("enabled") is not False:

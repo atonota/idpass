@@ -168,6 +168,17 @@ class IdP280Test(unittest.TestCase):
             close(store, keycloak)
         self.assertEqual(store.records[TARGET]["disabled"], 0)
 
+    def test_id_p280_unlinked_client_with_matching_name_is_not_touched(self):
+        for missing in (None, ""):
+            with self.subTest(keycloak_id=missing):
+                store, keycloak = Store(), FakeKeycloak()
+                store.records[TARGET]["keycloak_id"] = missing
+                with self.assertRaises(SaveFailed):
+                    close(store, keycloak)
+                self.assertEqual(keycloak.updates, [])
+                self.assertEqual(store.records[TARGET]["disabled"], 0)
+                self.assertTrue(keycloak.new_session(TARGET))
+
     def test_id_p280_replaced_keycloak_client_is_not_touched(self):
         store, keycloak = Store(), FakeKeycloak()
         keycloak.clients["kc-1"]["id"] = "kc-9"
