@@ -25,22 +25,23 @@
     font-size: var(--ias-size-body);
     color: var(--ias-text);
     max-width: 720px;
+    overflow-wrap: anywhere;
     margin: 0 auto;
     padding: var(--ias-gap);
   }
   .idpass-app-settings h1 { font-size: var(--ias-size-title); margin: 0 0 var(--ias-gap); }
   .idpass-app-settings h2 { font-size: var(--ias-size-body); margin: var(--ias-gap) 0 var(--ias-gap-small); }
   .idpass-app-settings form { display: grid; gap: var(--ias-gap); background: var(--ias-surface); border-radius: var(--ias-radius); padding: var(--ias-gap); }
-  .idpass-app-settings fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: var(--ias-gap-small); }
+  .idpass-app-settings fieldset { min-width: 0; border: 0; margin: 0; padding: 0; display: grid; gap: var(--ias-gap-small); }
   .idpass-app-settings .ias-choice { display: flex; align-items: center; gap: var(--ias-gap-small); min-height: var(--ias-touch); }
-  .idpass-app-settings input[type="url"] { font: inherit; min-height: var(--ias-touch); padding: 0 var(--ias-gap-small); border: 1px solid var(--ias-field-line); border-radius: var(--ias-radius); width: 100%; box-sizing: border-box; }
+  .idpass-app-settings input[type="url"] { min-width: 0; font: inherit; min-height: var(--ias-touch); padding: 0 var(--ias-gap-small); border: 1px solid var(--ias-field-line); border-radius: var(--ias-radius); width: 100%; box-sizing: border-box; }
   .idpass-app-settings button { --ias-focus: var(--ias-accent-text); font: inherit; min-height: var(--ias-touch); padding: 0 var(--ias-gap); border: 0; border-radius: var(--ias-radius); background: var(--ias-accent); color: var(--ias-accent-text); justify-self: start; }
   .idpass-app-settings button:disabled { opacity: 0.6; }
   .idpass-app-settings .ias-error { color: var(--ias-error); }
   .idpass-app-settings .ias-error:empty { display: none; }
   .idpass-app-settings ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--ias-gap-small); }
   .idpass-app-settings li { padding: var(--ias-gap-small) 0; min-width: 0; }
-  .idpass-app-settings a { color: var(--ias-accent); display: inline-flex; align-items: center; min-height: var(--ias-touch); }
+  .idpass-app-settings a { max-width: 100%; color: var(--ias-accent); display: inline-flex; align-items: center; min-height: var(--ias-touch); }
   .idpass-app-settings .ias-code { font-family: ui-monospace, monospace; font-size: var(--ias-size-small); overflow-wrap: anywhere; }
   .idpass-app-settings .ias-muted { color: var(--ias-muted); font-size: var(--ias-size-small); }
   .idpass-app-settings section > .ias-muted { margin-top: var(--ias-gap-small); }

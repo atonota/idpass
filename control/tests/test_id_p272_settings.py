@@ -234,7 +234,13 @@ class IdP272SettingsPageTest(unittest.TestCase):
         with patched_frappe(self.site):
             _, client_id = self.make_ada_app()
             row = next(r for r in self.site.tables["Idpass Application"] if r["client_id"] == client_id)
+            _, original, _, _ = self.open_page({"client_id": client_id})
+            self.assertTrue(original.can_edit)
             row["disabled"] = 1
+            with self.assertRaises(self.site.ValidationError):
+                applications.set_environment(client_id=client_id, environment="live", redirect_uri=LIVE_CALLBACK)
+            self.assertEqual(self.stored(client_id), ("test", [TEST_CALLBACK]))
+            self.assertEqual(row["disabled"], 1)
             _, picker, picker_html, _ = self.open_page()
             self.assertTrue(picker.applications[0]["disabled"])
             self.assertIn("Kapalı", picker_html)
