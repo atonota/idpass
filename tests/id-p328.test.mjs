@@ -175,8 +175,11 @@ function keycloakClient(tokens) {
 }
 
 // Keycloak can answer from its memory for a short time after the store stops.
-// The trial waits until Keycloak itself reports the lost store, so the outage is real for every request.
+// A failure in the admin realm does not prove the user refresh failed. Check both.
 async function storeDown() {
+  // Separate sign-in and refresh by two whole seconds. A same-second refresh can
+  // reuse the cached session without persisting a new last-refresh timestamp.
+  await wait(2100)
   docker(['stop', '-t', '5', DATABASE])
   assert.equal(docker(['inspect', '-f', '{{.State.Running}}', DATABASE]), 'false')
   await until(async () => {
@@ -257,6 +260,7 @@ test('id-p328.test.mjs#bir: oturum deposu dönünce geçerli giriş parolasız s
   await storeDown()
   assert.ok(client.tokenParsed.exp > Math.floor(Date.now() / 1000))
   await assert.rejects(auth.authorize(), SessionStoreUnavailable)
+  assert.match(String(client.refreshRequests.at(-1)), /^5[0-9]{2}$/, 'Keycloak oturum yenilemede sunucu hatası vermeli')
   assert.equal(auth.state.status, 'unavailable')
   assert.equal(auth.state.authenticated, false)
   assert.equal(auth.identity, null)
@@ -288,6 +292,7 @@ test('id-p328.test.mjs#iki: depo dönüşünde doğrulanamayan oturum erişim al
 
   await storeDown()
   await assert.rejects(auth.authorize(), SessionStoreUnavailable)
+  assert.match(String(client.refreshRequests.at(-1)), /^5[0-9]{2}$/, 'Keycloak oturum yenilemede sunucu hatası vermeli')
   await assert.rejects(auth.recheckSession(), SessionStoreUnavailable)
   assert.equal(auth.state.authenticated, false)
   assert.equal(auth.identity, null)
