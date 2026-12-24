@@ -41,13 +41,16 @@ Tuzu değiştirmeyin. Tuz değişirse kişiler yeni kimlik alır.
 
 ## Örneği çalıştırma
 
-Bu örnek Keycloak'a bağlanmaz. Örnek yalnız ayarı ekrana yazar.
+Bu örnek Keycloak'a bağlanmaz. Örnek yalnız özeti ekrana yazar.
 
 1. Her uygulama için deneme tuzu üretin: `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`
 2. Tuzları ortam değişkeni olarak verin: `IDPASS_P236_ADA_SALT` ve `IDPASS_P236_BORA_SALT`.
 3. Depo kökünde komutu çalıştırın: `node examples/pairwise-clients/clients.mjs`
 
-Komut iki istemci ayarını yazar. Tuzun yerine `[gizli]` yazılır.
+Komut yalnız uygulama numarasını ve kimlik eşlemesini gösterir.
+Tuzun yerine `[gizli]` yazılır. Özet istemci ayarı olarak kullanılamaz.
+Yeni istemci, giriş kodunu koruyan PKCE denetiminde S256 yöntemini zorunlu tutar.
+Örnek kayıtlı istemcinin PKCE ayarını korur.
 Ayarı Keycloak'a gönderirken kendi sunucunuzda gerçek tuzu kullanın.
 Bu ayarı tarayıcıya göndermeyin.
 
@@ -63,8 +66,8 @@ Bu ayarı tarayıcıya göndermeyin.
 
 Depo kökünde şu komutu çalıştırın: `node --test tests/id-p236-example.test.mjs`
 
-İlk dört test Keycloak'a bağlanmaz.
-Beşinci test yerel bir deneme Keycloak'ı ister.
+İlk altı test Keycloak'a bağlanmaz.
+Yedinci test yerel bir deneme Keycloak'ı ister.
 Bu test için `IDPASS_P236_KEYCLOAK`, `IDPASS_P236_ADMIN_USER` ve `IDPASS_P236_ADMIN_PASSWORD` değerlerini verin.
 Adres yalnız bu bilgisayarı göstermelidir. Adres verilmezse test atlanır.
-Beşinci test girişi tarayıcıyla değil, parolayla yapar.
+Yedinci test yalnız geçici deneme ortamında parolayla giriş yapar.

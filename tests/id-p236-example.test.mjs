@@ -49,6 +49,36 @@ test('ID-P236 yeni ve kayıtlı uygulamalar ortak kişisel bilgileri istemez', (
   assert.throws(() => pairwiseClients([{...exampleApps[0], existing: custom}], () => salt), /eşleme/)
 })
 
+test('ID-P236 yeni istemci S256 ister ve kayıtlı istemci ayarını korur', () => {
+  const salt = newSalt()
+  const [client] = pairwiseClients([exampleApps[0]], () => salt)
+  assert.equal(client.publicClient, true)
+  assert.equal(client.attributes['pkce.code.challenge.method'], 'S256')
+  const existing = {...client, publicClient: false, attributes: {custom: 'preserved'}}
+  const [saved] = pairwiseClients([{...exampleApps[0], existing}], () => salt)
+  assert.equal(saved.publicClient, false)
+  assert.equal(saved.attributes.custom, 'preserved')
+  assert.equal(saved.attributes['pkce.code.challenge.method'], undefined)
+})
+
+test('ID-P236 uygulama özetinde yalnız izin verilen alanlar görünür', () => {
+  const [client] = pairwiseClients([exampleApps[0]], newSalt)
+  const marker = 'private-test-value'
+  const saved = {...client, secret: marker, attributes: {key: marker}, other: marker,
+    redirectUris: ['https://ada.example/cb?secret=' + marker],
+    protocolMappers: [
+      {...mapperOf(client)[0], name: marker, config: {pairwiseSubAlgorithmSalt: marker, secret: marker}},
+      {protocolMapper: 'other', config: {value: marker}},
+    ]}
+  const summary = redacted([saved])
+  assert.ok(!JSON.stringify(summary).includes(marker))
+  assert.deepEqual(summary, [{clientId: client.clientId, protocolMappers: [
+    {protocolMapper: mapper, config: {pairwiseSubAlgorithmSalt: '[gizli]'}},
+  ]}])
+  assert.equal(saved.secret, marker)
+  assert.equal(saved.protocolMappers[0].config.pairwiseSubAlgorithmSalt, marker)
+})
+
 test('id-p236-example.test.mjs#olumsuz: ortak sektör, ortak tuz ve tuz değişimi reddedilir', () => {
   const [first, second] = exampleApps
   const salts = saltsFor(exampleApps)
@@ -85,9 +115,9 @@ test('id-p236-example.test.mjs#canli: örnek istemciler yerel Keycloak’ta ayr�
     const base = live.replace(/\/+$/, '')
     const form = values => new URLSearchParams(values)
     const ok = async response => { if (!response.ok) throw new Error(`Keycloak ${response.status}`); return response }
-    const {access_token: admin} = await (await ok(await fetch(`${base}/realms/master/protocol/openid-connect/token`, {method: 'POST',
+    const {access_token: admin} = await (await ok(await fetch(`${base}/realms/master/protocol/openid-connect/token`, {method: 'POST', redirect: 'error',
       body: form({grant_type: 'password', client_id: 'admin-cli', username: process.env.IDPASS_P236_ADMIN_USER, password: process.env.IDPASS_P236_ADMIN_PASSWORD})}))).json()
-    const api = (path, method = 'GET', body) => fetch(`${base}/admin/realms${path}`, {method,
+    const api = (path, method = 'GET', body) => fetch(`${base}/admin/realms${path}`, {method, redirect: 'error',
       headers: {authorization: `Bearer ${admin}`, 'content-type': 'application/json'}, body: body && JSON.stringify(body)})
     const realm = `p236-ornek-${randomBytes(4).toString('hex')}`
     await ok(await api('', 'POST', {realm, enabled: true}))
@@ -101,10 +131,11 @@ test('id-p236-example.test.mjs#canli: örnek istemciler yerel Keycloak’ta ayr�
         await ok(await api(`/${realm}/clients`, 'POST', {...client, publicClient: false, secret, directAccessGrantsEnabled: true}))
       }
       const login = async clientId => {
-        const body = await (await ok(await fetch(`${base}/realms/${realm}/protocol/openid-connect/token`, {method: 'POST',
+        const body = await (await ok(await fetch(`${base}/realms/${realm}/protocol/openid-connect/token`, {method: 'POST', redirect: 'error',
           body: form({grant_type: 'password', client_id: clientId, client_secret: secret, username: 'deneme-kisi', password, scope: 'openid'})}))).json()
         const [access, id] = [body.access_token, body.id_token].map(jwt => JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url')))
         const info = await (await ok(await fetch(`${base}/realms/${realm}/protocol/openid-connect/userinfo`, {
+          redirect: 'error',
           headers: {authorization: `Bearer ${body.access_token}`},
         }))).json()
         assert.ok(access.sub)

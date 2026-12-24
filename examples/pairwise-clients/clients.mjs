@@ -25,6 +25,7 @@ export function pairwiseClients(apps, saltOf) {
     ids.add(app.clientId), hosts.add(app.host), salts.add(salt)
     const client = app.existing ?? {
       clientId: app.clientId, protocol: 'openid-connect', publicClient: true, standardFlowEnabled: true,
+      attributes: {'pkce.code.challenge.method': 'S256'},
       directAccessGrantsEnabled: false, redirectUris: [`https://${app.host}/cb`], webOrigins: [`https://${app.host}`],
     }
     if (client.clientId !== app.clientId) throw new Error('Kayıtlı uygulama kimliği değiştirilemez')
@@ -40,10 +41,18 @@ export function pairwiseClients(apps, saltOf) {
   })
 }
 
-// Copy for logs and review screens. The salt is replaced.
+// Only the public id and the presence of the pairwise mapper belong in a log.
+// Existing clients may hold credentials anywhere, including nested attributes.
 export function redacted(clients) {
-  return clients.map(client => ({...client, protocolMappers: client.protocolMappers.map(item =>
-    item.protocolMapper === mapper ? {...item, config: {...item.config, pairwiseSubAlgorithmSalt: '[gizli]'}} : item)}))
+  return clients.map(({clientId, protocolMappers}) => {
+    if (typeof clientId !== 'string') throw new TypeError('Geçersiz uygulama kimliği')
+    return {
+      clientId,
+      protocolMappers: protocolMappers.filter(item => item.protocolMapper === mapper).map(() => ({
+        protocolMapper: mapper, config: {pairwiseSubAlgorithmSalt: '[gizli]'},
+      })),
+    }
+  })
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
