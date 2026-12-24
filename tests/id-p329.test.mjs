@@ -89,7 +89,7 @@ function keycloakServer() {
   }
 }
 
-async function trial(t, {timeout = 500} = {}) {
+async function trial(t, {panelTimeout = 500} = {}) {
   const panel = frappePanel()
   const keycloak = keycloakServer()
   await panel.start()
@@ -101,8 +101,8 @@ async function trial(t, {timeout = 500} = {}) {
     audience,
     store,
     maxAge: 5 * 60_000,
-    panel: new HttpControlPanel({url: panel.url, token: async () => panelToken, timeout}),
-    keycloak: new KeycloakIntrospection({url: keycloak.url, realm, clientAuth: async () => clientAuth, timeout}),
+    panel: new HttpControlPanel({url: panel.url, token: async () => panelToken, timeout: panelTimeout}),
+    keycloak: new KeycloakIntrospection({url: keycloak.url, realm, clientAuth: async () => clientAuth}),
   })
   const token = (extra = {}) => keycloak.issue({sub: 'deneme-kisi-p329', azp: 'muhasebe-p329', organization: ['kurum-p329'], ...extra})
   const request = (extra = {}) => ({organization: 'kurum-p329', clientId: 'muhasebe-p329', accessToken: token(extra), ...extra.request})
@@ -171,7 +171,7 @@ test('IP-S06 red: panel kesintide kaldırılan izni dönüşte kapatır', async 
 })
 
 test('IP-S06: yanıt vermeyen panel bekleme süresi dolunca kayıtlı ayara döner', async t => {
-  const {panel, login, request} = await trial(t, {timeout: 200})
+  const {panel, login, request} = await trial(t, {panelTimeout: 200})
   assert.deepEqual(await login.login(request()), signedIn('panel'))
   // The panel accepts the connection but never answers, as a hung Frappe worker would.
   await panel.stop()
