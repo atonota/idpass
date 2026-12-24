@@ -2197,7 +2197,7 @@ export class Idpass {
     if (!Number.isFinite(at) || at > Date.now() || Date.now() - at > 600000 ||
         typeof alias !== 'string' || !alias) throw new Error('Geçersiz giriş dönüşü')
     this.#expectedProvider = alias
-    if (this.#providers.has(alias)) return
+    if (!this.#identityProviders && this.#providers.has(alias)) return
     if (!(await this.#visibleProviders()).has(alias)) throw new Error('Sağlayıcı kullanılamıyor')
     this.#brokeredProvider = alias
   }
@@ -2941,6 +2941,9 @@ export class Idpass {
         const allowed = this.#organizations.get(target)
         if (allowed && !allowed.has(requestedOrganization)) throw new Error('Geçersiz kuruluş')
       }
+      if (this.#identityProviders && !(await this.#visibleProviders()).has(target)) {
+        throw new Error('Sağlayıcı kullanılamıyor')
+      }
       this.#admitProvider(target)
       return this.#run('login', async () => {
         this.#expectedProvider = target
@@ -3374,6 +3377,9 @@ export class Idpass {
       const priorId = this.#client.idTokenParsed
       const providerHint = expectedIdentity.provider ?? this.#lastProvider ?? undefined
 
+      if (providerHint && this.#identityProviders && !(await this.#visibleProviders()).has(providerHint)) {
+        throw new Error('Sağlayıcı kullanılamıyor')
+      }
       await this.#run('reauthenticate', async () => {
         const riskLevel = policyOnly && (this.#verified() ? this.#readRisk() : this.#lastRisk) === 'low'
           ? effectiveLevel
