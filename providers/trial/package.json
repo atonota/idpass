@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test trial.test.mjs"
+    "test": "node --test trial.test.mjs id-p262.test.mjs"
   },
   "dependencies": {
     "openid-client": "6.9.1"
