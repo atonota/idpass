@@ -16,6 +16,7 @@ Production use: the register() endpoint wires the real Frappe objects.
 
 from __future__ import annotations
 
+import http.client
 import re
 import secrets
 import unicodedata
@@ -38,6 +39,7 @@ ENVIRONMENTS = ("test", "live")
 ALLOWED_FIELDS = frozenset({"organization", "application_name", "environment"})
 READ_FIELDS = frozenset({"client_id"})
 SWITCH_FIELDS = frozenset({"client_id", "environment", "redirect_uri"})
+DISABLE_FIELDS = frozenset({"client_id"})
 MAX_NAME_LENGTH = 140
 MAX_REDIRECTS = 50
 ORGANIZATION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,139}$")
@@ -426,6 +428,94 @@ def set_application_environment(body: object, *, session, access, store) -> dict
     }
 
 
+def disable_application(body: object, *, session, access, store, keycloak=None) -> dict:
+    """ID-P280: close one application so its client gets no new session.
+
+    Only an administrator member with write permission on the application's organization may
+    close it. The Keycloak client is switched off first (enabled=false), then read back. Keycloak
+    must report the linked client as disabled before the Frappe record is marked disabled.
+    Resources verifying access tokens offline need their own revocation check.
+
+    store.mark_disabled(client_id) -> None
+    keycloak.find_clients(client_id) -> list[dict]
+    keycloak.update_client(keycloak_id, representation) -> None
+    """
+    from .client_sync import KeycloakClientAdmin, SyncFailed, _find_one
+
+    if not isinstance(body, Mapping):
+        raise InvalidRequest("İstek geçersiz")
+    if set(body) - DISABLE_FIELDS:
+        raise InvalidRequest("İstekte izin verilmeyen alan var")
+    client_id = _clean_client_id(body.get("client_id"))
+    user = _session_user(session)
+
+    denied = PermissionDenied("Bu uygulama için yetkiniz yok")
+    try:
+        initial = store.get_application(client_id)
+    except BACKEND_ERRORS:
+        raise denied from None
+    if not isinstance(initial, Mapping):
+        raise denied
+    organization = initial.get("organization")
+    if not isinstance(organization, str) or not ORGANIZATION_ID.fullmatch(organization):
+        raise denied
+    try:
+        allowed = (
+            store.lock_organization(organization) is True
+            and store.lock_application(client_id) is True
+            and access.has_write_permission(user, organization) is True
+            and access.is_admin_member(user, organization) is True
+        )
+    except BACKEND_ERRORS:
+        raise denied from None
+    if not allowed:
+        raise denied
+
+    failed = SaveFailed("Uygulama kapatılamadı. Yeniden deneyebilirsiniz.")
+    try:
+        record = store.get_application(client_id)
+    except BACKEND_ERRORS:
+        raise failed from None
+    if (
+        not isinstance(record, Mapping)
+        or record.get("client_id") != client_id
+        or record.get("organization") != organization
+        or record.get("environment") not in ENVIRONMENTS
+    ):
+        raise failed
+    expected_id = record.get("keycloak_id") or None
+
+    try:
+        if keycloak is None:
+            keycloak = KeycloakClientAdmin.from_frappe(record["environment"])
+        found = _find_one(keycloak, client_id)
+        # An identical client name alone does not prove ownership in this realm.
+        if (found["id"] if found is not None else None) != expected_id:
+            raise failed
+        if found is not None:
+            if found.get("enabled") is not False:
+                keycloak.update_client(found["id"], {**found, "enabled": False})
+            after = _find_one(keycloak, client_id)
+            if after is None or after["id"] != found["id"] or after.get("enabled") is not False:
+                raise failed
+        store.mark_disabled(client_id)
+        final = store.get_application(client_id)
+    except SaveFailed:
+        raise
+    except (SyncFailed, *BACKEND_ERRORS, http.client.HTTPException):
+        # Timeouts and every other Keycloak or store error mean "not closed".
+        raise failed from None
+    if not isinstance(final, Mapping) or final.get("disabled") not in (True, 1):
+        raise failed
+
+    return {
+        "organization": organization,
+        "client_id": client_id,
+        "environment": record["environment"],
+        "disabled": True,
+    }
+
+
 def _require_frappe(module):
     module = module if module is not None else _frappe
     if module is None:
@@ -515,6 +605,7 @@ class FrappeApplicationStore:
                 "public_client",
                 "environment",
                 "keycloak_id",
+                "disabled",
             ],
             as_dict=True,
         )
@@ -559,6 +650,12 @@ class FrappeApplicationStore:
         save_record(doc)
         # keycloak_id is read_only and belongs to one realm; reset it for the live realm sync.
         self._frappe.db.set_value(APPLICATION_DOCTYPE, name, "keycloak_id", None)
+
+    def mark_disabled(self, client_id: str) -> None:
+        name = self._application_name(client_id, for_update=True)
+        if not name:
+            raise LookupError("application")
+        self._frappe.db.set_value(APPLICATION_DOCTYPE, name, "disabled", 1)
 
     def insert(
         self, *, organization: str, application_name: str, name_key: str, client_id: str, environment: str
@@ -651,4 +748,23 @@ def set_environment(**body):
     except Conflict as error:
         f.throw(str(error), f.DuplicateEntryError)
     except ApplicationError as error:
+        f.throw(str(error), f.ValidationError)
+
+
+@_post_endpoint
+def disable(**body):
+    """Frappe endpoint: idpass_cloud.applications.disable"""
+    body.pop("cmd", None)
+    f = _require_frappe(None)
+    try:
+        return disable_application(
+            body,
+            session=FrappeSessionUser(),
+            access=FrappeOrganizationAccess(),
+            store=FrappeApplicationStore(),
+        )
+    except (NotSignedIn, PermissionDenied) as error:
+        f.throw(str(error), f.PermissionError)
+    except ApplicationError as error:
+        # Raising rolls the request transaction back, so the record stays open.
         f.throw(str(error), f.ValidationError)
