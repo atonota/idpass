@@ -3543,9 +3543,8 @@ export class Idpass {
     })
   }
 
-  // Step 2, after the redirect back. Deletes only the chosen passkey and only after a fresh sign-in.
-  // Resolves to 'removed', 'kept' (no fresh sign-in, nothing deleted), 'last' (only sign-in method left)
-  // or 'none' (no removal was started).
+  // Recheck the account before opening Keycloak's own confirmation. After its
+  // redirect, verify the new list once. Never infer deletion from a redirect.
   async completePasskeyRemoval({confirm} = {}) {
     await this.start()
     const removal = this.#readRemoval()
@@ -3559,8 +3558,17 @@ export class Idpass {
         Number.isFinite(removal.prior) && authTime > removal.prior && Number.isFinite(authTime) && authTime <= now && authTime >= removal.since && now - authTime <= Idpass.#reauthWindow
     }
     if (!identity || identity.issuer !== removal.issuer || identity.subject !== removal.subject || !fresh()) return 'kept'
+    if (!/^[A-Za-z0-9-]{1,64}$/.test(removal.credentialId)) return 'kept'
     const ticket = this.ticket()
     let result = 'kept'
+    if (removal.awaitingProvider === true) {
+      await this.#run('completePasskeyRemoval', async () => {
+        const after = await this.#credentials()
+        if (this.isCurrent(ticket) && fresh() && after.some(c => Idpass.#signIn.has(c.type)) &&
+            !after.some(c => c.id === removal.credentialId)) result = 'removed'
+      })
+      return result
+    }
     if (typeof confirm !== 'function' ||
         await confirm(Object.freeze({subject: identity.subject, credentialId: removal.credentialId})) !== true ||
         !this.isCurrent(ticket) || !fresh()) return 'kept'
@@ -3577,13 +3585,16 @@ export class Idpass {
         throw error
       }
       if (!fresh()) return
-      if (typeof removal.credentialId !== 'string' || !removal.credentialId || ['.', '..'].includes(removal.credentialId)) throw new Error('Geçersiz cihaz')
       const verified = this.#verified()
       if (!this.isCurrent(ticket) || verified?.issuer !== identity.issuer || verified.subject !== identity.subject) throw new Error('Oturum değişti')
-      await this.#otpAccount('DELETE', '/' + encodeURIComponent(removal.credentialId))
-      const after = await this.#credentials()
-      if (after.some(credential => credential.id === removal.credentialId)) throw new Error('Geçiş anahtarı silinemedi')
-      result = 'removed'
+      this.#storage.setItem(Idpass.#removalKey, JSON.stringify({...removal, awaitingProvider: true}))
+      try {
+        await this.#client.login({...this.#baseOptions(), action: 'delete_credential:' + removal.credentialId})
+        result = 'pending'
+      } catch (error) {
+        this.#dropRemoval()
+        throw error
+      }
     })
     return result
   }
