@@ -80,8 +80,16 @@ def flow(monkeypatch):
         set_cookie=set_cookie, delete_cookie=lambda name: cookies.pop(name, None)
     )
     local = SimpleNamespace(login_manager=Mock(), cookie_manager=cookie_manager)
+
+    def whitelist(**kwargs):
+        def register(fn):
+            ctx.setdefault("routes", {})[fn.__name__] = kwargs
+            return fn
+
+        return register
+
     frappe = SimpleNamespace(
-        whitelist=lambda **kwargs: lambda fn: fn,
+        whitelist=whitelist,
         AuthenticationError=PermissionError,
         conf={
             "idpass": {
@@ -162,3 +170,32 @@ def test_invalid_identity_never_opens_local_session(flow, change):
     with pytest.raises(PermissionError):
         login.callback()
     frappe.local.login_manager.login_as.assert_not_called()
+
+
+def test_explicit_sign_out_hands_the_browser_to_keycloak(flow):
+    login, frappe, ctx = flow
+    assert ctx["routes"]["sign_out"] == {"allow_guest": False, "methods": ["POST"]}
+    frappe.request.args["next"] = "https://wrong.invalid/"
+    frappe.conf["idpass"]["client_id"] = "frappe&post_logout_redirect_uri=bad"
+    response = login.sign_out()
+    frappe.local.login_manager.logout.assert_called_once_with()
+    assert response.status_code == 303
+    target = urlsplit(response.location)
+    assert (target.scheme, target.netloc, target.path) == (
+        "https",
+        "id.example",
+        "/realms/demo/protocol/openid-connect/logout",
+    )
+    assert parse_qs(target.query) == {
+        "client_id": ["frappe&post_logout_redirect_uri=bad"]
+    }
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.headers["Referrer-Policy"] == "no-referrer"
+
+
+def test_sign_out_rejects_an_untrusted_issuer(flow):
+    login, frappe, _ = flow
+    frappe.conf["idpass"]["issuer"] = "http://wrong.invalid/"
+    with pytest.raises(ValueError):
+        login.sign_out()
+    frappe.local.login_manager.logout.assert_not_called()
