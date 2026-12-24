@@ -138,7 +138,7 @@ def test_new_login_replaces_old_session(app_flow):
     sign_in(client)
     assert client.cookies[COOKIE] != first
     assert client.get("/account").json()["sub"] == "account-b"
-    assert "idpass:" + first not in store.items
+    assert all(not key.endswith(":" + first) for key in store.items)
     assert len(store.items) == 1
 
 
@@ -151,3 +151,31 @@ def test_forged_or_expired_session_is_rejected(app_flow):
     entry["exp"] = time.time() - 1
     assert client.get("/account").status_code == 401
     assert store.items == {}
+
+
+@pytest.mark.parametrize("issuer,client_id", [(ISSUER, "other"), (ISSUER + "-b", "portal")])
+def test_shared_cache_isolates_clients_and_issuers(app_flow, issuer, client_id):
+    client, _, store, sign_in = app_flow
+    assert sign_in(client).status_code == 200
+    router = login_router(issuer, client_id, CALLBACK, sessions=store)
+    other = FastAPI()
+    other.include_router(router)
+
+    @other.get("/account")
+    def account(identity: dict = Depends(router.identity)):
+        return identity
+
+    with TestClient(other, base_url="https://app.example") as peer:
+        peer.cookies.set(COOKIE, client.cookies[COOKIE], domain="app.example")
+        assert peer.get("/account").status_code == 401
+        assert peer.post("/idpass/logout").status_code == 204
+    assert client.get("/account").status_code == 200
+
+
+@pytest.mark.parametrize("field", ["iss", "client_id"])
+def test_mismatched_cache_entry_is_rejected(app_flow, field):
+    client, _, store, sign_in = app_flow
+    assert sign_in(client).status_code == 200
+    (entry,) = store.items.values()
+    entry[field] = "other"
+    assert client.get("/account").status_code == 401

@@ -9,6 +9,8 @@ The browser then keeps only a random ``__Host-idpass`` cookie. Protect pages
 with ``Depends(router.identity)`` and end the session with POST /idpass/logout.
 """
 
+import hashlib
+import json
 import secrets
 import time
 from urllib.parse import urlsplit
@@ -63,14 +65,27 @@ def login_router(
     )
     router = APIRouter(prefix="/idpass")
 
+    # Workers can share a cache. A different realm or client must never
+    # resolve or delete this application's sessions.
+    scope = json.dumps([issuer, client_id], separators=(",", ":")).encode()
+    prefix = "idpass:" + hashlib.sha256(scope).hexdigest() + ":"
+
     def session_key(request: Request):
         sid = request.cookies.get(COOKIE)
-        return "idpass:" + sid if sessions is not None and sid else None
+        return prefix + sid if sessions is not None and sid else None
 
     def identity(request: Request) -> dict:
         key = session_key(request)
         entry = sessions.get(key) if key else None
-        if not isinstance(entry, dict) or not entry.get("exp", 0) > time.time():
+        if (
+            not isinstance(entry, dict)
+            or entry.get("iss") != issuer
+            or entry.get("client_id") != client_id
+            or not isinstance(entry.get("sub"), str)
+            or not entry["sub"].strip()
+            or not isinstance(entry.get("exp"), (int, float))
+            or not entry["exp"] > time.time()
+        ):
             if entry is not None:
                 sessions.delete(key)
             raise HTTPException(
@@ -126,8 +141,12 @@ def login_router(
                 sessions.delete(old)
             sid = secrets.token_urlsafe(32)
             sessions.set(
-                "idpass:" + sid,
-                {**request.state.idpass, "exp": time.time() + SESSION_SECONDS},
+                prefix + sid,
+                {
+                    **request.state.idpass,
+                    "client_id": client_id,
+                    "exp": time.time() + SESSION_SECONDS,
+                },
                 SESSION_SECONDS,
             )
             response.set_cookie(
