@@ -69,6 +69,10 @@
    "read": 1,
    "write": 1,
    "if_owner": 1
+  },
+  {
+   "role": "System Manager",
+   "read": 1
   }
  ]
 }
