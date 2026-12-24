@@ -280,3 +280,22 @@ test('ID-195-B React iptal edilen girişte konuk kalır', async () => {
   assert.equal(tab.session.size, 0)
   back.view.unmount()
 })
+
+test('ID-195 oturum süresi dolunca kullanıcı yeniden giriş yapabilir', async () => {
+  const {tab, back} = await returnWith(s => `${redirectUri}#state=${s}&code=c1`)
+  assert.equal(back.view.value.authenticated, true)
+  back.adapter.onTokenExpired()
+  assert.equal(back.adapter.authenticated, false)
+  assert.equal(back.view.value.status, 'guest')
+  tab.location.assigned = ''
+  await back.login.signIn()
+  assert.ok(tab.location.assigned)
+  back.view.unmount()
+})
+
+test('ID-195 başka işlemin iptal yanıtı reddedilir', async () => {
+  const {back} = await returnWith(() => `${redirectUri}#state=baska&error=access_denied`)
+  assert.equal(back.view.value.status, 'rejected')
+  assertScrubbed(back)
+  back.view.unmount()
+})

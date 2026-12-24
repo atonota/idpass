@@ -58,7 +58,7 @@ function readCallback(href, redirectUri, issuer) {
     if (failed || !filled(values.get('code'))) return invalid
     return {found: true, valid: true, denied: false, url, state}
   }
-  return {...invalid, denied: failed && filled(values.get('error'))}
+  return {...invalid, state, denied: values.get('error') === 'access_denied'}
 }
 
 export class VueLogin {
@@ -100,6 +100,10 @@ export class VueLogin {
     this.#history = history
     this.#now = now
     this.#adapter = new Keycloak(registration.adapterConfig)
+    this.#adapter.onTokenExpired = () => {
+      this.#drop()
+      if (this.#snapshot.authenticated) this.#publish('guest')
+    }
   }
 
   get snapshot() { return this.#snapshot }
@@ -145,7 +149,8 @@ export class VueLogin {
     await this.#adapter.init({...INIT_OPTIONS})
     if (!matches) {
       this.#drop()
-      this.#publish(callback.found && !callback.denied ? 'rejected' : 'guest')
+      const cancelled = callback.denied && pending && callback.state === pending.state
+      this.#publish(callback.found && !cancelled ? 'rejected' : 'guest')
       return
     }
     let identity
@@ -155,7 +160,7 @@ export class VueLogin {
       identity = await this.#verifier.verify(adapter.idToken, {nonce: pending.nonce})
       // The access token must belong to the same person and the same app.
       const access = adapter.tokenParsed
-      if (!access || access.sub !== identity.subject || access.iss !== identity.issuer ||
+      if (!adapter.authenticated || !access || access.sub !== identity.subject || access.iss !== identity.issuer ||
           access.azp !== this.#registration.clientId) throw new Error('token')
     } catch {
       this.#drop()
