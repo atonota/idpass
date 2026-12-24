@@ -1,7 +1,13 @@
-import {IdentityTokenVerifier} from '../../keys.mjs'
+// keys.mjs ships without a type file. Under strict checking an application would stop with TS7016.
+// The ignored import is typed below with the one constructor this file uses.
+// @ts-ignore TS7016 in applications that type check the installed package
+import {IdentityTokenVerifier as UntypedVerifier} from '../../keys.mjs'
 
 type Registration = Readonly<{issuer: string, clientId: string, redirectUri: string}>
 type Identity = Readonly<{issuer: string, subject: string}>
+const IdentityTokenVerifier: new (options: {issuer: string, clientId: string, library: unknown, algorithms: string[]}) => {
+  verify(idToken: string, options: {nonce: string}): Promise<Identity>
+} = UntypedVerifier
 type Adapter = new (config: {url: string, realm: string, clientId: string}) => {
   init(options: {flow: 'standard', pkceMethod: 'S256', useNonce: true, responseMode: 'query',
     redirectUri: string, checkLoginIframe: false}): Promise<boolean>
