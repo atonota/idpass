@@ -21,6 +21,14 @@ function text(value) {
   return typeof value === 'string' && TEXT.test(value) && value.trim() !== ''
 }
 
+function deviceIdText(value) {
+  return text(value) && value === value.trim() && value !== '.' && value !== '..'
+}
+
+function sessionIdText(value) {
+  return deviceIdText(value) && !/[/?#\\]/.test(value)
+}
+
 function millis(value) {
   return Number.isSafeInteger(value) && value >= 0 && value <= MAX_MS
 }
@@ -149,6 +157,46 @@ export class SecurityCenter {
   async load(input) {
     if (input && typeof input === 'object') input = {token: input.token, subject: input.subject, signal: input.signal}
     const subject = await this.#caller(input)
+    return this.#view(subject, input)
+  }
+
+  // Ends the Keycloak sessions of one other device of the verified owner and returns the updated view.
+  // The current device is closed with sign-out instead, and session ids still never leave this module.
+  async closeDevice(input) {
+    if (input && typeof input === 'object') {
+      input = {token: input.token, deviceId: input.deviceId, subject: input.subject, signal: input.signal}
+    }
+    const subject = await this.#caller(input)
+    if (!deviceIdText(input.deviceId)) throw new TypeError('Geçersiz cihaz')
+    if (typeof this.#devices.endSession !== 'function') throw new TypeError('Geçersiz cihaz bağlantısı')
+    const issuer = this.#issuer
+    const request = Object.freeze({issuer, subject, token: input.token, signal: input.signal})
+    let rawDevices
+    try {
+      rawDevices = await this.#devices.devices(request)
+    } catch {
+      throw new Error('Kimlik sağlayıcı yanıt vermedi')
+    }
+    const devices = readDevices(rawDevices)
+    const target = devices.find(device => device.id === input.deviceId)
+    if (!target || target.sessions.length === 0) {
+      throw Object.assign(new Error('Cihaz bulunamadı'), {code: 'DEVICE_NOT_FOUND'})
+    }
+    if (target.current) {
+      throw Object.assign(new Error('Kullandığınız cihaz için çıkış yapın'), {code: 'CURRENT_DEVICE'})
+    }
+    for (const sessionId of target.sessions) {
+      if (!sessionIdText(sessionId)) throw badDevices()
+      try {
+        await this.#devices.endSession(Object.freeze({issuer, subject, token: input.token, sessionId, signal: input.signal}))
+      } catch {
+        throw new Error('Kimlik sağlayıcı yanıt vermedi')
+      }
+    }
+    return this.#view(subject, input)
+  }
+
+  async #view(subject, input) {
     const issuer = this.#issuer
     const request = Object.freeze({issuer, subject, token: input.token, signal: input.signal})
 
@@ -225,6 +273,17 @@ export class KeycloakAccountDevices {
     })
     if (!response.ok) throw new Error('Kimlik sağlayıcı isteği tamamlamadı')
     return response.json()
+  }
+
+  async endSession({token, sessionId, signal} = {}) {
+    if (typeof token !== 'string' || token === '') throw new Error('Giriş gerekli')
+    if (!sessionIdText(sessionId)) throw new TypeError('Geçersiz oturum')
+    const response = await this.#fetch(this.issuer + '/account/sessions/' + encodeURIComponent(sessionId), {
+      method: 'DELETE', redirect: 'error', cache: 'no-store', credentials: 'omit', signal,
+      headers: {Authorization: 'Bearer ' + token, Accept: 'application/json'},
+    })
+    if (response.status === 404) return
+    if (!response.ok) throw new Error('Kimlik sağlayıcı isteği tamamlamadı')
   }
 }
 
