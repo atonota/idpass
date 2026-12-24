@@ -36,6 +36,13 @@ class GirisAkisi {
         isle()
     }
 
+    // Bozuk yanıt da iptal gibi SDK'ya iletilir. Bekleyen istek açık kalmaz.
+    fun <T> yanitOku(oku: () -> T): T? = try {
+        oku()
+    } catch (hata: Exception) {
+        null
+    }
+
     fun bitir(basarili: Boolean) {
         if (durum != Durum.ISLENIYOR) return
         durum = if (basarili) Durum.BASARILI else Durum.HATA

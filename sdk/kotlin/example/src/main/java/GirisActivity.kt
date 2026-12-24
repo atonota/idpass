@@ -25,7 +25,7 @@ private class Islem(ayar: IdpassAyar) {
     fun tamamla(veri: Intent?) = akis.donus {
         thread {
             val basarili = try {
-                val donus = veri?.let { AppAuthTarayici.donusuOku(it) }
+                val donus = akis.yanitOku { veri?.let { AppAuthTarayici.donusuOku(it) } }
                     ?: Donus(null, null, "giris_iptal")
                 giris.tamamla(donus)
                 true

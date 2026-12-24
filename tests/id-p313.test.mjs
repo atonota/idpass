@@ -23,6 +23,15 @@ fun main(args: Array<String>) {
     val ilkEkran = mutableListOf<String>()
     akis.bagla { ilkEkran.add(it.name) }
     akis.baslat { baslatma++ }
+    if (args.single() == "invalid") {
+        akis.donus {
+            val yanit = akis.yanitOku<String> { throw IllegalArgumentException() }
+            check(yanit == null)
+            tamamlama++
+            akis.bitir(false)
+        }
+        akis.baslat { baslatma++ }
+    }
     if (args.single() == "rotate") {
         akis.ayir()
         akis.bagla { }
@@ -51,4 +60,9 @@ test('ID-P313-A giriş dönüşünü bir kez işler', () => {
 test('ID-P313-B ekran değişince ikinci giriş veya ikinci kod takası başlatmaz', () => {
   assert.equal(execFileSync('java', ['-jar', jar, 'rotate'], {encoding: 'utf8'}).trim(),
     '1 1 BEKLIYOR BASARILI')
+})
+
+test('ID-P313-C okunamayan dönüşten sonra yeniden giriş yapılabilir', () => {
+  assert.equal(execFileSync('java', ['-jar', jar, 'invalid'], {encoding: 'utf8'}).trim(),
+    '2 2 BASARILI null')
 })
