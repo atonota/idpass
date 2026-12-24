@@ -232,6 +232,9 @@ rm ca.key tls.csr ext
 cd ${BENCH}
 cat /home/frappe/tls/ca.crt >> "$(env/bin/python -c 'import certifi;print(certifi.where())')"
 env/bin/pip install -q --no-index --no-deps /tmp/idpass-wheels/*.whl
+# The ERPNext image keeps the built bundles outside its empty sites volume.
+if [ ! -e sites/assets ]; then ln -s ../assets sites/assets; fi
+test -s sites/assets/assets.json
 cp -r /tmp/idpass_cloud apps/idpass_cloud
 cp /tmp/idpass_login.py apps/idpass_cloud/idpass_cloud/login.py
 echo ${BENCH}/apps/idpass_cloud > "$(env/bin/python -c 'import sysconfig;print(sysconfig.get_paths()["purelib"])')/idpass_cloud.pth"
@@ -376,7 +379,7 @@ export class InstallTrial {
     const steps = []
     const versions = {keycloak: null, frappe: null, app: null}
     const report = reason => {
-      const ok = !reason && steps.length === 6 && steps.every(step => step.ok)
+      const ok = !reason && steps.length === 7 && steps.every(step => step.ok)
       return Object.freeze({ok, ...(ok ? {} : {reason: reason ?? 'step-failed'}),
         environment: {network: 'internal', images: this.#servers.images ?? null, issuer: ISSUER, site: SITE},
         servers: {...versions}, steps})
@@ -451,6 +454,13 @@ export class InstallTrial {
       const returned = back?.status === 302 && back.location === '/app' && who === email
       step('return', 'Onaylı müşteri parola sorulmadan Frappe\'ye oturumla döner',
         returned ? 'Frappe oturumu müşteriye açıldı' : 'Frappe oturumu açılmadı', returned)
+      if (returned) {
+        const panel = await browser.send(`${SITE}/idpass-apps`)
+        const visible = panel.status === 200 && panel.text.includes('<main class="idpass-apps"')
+          && !panel.text.includes('class="ia-error" role="alert"')
+        step('panel', 'Müşteri uygulama panelini açabilir',
+          visible ? 'Uygulama paneli açıldı' : 'Uygulama paneli açılamadı', visible)
+      }
     } catch (error) {
       reason = 'step-failed'
       steps.push({name: 'error', expected: 'Adım hatasız biter', observed: String(error?.message ?? error).slice(0, 200), ok: false})
