@@ -3,6 +3,8 @@ const FREE_RETAINED_USERS = 10000
 const USERS_PER_CENT = 5 // 2 dollars per 1000 accounts = 0.2 cents per account
 const BRANDING_CENTS = 1900
 const CONNECTION_CENTS = 4900
+// Only items in the approved price list may be quoted. Anything else is refused, never dropped silently.
+const APPROVED_ITEMS = new Set(['retainedUsers', 'branding', 'connections'])
 
 function count(name, value) {
   if (!Number.isSafeInteger(value) || value < 0) {
@@ -18,6 +20,9 @@ function safeCents(name, value) {
 
 export function quoteMonthly(input) {
   if (input === null || typeof input !== 'object') throw new TypeError('quote input must be an object')
+  for (const key of Reflect.ownKeys(input)) {
+    if (!APPROVED_ITEMS.has(key)) throw new TypeError(`${String(key)} is not an approved quote item`)
+  }
   const {retainedUsers, branding, connections} = input
   count('retainedUsers', retainedUsers)
   count('connections', connections)
