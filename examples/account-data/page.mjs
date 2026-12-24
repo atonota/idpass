@@ -97,16 +97,19 @@ function when(iso, timeZone) {
   return `${day} günü saat ${hour.replace(':', '.')}`
 }
 
-function render(state, {notice, timeZone}) {
+function render(state, {notice, timeZone, now}) {
   let deletion
   if (state.status === 'pending') {
-    const deadline = state.cancelBefore
-      ? `<p>Talebinizi <time datetime="${escapeHtml(state.cancelBefore)}">${escapeHtml(when(state.cancelBefore, timeZone))}</time> zamanına kadar geri alabilirsiniz.</p>`
-      : '<p class="note">İptal süresi okunamadı.</p>'
-    deletion = `<p>Hesabınız için açık bir silme talebi var.</p>
-${deadline}
-<p class="note">Hesap yalnız talep onaylanınca ve bu süre dolunca silinir.</p>
+    deletion = '<p>Hesabınız için açık bir silme talebi var.</p>'
+    if (!state.cancelBefore) {
+      deletion += '<p class="note">İptal süresi okunamadı.</p>'
+    } else if (now < Date.parse(state.cancelBefore)) {
+      deletion += `<p>Talebinizi <time datetime="${escapeHtml(state.cancelBefore)}">${escapeHtml(when(state.cancelBefore, timeZone))}</time> zamanına kadar geri alabilirsiniz.</p>
 <form method="post" action="${CANCEL_PATH}"><input type="hidden" name="requestedAt" value="${escapeHtml(state.requestedAt)}"><button type="submit">Silme talebini geri al</button></form>`
+    } else if (notice !== KEPT['too-late']) {
+      deletion += `<p class="note">${KEPT['too-late']}</p>`
+    }
+    deletion += '<p class="note">Hesap yalnız talep onaylanınca ve iptal süresi dolunca silinir.</p>'
   } else {
     deletion = `<p>Hesabınızın silinmesini isteyebilirsiniz. Talebi süre dolmadan geri alabilirsiniz.</p>
 <form method="post" action="${DELETE_PATH}"><button type="submit" class="danger">Hesabımı sil</button></form>`
@@ -130,7 +133,8 @@ function bearer(request) {
 }
 
 async function form(request) {
-  if (!(request.headers.get('content-type') ?? '').startsWith('application/x-www-form-urlencoded')) return new URLSearchParams()
+  const type = (request.headers.get('content-type') ?? '').split(';', 1)[0].trim().toLowerCase()
+  if (type !== 'application/x-www-form-urlencoded') return new URLSearchParams()
   return new URLSearchParams(await request.text())
 }
 
@@ -165,7 +169,7 @@ export function createAccountData({
   async function show(token, notice, status = 200) {
     const state = await requests.status({token})
     if (state.status === 'gone') return message(401, SIGN_IN_NEEDED)
-    return page(status, render(state, {notice, timeZone}))
+    return page(status, render(state, {notice, timeZone, now: now()}))
   }
 
   const actions = {
@@ -188,9 +192,16 @@ export function createAccountData({
       return show(token, REQUESTED)
     },
     [CANCEL_PATH]: async (token, fields) => {
-      const result = await requests.cancel({
-        token, subject: optional(fields, 'subject'), requestedAt: optional(fields, 'requestedAt'),
-      })
+      const subject = optional(fields, 'subject')
+      const values = fields.getAll('requestedAt')
+      const [requestedAt] = values
+      const timestamp = Date.parse(requestedAt)
+      if (values.length !== 1 || !Number.isFinite(timestamp) || new Date(timestamp).toISOString() !== requestedAt) {
+        // Preserve session and ownership checks without ever cancelling an unspecified request.
+        await requests.status({token, subject})
+        return message(400, 'Silme talebinin tarihi geçersiz. Sayfayı yenileyip yeniden deneyin.')
+      }
+      const result = await requests.cancel({token, subject, requestedAt})
       if (result.status === 'gone') return message(401, SIGN_IN_NEEDED)
       if (result.status === 'cancelled') return show(token, CANCELLED)
       return show(token, KEPT[result.reason] ?? KEPT['not-requested'], result.reason === 'not-requested' ? 200 : 409)

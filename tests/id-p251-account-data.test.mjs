@@ -228,7 +228,10 @@ test('ID-P251 example: export, cancel and a second request run for the signed-in
   keycloak.now = secondAt + WINDOW
   page = await post(handle, '/account-data/cancel', token, {requestedAt: new Date(secondAt).toISOString()})
   assert.equal(page.status, 409)
-  assert.match(await page.text(), /İptal süresi doldu/)
+  html = await page.text()
+  assert.match(html, /İptal süresi doldu/)
+  assert.doesNotMatch(html, /action="\/account-data\/cancel"|geri alabilirsiniz/)
+  assert.doesNotMatch(await (await get(handle, token)).text(), /Silme talebini geri al/)
   assert.equal((await job.run({issuer: ISSUER, subject: AYSE})).status, 'deleted')
   assert.equal(keycloak.has(AYSE), false)
 
@@ -280,4 +283,43 @@ test('ID-P251 example: another account is refused and an old sign-in must sign i
   assert.match(await answer.text(), /Bu işlem için yeniden giriş yapın/)
   assert.equal((await post(handle, '/account-data/delete', token)).status, 401)
   assert.deepEqual(keycloak.attributes(AYSE), {})
+})
+
+test('ID-P251 example: a missing deadline never offers cancellation', async () => {
+  const {keycloak, handle} = trialSpace()
+  const token = keycloak.signIn('p251-ornek-ayse', 'trial-only-a')
+  await post(handle, '/account-data/delete', token)
+  const read = keycloak.provider.read
+  keycloak.provider.read = async input => {
+    const account = await read(input)
+    delete account.fields[CANCEL_BEFORE]
+    return account
+  }
+  const html = await (await get(handle, token)).text()
+  assert.match(html, /İptal süresi okunamadı/)
+  assert.doesNotMatch(html, /Silme talebini geri al/)
+})
+
+test('ID-P251 example: cancellation requires one timestamp from the current request', async () => {
+  const {keycloak, handle} = trialSpace()
+  const token = keycloak.signIn('p251-ornek-ayse', 'trial-only-a')
+  await post(handle, '/account-data/delete', token)
+  const before = keycloak.attributes(AYSE)
+  const path = '/account-data/cancel'
+  const stamp = ['requestedAt', new Date(START).toISOString()]
+  for (const fields of [{}, {requestedAt: ''}, {requestedAt: 'bad'}, [stamp, stamp]]) {
+    assert.equal((await post(handle, path, token, fields)).status, 400)
+    assert.deepEqual(keycloak.attributes(AYSE), before)
+  }
+  for (const type of ['application/json', 'application/x-www-form-urlencoded-invalid']) {
+    const answer = await handle(new Request(`http://127.0.0.1${path}`, {
+      method: 'POST', headers: {authorization: `Bearer ${token}`, 'content-type': type},
+      body: new URLSearchParams([stamp]),
+    }))
+    assert.equal(answer.status, 400)
+    assert.deepEqual(keycloak.attributes(AYSE), before)
+  }
+  const stale = await post(handle, path, token, {requestedAt: new Date(START - MINUTE).toISOString()})
+  assert.equal(stale.status, 409)
+  assert.deepEqual(keycloak.attributes(AYSE), before)
 })
