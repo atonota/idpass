@@ -19,8 +19,8 @@ function resolve(pathname) {
 }
 
 async function answer(request, response) {
-  const file = request.method === 'GET' ? resolve(new URL(request.url, 'http://local').pathname) : null
   try {
+    const file = request.method === 'GET' ? resolve(new URL(request.url, 'http://local').pathname) : null
     if (!file) throw new Error('not found')
     const body = await readFile(join(here, file))
     response.writeHead(200, {

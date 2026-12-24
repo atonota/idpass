@@ -284,6 +284,9 @@ test('ID-P232 örnek sunucu A ve B sayfalarını verir, dışarıdaki dosyayı v
   })
   assert.equal(new Set(bases).size, 2)
   for (const base of bases) {
+    const malformed = await fetch(base + '//[')
+    assert.equal(malformed.status, 404)
+    await malformed.body?.cancel()
     const page = await fetch(base + '/')
     assert.equal(page.status, 200)
     assert.match(await page.text(), /type="importmap"/)
