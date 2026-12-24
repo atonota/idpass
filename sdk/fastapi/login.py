@@ -2,18 +2,31 @@
 Starlette SessionMiddleware (private random secret, https_only=True,
 same_site="lax", max_age=300). Register the exact callback with Keycloak.
 Only temporary PKCE data goes in that signed session, never identity or tokens.
+
+To recognize the person on later requests, pass ``sessions``: a store shared
+by all workers with ``get``, ``set(key, value, timeout)`` and ``delete``.
+The browser then keeps only a random ``__Host-idpass`` cookie. Protect pages
+with ``Depends(router.identity)`` and end the session with POST /idpass/logout.
 """
 
+import secrets
+import time
 from urllib.parse import urlsplit
 
 from authlib.common.errors import AuthlibBaseError
 from authlib.integrations.starlette_client import OAuth
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from joserfc.errors import JoseError
 
 
-def login_router(issuer: str, client_id: str, redirect_uri: str) -> APIRouter:
+COOKIE = "__Host-idpass"
+SESSION_SECONDS = 3600
+
+
+def login_router(
+    issuer: str, client_id: str, redirect_uri: str, sessions=None
+) -> APIRouter:
     """Use server-owned HTTPS configuration for a public Keycloak client."""
     for url in (issuer, redirect_uri):
         parsed = urlsplit(url)
@@ -50,6 +63,29 @@ def login_router(issuer: str, client_id: str, redirect_uri: str) -> APIRouter:
     )
     router = APIRouter(prefix="/idpass")
 
+    def session_key(request: Request):
+        sid = request.cookies.get(COOKIE)
+        return "idpass:" + sid if sessions is not None and sid else None
+
+    def identity(request: Request) -> dict:
+        key = session_key(request)
+        entry = sessions.get(key) if key else None
+        if not isinstance(entry, dict) or not entry.get("exp", 0) > time.time():
+            if entry is not None:
+                sessions.delete(key)
+            raise HTTPException(
+                401, "Oturum açın.", headers={"Cache-Control": "no-store"}
+            )
+        request.state.idpass = {"iss": entry["iss"], "sub": entry["sub"]}
+        return request.state.idpass
+
+    async def identity_dependency(request: Request, response: Response) -> dict:
+        # Logged-in pages must not be stored by shared caches.
+        response.headers["Cache-Control"] = "no-store"
+        return identity(request)
+
+    router.identity = identity_dependency
+
     @router.get("/login")
     async def login(request: Request):
         return await client.authorize_redirect(request, redirect_uri)
@@ -81,6 +117,39 @@ def login_router(issuer: str, client_id: str, redirect_uri: str) -> APIRouter:
         except (AuthlibBaseError, JoseError, KeyError, ValueError, TypeError):
             raise HTTPException(400, "Giriş doğrulanamadı.") from None
         request.state.idpass = {"iss": issuer, "sub": subject}
-        return JSONResponse(request.state.idpass, headers={"Cache-Control": "no-store"})
+        response = JSONResponse(
+            request.state.idpass, headers={"Cache-Control": "no-store"}
+        )
+        if sessions is not None:
+            old = session_key(request)
+            if old:
+                sessions.delete(old)
+            sid = secrets.token_urlsafe(32)
+            sessions.set(
+                "idpass:" + sid,
+                {**request.state.idpass, "exp": time.time() + SESSION_SECONDS},
+                SESSION_SECONDS,
+            )
+            response.set_cookie(
+                COOKIE,
+                sid,
+                max_age=SESSION_SECONDS,
+                path="/",
+                secure=True,
+                httponly=True,
+                samesite="lax",
+            )
+        return response
+
+    @router.post("/logout", status_code=204)
+    async def logout(request: Request):
+        key = session_key(request)
+        if key:
+            sessions.delete(key)
+        response = Response(status_code=204, headers={"Cache-Control": "no-store"})
+        response.delete_cookie(
+            COOKIE, path="/", secure=True, httponly=True, samesite="lax"
+        )
+        return response
 
     return router
