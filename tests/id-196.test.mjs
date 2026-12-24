@@ -294,3 +294,21 @@ test('ID-196 başka işlemin iptal yanıtı reddedilir', async () => {
   assertScrubbed(back)
   back.view.unmount()
 })
+
+test('ID-196 doğrulama sırasında oturum biterse giriş reddedilir', async () => {
+  const {tab, Keycloak, verifier} = await trial()
+  const loginUrl = await leaveForSignIn(tab, Keycloak, verifier)
+  tab.location.href = `${redirectUri}#state=${loginUrl.searchParams.get('state')}&code=c1`
+  const delayed = {
+    issuer, clientId,
+    async verify(...args) {
+      const identity = await verifier.verify(...args)
+      Keycloak.instances.at(-1).onTokenExpired()
+      return identity
+    },
+  }
+  const back = await page(tab, Keycloak, delayed)
+  assert.equal(back.login.snapshot.status, 'rejected')
+  assert.equal(back.adapter.authenticated, false)
+  back.view.unmount()
+})

@@ -110,7 +110,7 @@ async function setup(options = {}) {
   const provider = await keycloak(options)
   const device = phone(provider, options)
   const login = new ReactNativeLogin({issuer, clientId, redirectUri, verify: provider.verify,
-    fetch: provider.fetch, authorize: reactNativeLinking({Linking: device.Linking, timeoutMs: options.timeoutMs}),
+    fetch: options.browserFetch ? undefined : provider.fetch, authorize: reactNativeLinking({Linking: device.Linking, timeoutMs: options.timeoutMs}),
     now: options.now})
   return {provider, device, login}
 }
@@ -203,4 +203,15 @@ test('ID-191 iptal ve hizmet kesintisi ayrı sonuçlar verir', async () => {
   const unavailable = await setup({error: 'temporarily_unavailable'})
   await assert.rejects(unavailable.login.signIn(), /sağlayıcı/)
   assert.equal(unavailable.provider.calls.token, 0)
+})
+
+test('ID-191 tarayıcı isteği doğru pencereye bağlıdır', async t => {
+  let send
+  t.mock.method(globalThis, 'fetch', function (...args) {
+    assert.equal(this === globalThis, true)
+    return send(...args)
+  })
+  const device = await setup({browserFetch: true})
+  send = device.provider.fetch
+  assert.ok(await device.login.signIn())
 })

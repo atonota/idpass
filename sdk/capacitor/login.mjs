@@ -75,7 +75,7 @@ export class CapacitorLogin {
   // verify(token, {issuer, audience, algorithms, maxTokenAge}) comes from jose:
   // (token, options) => jwtVerify(token, createRemoteJWKSet(certsUrl), options)
   constructor({issuer, clientId, redirectUri, verify, authorize = capacitorBrowser(),
-    fetch = globalThis.fetch, crypto = globalThis.crypto, now = Date.now} = {}) {
+    fetch = globalThis.fetch?.bind(globalThis), crypto = globalThis.crypto, now = Date.now} = {}) {
     if (!checkIssuer(issuer) || typeof clientId !== 'string' || !clientId || !checkRedirect(redirectUri) ||
         typeof verify !== 'function' || typeof authorize !== 'function' || typeof fetch !== 'function' ||
         typeof crypto?.getRandomValues !== 'function' || typeof crypto?.subtle?.digest !== 'function' ||
@@ -96,7 +96,7 @@ export class CapacitorLogin {
 
   get accessToken() { return this.#current()?.accessToken ?? null }
 
-  // Drops the session once the ID token has expired. An expired session never returns.
+  // Drops the session when either token expires. An expired session never returns.
   #current() {
     if (this.#session && Math.floor(this.#now() / 1000) >= this.#session.expiresAt) this.#session = null
     return this.#session
@@ -127,9 +127,12 @@ export class CapacitorLogin {
       if (callback == null) return null
       const code = this.#readCallback(callback, state)
       if (code === null) return null
+      const requestedAt = Math.floor(this.#now() / 1000)
       const tokens = await this.#exchange(code, verifier)
       const {account, expiresAt} = await this.#check(tokens.id_token, nonce)
-      this.#session = {account, accessToken: tokens.access_token, expiresAt}
+      const end = Math.min(expiresAt, requestedAt + tokens.expires_in)
+      if (end <= this.#now() / 1000) throw new Error('Erişim süresi doldu')
+      this.#session = {account, accessToken: tokens.access_token, expiresAt: end}
       return account
     } finally {
       this.#running = false
@@ -152,8 +155,9 @@ export class CapacitorLogin {
     const iss = params.getAll('iss')
     if (iss.length > 1 || (iss.length === 1 && iss[0] !== this.#issuer)) wrong()
     if (params.has('error')) {
-      if (params.has('code')) wrong()
-      return null
+      if (params.has('code') || params.getAll('error').length !== 1) wrong()
+      if (params.get('error') === 'access_denied') return null
+      throw new Error('Kimlik sağlayıcı giriş işlemini tamamlayamadı')
     }
     if (params.getAll('code').length !== 1 || !params.get('code')) wrong()
     return params.get('code')
@@ -177,6 +181,7 @@ export class CapacitorLogin {
     if (!response?.ok) throw new Error('Kimlik sağlayıcı girişi onaylamadı')
     const tokens = await response.json()
     if (typeof tokens?.id_token !== 'string' || typeof tokens.access_token !== 'string' || !tokens.access_token ||
+        !Number.isSafeInteger(tokens.expires_in) || tokens.expires_in <= 0 ||
         String(tokens.token_type).toLowerCase() !== 'bearer') {
       throw new Error('Kimlik sağlayıcı girişi onaylamadı')
     }

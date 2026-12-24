@@ -74,7 +74,7 @@ export class ReactNativeLogin {
   // (token, options) => jwtVerify(token, createRemoteJWKSet(certsUrl), options)
   // React Native needs a WebCrypto provider for crypto, for example react-native-quick-crypto.
   constructor({issuer, clientId, redirectUri, verify, authorize = reactNativeLinking(),
-    fetch = globalThis.fetch, crypto = globalThis.crypto, now = Date.now} = {}) {
+    fetch = globalThis.fetch?.bind(globalThis), crypto = globalThis.crypto, now = Date.now} = {}) {
     if (!checkIssuer(issuer) || typeof clientId !== 'string' || !clientId || !checkRedirect(redirectUri) ||
         typeof verify !== 'function' || typeof authorize !== 'function' || typeof fetch !== 'function' ||
         typeof crypto?.getRandomValues !== 'function' || typeof crypto?.subtle?.digest !== 'function' ||

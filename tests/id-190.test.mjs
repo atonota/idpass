@@ -11,7 +11,7 @@ const encode = text => new TextEncoder().encode(text)
 const b64 = value => Buffer.from(value).toString('base64url')
 
 // Stands in for Keycloak: the sign-in page, the token endpoint and jose jwtVerify with the realm keys.
-async function keycloak({answerState, answerNonce, extraIss} = {}) {
+async function keycloak({answerState, answerNonce, extraIss, ttl = 300, error} = {}) {
   const keys = await crypto.subtle.generateKey(RS256, false, ['sign', 'verify'])
   const pending = new Map()
   const calls = {token: 0}
@@ -40,7 +40,8 @@ async function keycloak({answerState, answerNonce, extraIss} = {}) {
     back.searchParams.set('state', answerState ?? query.get('state'))
     back.searchParams.set('iss', issuer)
     if (extraIss) back.searchParams.append('iss', extraIss)
-    back.searchParams.set('code', code)
+    if (error) back.searchParams.set('error', error)
+    else back.searchParams.set('code', code)
     return back.href
   }
 
@@ -60,7 +61,7 @@ async function keycloak({answerState, answerNonce, extraIss} = {}) {
     const idToken = await sign({iss: issuer, aud: clientId, azp: clientId, sub: 'demo-user',
       preferred_username: 'demo', email: 'demo@example.test', nonce: entry.nonce, iat: now, exp: now + 300})
     return {ok: true, status: 200,
-      json: async () => ({token_type: 'Bearer', access_token: `access-${randomUUID()}`, expires_in: 300, id_token: idToken})}
+      json: async () => ({token_type: 'Bearer', access_token: `access-${randomUUID()}`, expires_in: ttl, id_token: idToken})}
   }
 
   async function verify(token, {issuer: iss, audience, algorithms, maxTokenAge}) {
@@ -110,7 +111,7 @@ async function setup(options = {}) {
   const provider = await keycloak(options)
   const device = phone(provider, options)
   const login = new CapacitorLogin({issuer, clientId, redirectUri, verify: provider.verify,
-    fetch: provider.fetch, authorize: capacitorBrowser(device.plugins), now: options.now})
+    fetch: options.browserFetch ? undefined : provider.fetch, authorize: capacitorBrowser(device.plugins), now: options.now})
   return {provider, device, login}
 }
 
@@ -182,4 +183,33 @@ test('ID-190: doğrulanmamış dönüş adresi kabul edilmez', async () => {
     assert.throws(() => new CapacitorLogin({issuer, clientId, redirectUri: address, verify: provider.verify,
       fetch: provider.fetch, authorize: async () => null}), TypeError)
   }
+})
+
+test('ID-190 erişim süresi daha kısaysa oturum önce o sürede biter', async () => {
+  let now = Date.now()
+  const {login} = await setup({ttl: 10, now: () => now})
+  await login.signIn()
+  assert.ok(login.accessToken)
+  now += 10000
+  assert.equal(login.accessToken, null)
+  assert.equal(login.account, null)
+})
+
+test('ID-190 iptal ve hizmet kesintisi ayrı sonuçlar verir', async () => {
+  const cancelled = await setup({error: 'access_denied'})
+  assert.equal(await cancelled.login.signIn(), null)
+  const unavailable = await setup({error: 'temporarily_unavailable'})
+  await assert.rejects(unavailable.login.signIn(), /sağlayıcı/)
+  assert.equal(unavailable.provider.calls.token, 0)
+})
+
+test('ID-190 tarayıcı isteği doğru pencereye bağlıdır', async t => {
+  let send
+  t.mock.method(globalThis, 'fetch', function (...args) {
+    assert.equal(this === globalThis, true)
+    return send(...args)
+  })
+  const device = await setup({browserFetch: true})
+  send = device.provider.fetch
+  assert.ok(await device.login.signIn())
 })
