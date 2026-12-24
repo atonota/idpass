@@ -8,6 +8,10 @@ The owner's persistent identity is the Keycloak subject that Frappe keeps in "Us
 A Frappe user name can change (for example a new e-mail address). The Keycloak subject does not.
 Nothing here reads, copies or stores a password.
 
+ID-P221: the first organization is free and needs no card. A card or plan field in the body is
+rejected like any other field. Running the same start again returns the same organization with
+created=False, so a repeated click never opens a second organization.
+
 Standalone use: register_organization() takes a session and a store. Tests inject their own.
 Production use: the create_organization() endpoint wires the Frappe session and the Frappe store.
 """
@@ -104,8 +108,13 @@ def register_organization(body: object, *, session, store) -> dict:
         raise NotSignedIn("Oturum doğrulanamadı") from None
     owner = _valid_owner(owner)
 
+    # ID-P221: the same start again shows the same organization. It never opens a second one.
+    find = getattr(store, "find", None)
     try:
-        record = store.insert(title=title, owner=owner)
+        record = find(title=title, owner=owner) if find is not None else None
+        created = record is None
+        if created:
+            record = store.insert(title=title, owner=owner)
     except BACKEND_ERRORS:
         raise SaveFailed("Kurum kaydedilemedi") from None
 
@@ -120,11 +129,18 @@ def register_organization(body: object, *, session, store) -> dict:
     ):
         raise SaveFailed("Kurum kaydedilemedi")
 
-    return {
+    result = {
         "name": record["name"],
         "organization_name": title,
         "owner_subject": owner.subject,
+        "created": created,
     }
+    free_users = record.get("free_monthly_users")
+    if free_users is not None:
+        if isinstance(free_users, bool) or not isinstance(free_users, int) or free_users < 0:
+            raise SaveFailed("Kurum kaydedilemedi")
+        result["free_monthly_users"] = free_users
+    return result
 
 
 def _require_frappe(module):
@@ -163,6 +179,18 @@ class FrappeOrganizationStore:
         self._frappe = _require_frappe(frappe_module)
         self._doctype = doctype
 
+    def find(self, *, title: str, owner: Owner) -> dict | None:
+        db = self._frappe.db
+        # Lock the owner's user row so two parallel starts cannot both insert.
+        db.get_value("User", owner.user, "name", for_update=True)
+        found = db.get_value(
+            self._doctype,
+            {"owner_subject": owner.subject, "owner_user": owner.user, "organization_name": title},
+            ["name", "organization_name", "owner_subject", "owner_user", "free_monthly_users"],
+            as_dict=True,
+        )
+        return dict(found) if found else None
+
     def insert(self, *, title: str, owner: Owner) -> dict:
         doc = self._frappe.get_doc(
             {
@@ -180,6 +208,7 @@ class FrappeOrganizationStore:
             "organization_name": doc.get("organization_name"),
             "owner_subject": doc.get("owner_subject"),
             "owner_user": doc.get("owner_user"),
+            "free_monthly_users": doc.get("free_monthly_users"),
         }
 
 
