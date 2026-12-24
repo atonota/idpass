@@ -526,6 +526,14 @@ export class MemoryConfigChangeLog {
     return stored
   }
 
+  providerChanges({issuer, organization, from, to}) {
+    return this.#entries
+      .filter(({ms, record}) => ms >= from && ms < to && record.actor.issuer === issuer &&
+        record.target.kind === 'identity-provider' && record.target.organization === organization)
+      .sort((a, b) => (b.ms - a.ms) || (b.seq - a.seq))
+      .map(({record}) => record)
+  }
+
   list({limit = 50, kind, alias, organization, setting, subject, issuer} = {}) {
     if (!Number.isInteger(limit) || limit < 1 || limit > MAX_ENTRIES) {
       throw new TypeError('Geçersiz kayıt sınırı')
