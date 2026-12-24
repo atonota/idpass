@@ -64,12 +64,14 @@ function checked(record, domain) {
 //   write(domain, next, version)       stores next only if the stored version is still version
 //                                      (null for "no record"). Resolves to true when it stored next.
 // resolveTxt(name) answers like node:dns/promises resolveTxt. Tests pass their own.
+// issueCertificate(domain) asks the certificate authority for a new certificate of the domain.
 export class CustomDomains {
   #store
   #authorize
   #brandingActive
   #resolveTxt
   #newToken
+  #issueCertificate
   #ttl
   #now
 
@@ -79,6 +81,7 @@ export class CustomDomains {
     brandingActive,
     resolveTxt = systemResolveTxt,
     newToken = () => randomBytes(32).toString('base64url'),
+    issueCertificate = null,
     challengeTtlMs = 7 * 86_400_000,
     now = () => Date.now(),
   } = {}) {
@@ -87,6 +90,7 @@ export class CustomDomains {
     if (typeof brandingActive !== 'function') throw new TypeError('Geçersiz marka paketi denetimi')
     if (typeof resolveTxt !== 'function') throw new TypeError('Geçersiz DNS sorgusu')
     if (typeof newToken !== 'function') throw new TypeError('Geçersiz değer üretici')
+    if (issueCertificate !== null && typeof issueCertificate !== 'function') throw new TypeError('Geçersiz sertifika üretici')
     if (!Number.isSafeInteger(challengeTtlMs) || challengeTtlMs <= 0) throw new TypeError('Geçersiz doğrulama süresi')
     if (typeof now !== 'function') throw new TypeError('Geçersiz saat')
     this.#store = store
@@ -94,6 +98,7 @@ export class CustomDomains {
     this.#brandingActive = brandingActive
     this.#resolveTxt = resolveTxt
     this.#newToken = newToken
+    this.#issueCertificate = issueCertificate
     this.#ttl = challengeTtlMs
     this.#now = now
   }
@@ -211,6 +216,27 @@ export class CustomDomains {
     // One owner field holds one customer. A previous owner loses the domain here.
     await this.#write(domain, {domain, version: record.version + 1, owner: organization, challenge: null}, record.version)
     return verified
+  }
+
+  // Renews the certificate of a bound domain. input is {domain, organization}.
+  // organization is the owner the current certificate was issued for.
+  // A domain that lost this owner, or whose brand package ended, gets no new certificate.
+  async renewCertificate(input) {
+    if (typeof this.#issueCertificate !== 'function') throw new Error('Sertifika üretici tanımlı değil')
+    if (!input || typeof input !== 'object') throw new TypeError('Geçersiz istek')
+    const organization = segment(input.organization, 'Geçersiz kurum')
+    const domain = normalizeDomain(input.domain)
+    const refused = reason => Object.freeze({status: 'refused', domain, reason})
+    const record = await this.#read(domain)
+    if (record?.owner !== organization) return refused('owner-changed')
+    if (!await this.#active(organization)) return refused('branding-inactive')
+    let certificate
+    try {
+      certificate = await this.#issueCertificate(domain)
+    } catch {
+      throw new Error('Sertifika verilemedi')
+    }
+    return Object.freeze({status: 'renewed', domain, organization, certificate})
   }
 
   // The organization that serves sign-in on this domain, or null.
