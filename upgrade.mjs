@@ -7,6 +7,7 @@ import {DockerRuntime} from './trial-runtime.mjs'
 export {DockerRuntime}
 import {createHash, randomBytes} from 'node:crypto'
 import {pathToFileURL} from 'node:url'
+import {performance} from 'node:perf_hooks'
 
 // Verifies zero-downtime rolling version upgrades across a two-node Keycloak cluster.
 // One node is drained and upgraded first, then measured with a trial request before it receives
@@ -484,6 +485,71 @@ export class CompatibilityProbe {
 
 const activeClusters = new WeakSet()
 
+// ID-P333: approved recovery limits. Without limits the rollback is only measured.
+function recoveryLimits(limits) {
+  if (limits === undefined) return undefined
+  if (!limits || typeof limits !== 'object' || Array.isArray(limits)) throw new TypeError('Geçersiz kurtarma sınırı')
+  const {maxMs, maxFailedLogins = 0} = limits
+  if (!Number.isInteger(maxMs) || maxMs < 1) throw new TypeError('Geçersiz kurtarma süresi sınırı')
+  if (!Number.isInteger(maxFailedLogins) || maxFailedLogins < 0) throw new TypeError('Geçersiz başarısız giriş sınırı')
+  return Object.freeze({maxMs, maxFailedLogins})
+}
+
+// ID-P333: background sign-in load during a rollback. Each worker signs in again and again.
+// A sign-in fails when it does not open a session for the expected Keycloak user.
+class SignInLoad {
+  #workers
+  #signIn
+  #subject
+  #running = false
+  #loops = []
+  #inFlight = new Set()
+  #attempted = 0
+  #failed = 0
+
+  constructor(workers, signIn, subject) {
+    this.#workers = workers
+    this.#signIn = signIn
+    this.#subject = subject
+  }
+
+  start() {
+    this.#running = true
+    for (let i = 0; i < this.#workers; i++) this.#loops.push(this.#loop())
+  }
+
+  async #loop() {
+    while (this.#running) {
+      const attempt = Promise.resolve().then(this.#signIn).then(
+        check => check.ok && check.subject === this.#subject(),
+        () => false,
+      )
+      this.#inFlight.add(attempt)
+      const ok = await attempt
+      this.#inFlight.delete(attempt)
+      this.#attempted++
+      if (!ok) this.#failed++
+      await new Promise(resolve => setImmediate(resolve))
+    }
+  }
+
+  // Waits for the sign-ins that are running now. New ones go only to nodes that are not drained.
+  async settle() {
+    await Promise.allSettled([...this.#inFlight])
+  }
+
+  async stop() {
+    this.#running = false
+    const loops = this.#loops
+    this.#loops = []
+    await Promise.allSettled(loops)
+  }
+
+  summary() {
+    return Object.freeze({workers: this.#workers, attempted: this.#attempted, failed: this.#failed})
+  }
+}
+
 // Coordinates a rolling upgrade one node at a time, probing the first upgraded node before
 // admitting traffic or touching the other node.
 export class RollingUpgradeTrial {
@@ -493,6 +559,7 @@ export class RollingUpgradeTrial {
   #headless
   #browser
   #onPhase
+  #now
 
   constructor(cluster, {
     origin,
@@ -505,6 +572,7 @@ export class RollingUpgradeTrial {
     registration = true,
     authorizeApp,
     onPhase,
+    now = () => performance.now(),
   } = {}) {
     if (!cluster || !Array.isArray(cluster.nodes) || cluster.nodes.length < 2 ||
         cluster.nodes.some(node => !(node instanceof UpgradeNode)) ||
@@ -551,6 +619,7 @@ export class RollingUpgradeTrial {
       authorizeApp,
     })
     this.#onPhase = onPhase
+    this.#now = now
   }
 
   get servers() { return this.#servers }
@@ -811,10 +880,22 @@ export class RollingUpgradeTrial {
   // ID-P248: returns every node not on the previous image back to it, one node at a time.
   // Each restored node stays drained until a trial sign-in returns the same Keycloak identity.
   // A lost or changed account is data loss: the rollback stops and release approval is refused.
-  async rollback(credentials, {previous} = {}) {
+  // ID-P333: `load` workers keep signing in while the rollback runs. `limits` holds the approved
+  // rollback time `maxMs` and the approved number of failed sign-ins `maxFailedLogins`.
+  // The time runs from the first drained node to the last check. A limit that is exceeded refuses approval.
+  async rollback(credentials, {previous, load = 0, limits} = {}) {
     if (typeof previous !== 'string' || !previous.trim()) throw new TypeError('Önceki sürüm gerekli')
     const toVersion = imageVersion(previous)
-    const fail = (reason, extra = {}) => Object.freeze({ok: false, reason, releaseApproved: false, ...extra})
+    if (!Number.isInteger(load) || load < 0 || load > 16) throw new TypeError('Geçersiz yük')
+    const approved = recoveryLimits(limits)
+    let started
+    let expectedSubject
+    const recovery = () => {
+      if (started === undefined) return {}
+      return {durationMs: Math.max(0, Math.round(this.#now() - started)), ...(approved ? {limits: approved} : {})}
+    }
+    const traffic = new SignInLoad(load, () => this.#headless.signIn(credentials), () => expectedSubject)
+    const fail = (reason, extra = {}) => Object.freeze({ok: false, reason, releaseApproved: false, ...extra, ...recovery(), load: traffic.summary()})
     if (activeClusters.has(this.#cluster)) return fail('upgrade-busy')
 
     activeClusters.add(this.#cluster)
@@ -824,7 +905,6 @@ export class RollingUpgradeTrial {
 
       let attempted = 0
       let succeeded = 0
-      let expectedSubject
       const phases = []
       const verifyNewLogin = async phase => {
         attempted++
@@ -848,10 +928,14 @@ export class RollingUpgradeTrial {
       }
 
       const rolledBack = []
+      started = this.#now()
+      traffic.start()
       for (let i = 0; i < targets.length; i++) {
         const current = targets[i]
         const untouched = () => Object.freeze(targets.slice(i + 1).map(node => node.name))
         this.#servers.drain(current.name)
+        // Sign-ins that already reached the drained node finish before it stops.
+        await traffic.settle()
         let restored
         try {
           await this.#cluster.stop(current.name)
@@ -884,9 +968,19 @@ export class RollingUpgradeTrial {
       for (let step = 0; step < this.#cluster.nodes.length; step++) {
         await verifyNewLogin(`after-rollback-${step + 1}`)
       }
+      await traffic.stop()
+      const measured = recovery()
       const newLogins = loginSummary()
       if (newLogins.interrupted) {
         return fail('login-interrupted', {dataLoss: false, toVersion, rolledBack: Object.freeze(rolledBack), newLogins})
+      }
+      const loadResult = traffic.summary()
+      const exceeded = []
+      if (approved && measured.durationMs > approved.maxMs) exceeded.push('durationMs')
+      if (approved && loadResult.failed > approved.maxFailedLogins) exceeded.push('failedLogins')
+      const limitResult = approved ? {withinLimits: exceeded.length === 0, exceeded: Object.freeze(exceeded)} : {}
+      if (exceeded.length) {
+        return fail('recovery-limit-exceeded', {dataLoss: false, toVersion, rolledBack: Object.freeze(rolledBack), newLogins, ...limitResult})
       }
       return Object.freeze({
         ok: true,
@@ -895,8 +989,12 @@ export class RollingUpgradeTrial {
         toVersion,
         rolledBack: Object.freeze(rolledBack),
         newLogins,
+        ...measured,
+        ...limitResult,
+        load: loadResult,
       })
     } finally {
+      await traffic.stop()
       activeClusters.delete(this.#cluster)
     }
   }
@@ -1103,9 +1201,15 @@ export class LocalUpgradeCluster {
 
 // node upgrade.mjs [fromImage] [targetImage] [space] [--rollback]: runs an isolated local rolling upgrade trial.
 // With --rollback the trial then returns every node to fromImage and checks that sign-in works again.
+// ID-P333: --load=N keeps N sign-in workers busy during the rollback. --max-ms=N is the approved
+// rollback time and --max-failed=N the approved number of failed sign-ins.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const args = process.argv.slice(2).filter(arg => arg !== '--rollback')
+  const option = name => process.argv.find(arg => arg.startsWith(`--${name}=`))?.slice(name.length + 3)
+  const args = process.argv.slice(2).filter(arg => !arg.startsWith('--'))
   const withRollback = process.argv.includes('--rollback')
+  const load = option('load') === undefined ? 0 : Number(option('load'))
+  const limits = option('max-ms') === undefined ? undefined
+    : {maxMs: Number(option('max-ms')), maxFailedLogins: Number(option('max-failed') ?? 0)}
   const fromImage = args[0] ?? `idpass-keycloak:${KEYCLOAK_IMAGE.split(':')[1]}`
   const targetImage = args[1] ?? fromImage
   const space = args[2] ?? 'id-129'
@@ -1118,7 +1222,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.log(JSON.stringify(result))
     process.exitCode = result.ok ? 0 : 1
     if (withRollback) {
-      const rollback = await trial.rollback(credentials, {previous: fromImage})
+      const rollback = await trial.rollback(credentials, {previous: fromImage, load, limits})
       console.log(JSON.stringify(rollback))
       process.exitCode = rollback.ok && rollback.releaseApproved ? 0 : 1
     }
