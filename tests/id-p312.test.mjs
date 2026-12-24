@@ -28,6 +28,7 @@ test('ID-P312-A: sdk/flutter örneği temiz projeye kurulur ve HTTPS sağlayıc�
     flutterBin: false,
   })
 
+  assert.equal(report.cleanProject.runCommand, undefined)
   assert.equal(report.sdkVersion, '0.1.0')
   assert.equal(report.environment.installMode, 'template')
   assert.equal(report.environment.flutterAvailable, false)
@@ -255,4 +256,27 @@ if (args[0] === 'create') {
   assert.throws(() => installFlutterExample({
     ...options, targetDir: join(workspace, 'bad'), redirectUrl: 'com.atonota.idpass:/oauth2redirect',
   }), /pub get/)
+})
+
+test('Flutter komutu yalnız verilen sağlayıcıyı ve ayrı kabuk argümanlarını kullanır', t => {
+  const workspace = mkdtempSync(join(tmpdir(), 'idpass-p312-command-'))
+  t.after(() => rmSync(workspace, {recursive: true, force: true}))
+  const setup = join(REPO_ROOT, 'sdk', 'flutter', 'example', 'setup.mjs')
+  const cli = spawnSync(process.execPath, [setup, join(workspace, 'default'), '--no-verify', '--no-flutter'], {encoding: 'utf8'})
+  assert.equal(cli.status, 0, cli.stderr)
+  assert.equal(JSON.parse(cli.stdout).installed.runCommand, undefined)
+  const config = {
+    issuer: 'https://id.idpass.test/realms/demo',
+    clientId: "demo'$HOME",
+    redirectUrl: 'com.atonota.idpass:/cb',
+  }
+  const {runCommand} = installFlutterExample({...config, targetDir: join(workspace, 'explicit'), flutterBin: false})
+  const args = spawnSync('sh', ['-c', 'flutter() { printf "%s\n" "$@"; }; ' + runCommand], {encoding: 'utf8'})
+  assert.equal(args.status, 0, args.stderr)
+  assert.deepEqual(args.stdout.trim().split('\n'), [
+    'run',
+    `--dart-define=IDPASS_ISSUER=${config.issuer}`,
+    `--dart-define=IDPASS_CLIENT_ID=${config.clientId}`,
+    `--dart-define=IDPASS_REDIRECT_URL=${config.redirectUrl}`,
+  ])
 })

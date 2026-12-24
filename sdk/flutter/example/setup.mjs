@@ -282,12 +282,18 @@ function buildPlatformFiles(redirectUrl, appDir, generated) {
   }
 }
 
+// Quote each complete argument for a POSIX shell, including single quotes in client IDs.
+function quoteArgument(value) {
+  return "'" + value.replaceAll("'", "'\"'\"'") + "'"
+}
+
 export function installFlutterExample({
   targetDir,
   issuer,
   clientId,
   redirectUrl,
   flutterBin,
+  includeRunCommand = true,
 } = {}) {
   validateExampleConfig({issuer, clientId, redirectUrl})
   const root = ensureCleanTargetDir(targetDir)
@@ -381,12 +387,14 @@ export function installFlutterExample({
       sdkVersion,
       flutterAvailable: Boolean(resolvedFlutter),
       mode,
-      runCommand: [
-        'flutter run',
-        `--dart-define=IDPASS_ISSUER=${issuer}`,
-        `--dart-define=IDPASS_CLIENT_ID=${clientId}`,
-        `--dart-define=IDPASS_REDIRECT_URL=${redirectUrl}`,
-      ].join(' '),
+      runCommand: includeRunCommand
+        ? [
+            'flutter run',
+            quoteArgument(`--dart-define=IDPASS_ISSUER=${issuer}`),
+            quoteArgument(`--dart-define=IDPASS_CLIENT_ID=${clientId}`),
+            quoteArgument(`--dart-define=IDPASS_REDIRECT_URL=${redirectUrl}`),
+          ].join(' ')
+        : undefined,
     }
   } finally {
     rmSync(tempHome, {recursive: true, force: true})
@@ -1147,6 +1155,7 @@ export async function verifyFlutterExample({
     const cleanProject = installFlutterExample({
       targetDir,
       issuer: effectiveIssuer,
+      includeRunCommand: issuer != null,
       clientId,
       redirectUrl,
       flutterBin,
@@ -1281,6 +1290,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
         clientId: options.clientId ?? 'idpass-flutter-trial',
         redirectUrl: options.redirectUrl ?? 'com.atonota.idpass:/oauth2redirect',
         flutterBin: options.flutterBin,
+        includeRunCommand: options.issuer != null,
       })
       console.log(JSON.stringify({installed, deviceVerification: {status: 'not_run'}}, null, 2))
     } else {
