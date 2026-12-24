@@ -238,3 +238,54 @@ export class LoginHelp {
     })
   }
 }
+
+// Addresses that never belong to a live service: loopback, IP literals, single-label names and the
+// reserved names of RFC 2606, RFC 6761 and RFC 8375. A product link that points to one is a setup mistake.
+const RESERVED_SUFFIXES = ['localhost', 'local', 'test', 'example', 'invalid', 'internal', 'lan', 'home.arpa',
+  'example.com', 'example.net', 'example.org']
+
+function realServiceUrl(value) {
+  const message = 'Gerçek hizmet adresi gerekli'
+  let url
+  try { url = new URL(value) } catch { throw new TypeError(message) }
+  const host = url.hostname.toLowerCase().replace(/\.$/, '')
+  if (url.protocol !== 'https:' || url.username || url.password || url.hash ||
+      !host.includes('.') || host.startsWith('[') || /^[\d.]+$/.test(host) ||
+      RESERVED_SUFFIXES.some(suffix => host === suffix || host.endsWith('.' + suffix))) {
+    throw new TypeError(message)
+  }
+  return url
+}
+
+// The sign-in link of the customer area. It names the provider and goes to the account center.
+// Every address must be a live service. The provider document must name the same issuer before a link exists.
+// fetch is the platform fetch. Tests give a stand-in.
+export async function customerSignInLink({provider, issuer, accountCenter, help, locale} = {}, {fetch = globalThis.fetch} = {}) {
+  const name = typeof provider === 'string' ? provider.trim() : ''
+  if (!name || name.length > 100 || CONTROL_OR_SPACE.test(name.replaceAll(' ', '')) || /[<>"'\\]/.test(name)) {
+    throw new TypeError('Geçersiz sağlayıcı adı')
+  }
+  const pinned = realServiceUrl(issuer)
+  if (pinned.href !== issuer || !/^\/realms\/[A-Za-z0-9._-]+$/.test(pinned.pathname)) {
+    throw new TypeError('Gerçek hizmet adresi gerekli')
+  }
+  const href = realServiceUrl(accountCenter ?? issuer + '/account').href
+  if (!(help instanceof LoginHelp)) throw new TypeError('Yardım bağlantısı gerekli')
+  const links = help.resolve({locale}).links.map(link => {
+    realServiceUrl(link.url)
+    return Object.freeze({kind: link.kind, label: link.label, url: link.url})
+  })
+
+  let document
+  try {
+    const response = await fetch(issuer + '/.well-known/openid-configuration', {
+      redirect: 'error', credentials: 'omit', signal: AbortSignal.timeout(10000),
+    })
+    document = response.ok ? await response.json() : null
+  } catch {
+    document = null
+  }
+  if (document?.issuer !== issuer) throw new Error('Sağlayıcı doğrulanamadı')
+
+  return Object.freeze({provider: name, issuer, href, help: Object.freeze(links)})
+}
