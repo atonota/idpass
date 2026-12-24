@@ -27,9 +27,27 @@
   <section aria-labelledby="idpass-approval-title">
     <h2 id="idpass-approval-title">{{ _("Ücretli kullanım onayı") }}</h2>
     <p>{{ _("Siz onay vermeden ücret çıkmaz.") }}</p>
-    <p>{{ _("Ücretli kullanıma geçmek için açık onayınız gerekir.") }}</p>
-    <p>{{ _("Onay bu sayfada henüz kaydedilmiyor.") }}</p>
-    <button type="button" disabled>{{ _("Ücretli kullanımı onayla") }}</button>
+    {% if approval.status == "available" or approval.status == "recorded" %}
+    <p>{{ _("Kurum") }} <strong>{{ usage.organization | e }}</strong></p>
+    <p>{{ _("Aylık teklif") }} <strong>{{ approval.quote.total | e }} {{ approval.quote.currency | e }}</strong></p>
+    {% endif %}
+    {% if approval.status == "available" %}
+    <p>{{ _("İlk aşımdan sonraki 30 gün ücretsizdir.") }}</p>
+    <form method="post" action="/api/method/idpass_cloud.overage_consent.accept">
+      <input type="hidden" name="csrf_token" value="{{ approval.csrf | e }}">
+      <input type="hidden" name="organization" value="{{ usage.organization | e }}">
+      <input type="hidden" name="quote_id" value="{{ approval.quote.quote_id | e }}">
+      <input type="hidden" name="total" value="{{ approval.quote.total | e }}">
+      <button type="submit">{{ _("Ücretli kullanımı onayla") }}</button>
+      <p role="alert" hidden>{{ _("Onay durumu doğrulanamadı. Sayfayı yenileyin.") }}</p>
+    </form>
+    {% elif approval.status == "recorded" %}
+    <p role="status">{{ _("Onayınız kaydedildi.") }}</p>
+    {% elif approval.status == "owner-only" %}
+    <p>{{ _("Yalnız kurum sahibi onay verebilir.") }}</p>
+    {% else %}
+    <p>{{ _("Güncel teklif veya onay kaydı doğrulanamadı.") }}</p>
+    {% endif %}
   </section>
   {% elif usage.charge_allowed %}
   <p>{{ _("Ücretli kullanımı onayladınız. Aşım ücretlendirilir.") }}</p>

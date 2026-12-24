@@ -1,0 +1,38 @@
+.idpass-usage {
+  --usage-body: max(16px, 1rem);
+  --usage-touch: 2.875em;
+  --usage-gap: 1em;
+  --usage-cta: #174d61;
+  --usage-hover: #103849;
+  --usage-on-cta: #fff;
+  --usage-radius: .5em;
+  --usage-focus: inset 0 -4px 0 var(--usage-on-cta);
+  --usage-motion: 140ms cubic-bezier(.65, 0, .35, 1);
+  font: var(--usage-body)/1.5 Outfit, sans-serif;
+  overflow-wrap: break-word;
+}
+.idpass-usage strong { overflow-wrap: anywhere; }
+.idpass-usage button {
+  border: 0;
+  color: var(--usage-on-cta);
+  background: var(--usage-cta);
+  font: inherit;
+  max-width: 100%;
+  min-height: var(--usage-touch);
+  padding: var(--usage-radius) var(--usage-gap);
+  border-radius: var(--usage-radius);
+  transition: background-color var(--usage-motion);
+}
+.idpass-usage button:is(:hover, :active) { background: var(--usage-hover); }
+.idpass-usage button:disabled { opacity: .7; }
+.idpass-usage[data-keyboard] button:focus { outline: none; }
+.idpass-usage[data-keyboard="on"] button:focus-visible { box-shadow: var(--usage-focus); }
+@media (forced-colors: active) {
+  .idpass-usage[data-keyboard="on"] button:focus-visible {
+    box-shadow: none;
+    outline: 2px solid CanvasText;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .idpass-usage button { transition: none; }
+}

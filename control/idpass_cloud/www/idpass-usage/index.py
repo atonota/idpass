@@ -3,11 +3,8 @@
 The organization comes from the signed-in Frappe session through usage.monthly_usage(). Another
 organization's numbers are never read. The overage record is read only after that check.
 
-This page only reads. It never writes an approval, a charge, an invoice or a payment.
-A charge is allowed only after the 30 free days and only with an explicit approval given after
-the first overage. A missing or broken record allows no charge.
-
-Frappe has no overage record yet. The production page reads no record, so it never allows a charge.
+GET never writes. Only the POST endpoint records explicit consent for a signed price.
+The cloud service owns the 30-day clock. A Frappe receipt alone never authorizes a charge.
 """
 
 from __future__ import annotations
@@ -21,9 +18,9 @@ except ImportError:  # pragma: no cover - depends on the environment
     _frappe = None
 
 try:  # Frappe site: the app package is importable as idpass_cloud.
-    from idpass_cloud import usage as _usage
+    from idpass_cloud import overage_consent as _consent, plan as _plan, usage as _usage
 except ImportError:  # Repository tests import the app from the repository root.
-    from control.idpass_cloud import usage as _usage
+    from control.idpass_cloud import overage_consent as _consent, plan as _plan, usage as _usage
 
 InvalidRequest = _usage.InvalidRequest
 UsageError = _usage.UsageError
@@ -68,13 +65,13 @@ def _decide(overage: int, record, now: datetime) -> dict:
     return {"status": "billable", **base, "charge_allowed": True, "show_approval_option": False}
 
 
-def usage_page(body: object, *, session, access, store, grace, clock=lambda: datetime.now(UTC)) -> dict:
+def usage_page(body: object, *, session, access, store, grace=None, clock=lambda: datetime.now(UTC)) -> dict:
     """grace.read(organization) -> None or {"first_overage_at": datetime, "approved_at": datetime | None}"""
     totals = _usage.monthly_usage(body, session=session, access=access, store=store, clock=clock)
     now = _moment(clock())
     overage = max(0, totals["active_users"] - totals["free_limit"])
     record = None
-    if overage:
+    if overage and grace is not None:
         try:
             record = grace.read(totals["organization"])
         except _usage.BACKEND_ERRORS:
@@ -82,11 +79,35 @@ def usage_page(body: object, *, session, access, store, grace, clock=lambda: dat
     return {**totals, "overage": overage, **_decide(overage, record, now)}
 
 
-class NoOverageRecord:
-    """Frappe keeps no overage record yet. No record means no charge."""
-
-    def read(self, organization):
-        return None
+def _approval(f, organization):
+    """Only expose the current owner's verified quote or a matching receipt."""
+    unavailable = {"status": "unavailable"}
+    try:
+        user = _plan.FrappeSessionUser(f).current_user()
+        if not _consent.FrappeOwnerAccess(f).is_owner(user, organization):
+            return {"status": "owner-only"}
+        quote = _plan.monthly_quote(
+            {"organization": organization}, session=_plan.FrappeSessionUser(f),
+            access=_plan.FrappeBillingAccess(f), store=_plan.FrappeQuoteStore(f),
+            verifier=_plan.verifier_from_frappe(f),
+        )
+        if not quote["can_confirm"]:
+            return unavailable
+        name = _consent.consent_name(organization, quote["quote_id"])
+        if f.db.exists(_consent.CONSENT_DOCTYPE, name):
+            row = _consent.FrappeConsentStore(f)._read(name)
+            expected = {"organization": organization, "quote_id": quote["quote_id"],
+                        "currency": quote["currency"], "total_cents": int(quote["total"].replace(".", ""))}
+            saved = _consent._saved(row, expected)
+            if saved["accepted_by"] != user or datetime.fromisoformat(saved["accepted_at"]) > datetime.now(UTC):
+                return unavailable
+            return {"status": "recorded", "quote": quote}
+        token = f.sessions.get_csrf_token()
+        if not isinstance(token, str) or not token.strip():
+            return unavailable
+        return {"status": "available", "quote": quote, "csrf": token}
+    except (_plan.PlanError, _consent.ConsentError, *_usage.BACKEND_ERRORS):
+        return unavailable
 
 
 def get_context(context):
@@ -104,8 +125,8 @@ def get_context(context):
             session=_usage.FrappeSessionUser(f),
             access=_usage.FrappeUsageAccess(f),
             store=_usage.FrappeUsageStore(f),
-            grace=NoOverageRecord(),
         )
+        context.approval = _approval(f, context.usage["organization"]) if context.usage["overage"] else None
     except (NotSignedIn, PermissionDenied) as error:
         f.throw(str(error), f.PermissionError)
     except UsageError as error:

@@ -1,11 +1,16 @@
 """ID-P255: the customer panel shows the free limit and the approval option. No charge without approval."""
 
+import hashlib
+import hmac
 import importlib.util
 import pathlib
 import sys
 import types
 import unittest
 from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
+
+from jinja2 import DictLoader, Environment, StrictUndefined
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 
@@ -149,12 +154,70 @@ class PanelTest(unittest.TestCase):
 
 
 class FrappeEntryTest(unittest.TestCase):
+    def test_owner_can_confirm_only_a_current_signed_quote_and_see_its_receipt(self):
+        now = datetime.now(UTC)
+        key = "k" * 32
+        quote = {
+            "organization": ADA, "quote_id": "Q-1", "currency": "USD", "usage_cents": 150,
+            "branding_cents": 0, "connection_cents": 0, "total_cents": 150,
+            "issued_at": (now - timedelta(minutes=10)).isoformat(),
+            "expires_at": (now + timedelta(minutes=10)).isoformat(),
+        }
+        quote["signature"] = hmac.new(key.encode(), page._plan.canonical_quote(quote), hashlib.sha256).hexdigest()
+        db = types.SimpleNamespace(owner=ADA_USER, receipt=None)
+
+        def get_value(doctype, name, field, **kwargs):
+            if doctype == "Idpass Monthly Usage":
+                return 10500
+            if doctype == "Idpass Overage Consent":
+                self.assertEqual(name, page._consent.consent_name(ADA, "Q-1"))
+                return db.receipt
+            return db.owner if field == "owner_user" else 10000
+
+        db.get_value = get_value
+        db.exists = lambda doctype, name: db.receipt is not None if doctype == "Idpass Overage Consent" else True
+        fake = types.SimpleNamespace(
+            session=types.SimpleNamespace(user=ADA_USER),
+            sessions=types.SimpleNamespace(get_csrf_token=lambda: "trial-token"),
+            form_dict={}, db=db, conf={page._plan.SIGNING_KEY_SETTING: key},
+            get_all=lambda doctype, **kw: [quote] if doctype == "Idpass Price Quote" else [ADA],
+            has_permission=lambda doctype, ptype, doc, user: doc == ADA,
+        )
+        env = Environment(loader=DictLoader({"templates/web.html": "{% block page_content %}{% endblock %}"}),
+                          undefined=StrictUndefined, autoescape=True)
+        template = env.from_string((ROOT / "index.html").read_text(encoding="utf-8"))
+
+        def render():
+            context = page.get_context(types.SimpleNamespace())
+            self.assertFalse(context.usage["charge_allowed"])
+            return template.render(**vars(context), _=str)
+
+        with patch.object(page, "_frappe", fake):
+            html = render()
+            self.assertIn('action="/api/method/idpass_cloud.overage_consent.accept"', html)
+            self.assertIn('value="trial-token"', html)
+            self.assertIn('value="Q-1"', html)
+            self.assertIn("1.50 USD", html)
+            db.owner = "other@example.test"
+            self.assertNotIn("<form", render())
+            db.owner = ADA_USER
+            db.receipt = {"organization": ADA, "quote_id": "Q-1", "accepted_by": ADA_USER,
+                          "accepted_at": now.isoformat(), "currency": "USD", "total_cents": 150}
+            self.assertIn("Onayınız kaydedildi.", render())
+            self.assertNotIn("<form", render())
+            db.receipt["total_cents"] = 99
+            self.assertNotIn("Onayınız kaydedildi.", render())
+            self.assertNotIn("<form", render())
+            db.receipt = None
+            quote["total_cents"] = 175
+            self.assertNotIn("<form", render())
+
     def test_get_context_uses_session_and_shows_option(self):
         class Db:
             def get_value(self, doctype, name, field):
                 if doctype == "Idpass Monthly Usage":
                     return 10500
-                return 10000
+                return "other@example.test" if field == "owner_user" else 10000
 
         fake = types.SimpleNamespace(
             session=types.SimpleNamespace(user=ADA_USER),
