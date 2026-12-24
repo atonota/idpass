@@ -1,0 +1,154 @@
+{% extends "templates/web.html" %}
+
+{% block title %}{{ title | e }}{% endblock %}
+
+{% block style %}
+<style>
+  .idpass-apps {
+    --ia-font: "Outfit", system-ui, sans-serif;
+    --ia-text: #1c2430;
+    --ia-muted: #4f5b6b;
+    --ia-surface: #f4f6f9;
+    --ia-accent: #1f5fae;
+    --ia-accent-text: #ffffff;
+    --ia-error: #a1261c;
+    --ia-field-line: #8a95a5;
+    --ia-focus: #1f5fae;
+    --ia-radius: 8px;
+    --ia-gap: 16px;
+    --ia-gap-small: 8px;
+    --ia-touch: 44px;
+    --ia-size-body: 16px;
+    --ia-size-small: 14px;
+    --ia-size-title: 24px;
+    font-family: var(--ia-font);
+    font-size: var(--ia-size-body);
+    color: var(--ia-text);
+    max-width: 720px;
+    margin: 0 auto;
+    padding: var(--ia-gap);
+  }
+  .idpass-apps h1 { font-size: var(--ia-size-title); margin: 0 0 var(--ia-gap); }
+  .idpass-apps h2 { font-size: var(--ia-size-body); margin: var(--ia-gap) 0 var(--ia-gap-small); }
+  .idpass-apps form { display: grid; gap: var(--ia-gap); background: var(--ia-surface); border-radius: var(--ia-radius); padding: var(--ia-gap); }
+  .idpass-apps fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: var(--ia-gap-small); }
+  .idpass-apps legend, .idpass-apps label { font-size: var(--ia-size-body); }
+  .idpass-apps .ia-choice { display: flex; align-items: center; gap: var(--ia-gap-small); min-height: var(--ia-touch); }
+  .idpass-apps input[type="text"] { font: inherit; min-height: var(--ia-touch); padding: 0 var(--ia-gap-small); border: 1px solid var(--ia-field-line); border-radius: var(--ia-radius); width: 100%; box-sizing: border-box; }
+  .idpass-apps button { --ia-focus: var(--ia-accent-text); font: inherit; min-height: var(--ia-touch); padding: 0 var(--ia-gap); border: 0; border-radius: var(--ia-radius); background: var(--ia-accent); color: var(--ia-accent-text); justify-self: start; }
+  .idpass-apps button:disabled { opacity: 0.6; }
+  .idpass-apps .ia-error { color: var(--ia-error); }
+  .idpass-apps .ia-error:empty { display: none; }
+  .idpass-apps ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--ia-gap-small); }
+  .idpass-apps li { padding: var(--ia-gap-small) 0; }
+  .idpass-apps .ia-number { font-family: ui-monospace, monospace; font-size: var(--ia-size-small); overflow-wrap: break-word; }
+  .idpass-apps .ia-muted { color: var(--ia-muted); font-size: var(--ia-size-small); }
+  /* Focus: no surrounding ring. Tab turns on a bottom line, a pointer turns it off. */
+  .idpass-apps :focus { outline: none; }
+  .idpass-apps[data-focus-mode="on"] :focus-visible { box-shadow: inset 0 -3px 0 var(--ia-focus); }
+  @media (forced-colors: active) {
+    .idpass-apps[data-focus-mode="on"] :focus-visible { box-shadow: none; outline: 2px solid CanvasText; }
+  }
+</style>
+{% endblock %}
+
+{% block page_content %}
+<main class="idpass-apps" data-focus-mode="off">
+  <h1>{{ title | e }}</h1>
+
+  {% if read_error %}
+  <p class="ia-error" role="alert">{{ read_error | e }}</p>
+  {% endif %}
+
+  {% if organizations %}
+  <form id="ia-register" method="post" action="{{ register_url | e }}" data-csrf="{{ csrf_token | e }}">
+    <fieldset>
+      <legend>Kurum</legend>
+      {% for org in organizations %}
+      <label class="ia-choice">
+        <input type="radio" name="organization" value="{{ org.organization | e }}" required{% if loop.first %} checked{% endif %}>
+        {{ org.organization | e }}
+      </label>
+      {% endfor %}
+    </fieldset>
+    <label for="ia-name">Uygulama adı</label>
+    <input id="ia-name" type="text" name="application_name" maxlength="140" required autocomplete="off">
+    <p class="ia-error" id="ia-form-error" role="alert"></p>
+    <button type="submit">Uygulamayı kaydet</button>
+  </form>
+
+  {% for org in organizations %}
+  <section>
+    <h2>{{ org.organization | e }}</h2>
+    {% if org.applications %}
+    <ul>
+      {% for app in org.applications %}
+      <li>
+        <div>{{ app.application_name | e }}</div>
+        <div class="ia-muted">Uygulama numarası</div>
+        <div class="ia-number">{{ app.client_id | e }}</div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="ia-muted">Bu kurumda henüz uygulama yok.</p>
+    {% endif %}
+  </section>
+  {% endfor %}
+  {% elif not read_error %}
+  <p>Henüz bir kuruma üye değilsiniz.</p>
+  {% endif %}
+</main>
+{% endblock %}
+
+{% block script %}
+<script>
+(function () {
+  var root = document.querySelector(".idpass-apps");
+  if (!root) return;
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Tab") root.dataset.focusMode = "on";
+  });
+  document.addEventListener("pointerdown", function () { root.dataset.focusMode = "off"; });
+  document.addEventListener("touchstart", function () { root.dataset.focusMode = "off"; }, { passive: true });
+
+  var form = document.getElementById("ia-register");
+  if (!form) return;
+  var errorBox = document.getElementById("ia-form-error");
+
+  function serverMessage(data) {
+    try {
+      var list = JSON.parse(data._server_messages || "[]");
+      if (list.length) return JSON.parse(list[0]).message || "";
+    } catch (ignored) {}
+    return "";
+  }
+
+  form.addEventListener("submit", function (event) {
+    event.preventDefault();
+    var button = form.querySelector("button[type=submit]");
+    errorBox.textContent = "";
+    button.disabled = true;
+    fetch(form.action, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Accept": "application/json", "X-Frappe-CSRF-Token": form.dataset.csrf },
+      body: new URLSearchParams(new FormData(form))
+    }).then(function (response) {
+      return response.json().catch(function () { return {}; }).then(function (data) {
+        if (response.ok) {
+          // The page reads the list again on the server and shows the stored number.
+          window.location.reload();
+          return;
+        }
+        errorBox.textContent = serverMessage(data) || "Uygulama kaydedilemedi.";
+        button.disabled = false;
+      });
+    }).catch(function () {
+      errorBox.textContent = "Uygulama kaydedilemedi.";
+      button.disabled = false;
+    });
+  });
+})();
+</script>
+{% endblock %}
