@@ -670,7 +670,7 @@ test(
 
       await ok(await fetch(`${base}/realms/${trialRealm}/account/sessions?current=true`, {
         method: 'DELETE',
-        headers: {authorization: `Bearer ${secondTokens.access_token}`},
+        headers: {accept: "application/json", authorization: `Bearer ${secondTokens.access_token}`},
       }))
 
       for (const [client, tokens] of [[clientA, firstTokens], [clientB, secondTokens]]) {
