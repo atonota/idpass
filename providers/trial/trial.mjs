@@ -33,11 +33,15 @@ function createPairing(issuer, clientId, sub, time) {
   return ['p1', time.toString(36), salt.toString('base64url'), mac.toString('base64url')].join('.')
 }
 
+function validTime(time, now) {
+  return now - time < pairingLife && time - now <= 60_000
+}
+
 function readPairing(code, now) {
   const parts = typeof code === 'string' ? code.trim().split('.') : []
   ensure(parts.length === 4 && parts[0] === 'p1' && /^[a-z0-9]{1,12}$/.test(parts[1]))
   const time = parseInt(parts[1], 36)
-  ensure(now - time <= pairingLife && time - now <= 60_000)
+  ensure(validTime(time, now))
   const [salt, mac] = [parts[2], parts[3]].map(part => Buffer.from(part, 'base64url'))
   ensure(salt.length === 16 && mac.length === 16)
   ensure(salt.toString('base64url') === parts[2] && mac.toString('base64url') === parts[3])
@@ -112,7 +116,8 @@ export function createTrial({issuer, clientId, provider, tenant, mode, pairing, 
       const compare = paired && step === 0
       checkIdentity(provider, claims, compare ? undefined : previous, tenant)
       if (compare) {
-        const same = timingSafeEqual(pairingMac(paired.salt, issuer, clientId, claims.sub, paired.time), paired.mac)
+        const same = validTime(paired.time, now()) &&
+          timingSafeEqual(pairingMac(paired.salt, issuer, clientId, claims.sub, paired.time), paired.mac)
         closed = !same
         ensure(same)
       }

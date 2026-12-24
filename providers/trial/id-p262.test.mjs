@@ -76,3 +76,16 @@ test('ID-P262-B başka kişi, iptal, eski veya bozuk kod eşleşmez', async t =>
   assert.throws(() => createTrial({issuer, clientId, provider: 'google', mode: 'ilk', pairing}))
   assert.equal(idp.exchanges, 2)
 })
+
+test('ID-P262 imzalı yanıt geldiğinde süresi dolan eşleşme reddedilir', async t => {
+  const idp = await signedIdp(t)
+  let clock = Date.now()
+  const options = {issuer, clientId, provider: 'google', now: () => clock}
+  const first = createTrial({...options, mode: 'ilk'})
+  await login(first, idp, 'kc-user-1')
+  clock += 9 * 60_000
+  const second = createTrial({...options, mode: 'ikinci', pairing: first.pairing})
+  clock += 2 * 60_000
+  await assert.rejects(login(second, idp, 'kc-user-1'), /koşulu/)
+  await assert.rejects(second.start(), /koşulu/)
+})
