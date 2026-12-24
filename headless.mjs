@@ -226,6 +226,22 @@ function logFailure(sink, reason) {
   }
 }
 
+// A sign-in that succeeds keeps only its result and the Keycloak token id (jti).
+// Keycloak writes the same id to its token events, so the request can be traced.
+// Session ids, tokens and claims never reach the sink.
+const TOKEN_ID = /^(?:[a-z]{1,16}:)?([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i
+function logSuccess(sink, tokenParsed) {
+  if (!sink) return
+  try {
+    const entry = {code: 'login_succeeded'}
+    const id = typeof tokenParsed?.jti === 'string' ? TOKEN_ID.exec(tokenParsed.jti)?.[1] : undefined
+    if (id) entry.transactionId = id
+    Promise.resolve(sink(Object.freeze(entry))).catch(() => {})
+  } catch {
+    // An unavailable log sink must not alter the authentication result.
+  }
+}
+
 function errorCode(reason) {
   const code = typeof reason === 'string' ? reason : reason?.error
   return typeof code === 'string' && /^[a-z_]{1,64}$/.test(code) ? code : undefined
@@ -1290,6 +1306,8 @@ export class Idpass {
   #messages
   #errorCode
   #errorLog
+  #sessionLog
+  #loggedIn = false
   #identityProviders
   #outages
   #timings
@@ -1319,7 +1337,7 @@ export class Idpass {
   #lastProvider = null
   #staleAuth = false
 
-  constructor(client, {returnTo, emailLink = false, errorLog, desktop, extension, logoutReceiver, network, sessionStore, timings, refreshRate, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, loginLimit, loginHelp, organization, maxAge, clock, verificationCooldown = 60, identityProviders, outages, providers = [], organizations = {}, enterprises = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin', organizationPolicies = {}, groupRoles, directory, verificationPolicy = VerificationPolicy.DEFAULT, riskPolicy = RiskPolicy.DEFAULT, now}) {
+  constructor(client, {returnTo, emailLink = false, errorLog, sessionLog, desktop, extension, logoutReceiver, network, sessionStore, timings, refreshRate, loginTimeout, servers, screens = [], route, sharedSession = false, silentCheckUri, logoutTargets = [], registration = true, resetPassword = true, locale, navigate, document: page, tabs, fetch, storage, recoveryLimit, loginLimit, loginHelp, organization, maxAge, clock, verificationCooldown = 60, identityProviders, outages, providers = [], organizations = {}, enterprises = {}, profile, location, history, scopes, theme, tokens, app, adminRole = 'idpass-admin', organizationPolicies = {}, groupRoles, directory, verificationPolicy = VerificationPolicy.DEFAULT, riskPolicy = RiskPolicy.DEFAULT, now}) {
     if (theme !== undefined || tokens !== undefined) {
       throw new TypeError('Tema yapılandırması durumdan ayrı verilmelidir')
     }
@@ -1503,6 +1521,7 @@ export class Idpass {
       clearTimeout: clock?.clearTimeout ?? (id => globalThis.clearTimeout(id)),
     }
     this.#errorLog = errorLog
+    this.#sessionLog = sessionLog
     this.#location = location
     this.#history = history
     if (app !== undefined) this.#app = Idpass.#mobileApp(app, this.#returnTo)
@@ -2126,6 +2145,8 @@ export class Idpass {
     const next = canonical && Object.keys(state).length === 2 ? canonical : Object.freeze(state)
     if (this.#state === next && !changed) return
     this.#state = next
+    if (next.authenticated && !this.#loggedIn) logSuccess(this.#sessionLog, this.#client.tokenParsed)
+    this.#loggedIn = next.authenticated
     for (const subscription of [...this.#listeners]) {
       if (this.#state !== next) break
       if (this.#listeners.has(subscription)) subscription.listener(next)
