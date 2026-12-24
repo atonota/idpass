@@ -3,11 +3,13 @@
 import pathlib
 import sys
 import unittest
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 
 from control.idpass_cloud.organizations import (
+    FrappeOrganizationStore,
     FrappeSessionOwner,
     InvalidRequest,
     NotSignedIn,
@@ -162,6 +164,85 @@ class FrappeSessionOwnerTest(unittest.TestCase):
         module, _ = fake_frappe(A.user, None)
         with self.assertRaises(NotSignedIn):
             FrappeSessionOwner(module).current_owner()
+
+
+class FakeDoc(dict):
+    """Like a Frappe document right after insert: the Int default is still the text "10000"."""
+
+    def __init__(self, values, frappe_module):
+        super().__init__(values, free_monthly_users="10000")
+        self.name = None
+        self._frappe = frappe_module
+
+    def insert(self):
+        self.name = f"ORG-{len(self._frappe.rows) + 1}"
+        row = {"name": self.name, **self, "free_monthly_users": 10000}
+        row.pop("doctype")
+        row = self._frappe.on_write(row)
+        if row is not None:
+            self._frappe.rows.append(row)
+
+
+class FakeFrappeDb:
+    """Keeps the stored rows. Integer columns come back as integers, like a real database."""
+
+    def __init__(self, on_write=lambda row: row):
+        self.rows = []
+        self.on_write = on_write
+        self.db = SimpleNamespace(get_value=self.get_value)
+
+    def get_doc(self, values):
+        return FakeDoc(values, self)
+
+    def get_value(self, doctype, filters, fields, as_dict=False, for_update=False):
+        if doctype == "User":
+            return filters
+        for row in self.rows:
+            if all(row.get(key) == value for key, value in filters.items()):
+                return {field: row.get(field) for field in fields}
+        return None
+
+
+def fake_records():
+    module = ModuleType("control.idpass_cloud.records")
+    module.insert_record = lambda doc: doc.insert()
+    return mock.patch.dict(sys.modules, {"control.idpass_cloud.records": module})
+
+
+class FrappeOrganizationStoreTest(unittest.TestCase):
+    def start(self, module):
+        with fake_records():
+            return register_organization(
+                {"organization_name": "Ada"},
+                session=Session(),
+                store=FrappeOrganizationStore(module),
+            )
+
+    def test_id_p221_first_start_reads_saved_record_back(self):
+        module = FakeFrappeDb()
+        first = self.start(module)
+        self.assertTrue(first["created"])
+        self.assertEqual(first["name"], "ORG-1")
+        self.assertEqual(first["free_monthly_users"], 10000)
+
+        again = self.start(module)
+        self.assertFalse(again["created"])
+        self.assertEqual(again["name"], "ORG-1")
+        self.assertEqual(again["free_monthly_users"], 10000)
+        self.assertEqual(len(module.rows), 1)
+
+    def test_id_p221_lost_other_or_broken_saved_record_is_rejected(self):
+        for label, on_write in [
+            ("lost", lambda row: None),
+            ("other number", lambda row: {**row, "name": "ORG-9"}),
+            ("other owner", lambda row: {**row, "owner_subject": B_SUBJECT}),
+            ("other name", lambda row: {**row, "organization_name": "Bora"}),
+            ("broken users", lambda row: {**row, "free_monthly_users": "abc"}),
+            ("negative users", lambda row: {**row, "free_monthly_users": -1}),
+        ]:
+            with self.subTest(label):
+                with self.assertRaises(SaveFailed):
+                    self.start(FakeFrappeDb(on_write))
 
 
 if __name__ == "__main__":
