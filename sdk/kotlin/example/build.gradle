@@ -1,0 +1,37 @@
+plugins {
+    id 'com.android.application' version '8.7.3'
+    id 'org.jetbrains.kotlin.android' version '2.0.21'
+}
+
+def sdkSources = tasks.register('copyKotlinSdk', Sync) {
+    from('..') { include 'login.kt', 'login-android.kt' }
+    into layout.buildDirectory.dir('generated/idpass')
+}
+
+android {
+    namespace 'org.example.kotlin'
+    compileSdk 35
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    defaultConfig {
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '0.1.0'
+        manifestPlaceholders = [callbackHost: providers.gradleProperty('callbackHost').getOrElse('demo.idpass.test')]
+        resValue 'string', 'issuer', providers.gradleProperty('issuer').getOrElse('https://auth.idpass.test/realms/demo')
+        resValue 'string', 'client', 'kotlin-demo'
+        resValue 'string', 'callback', "https://${manifestPlaceholders.callbackHost}/kotlin/donus"
+    }
+    sourceSets.main.java.srcDir layout.buildDirectory.dir('generated/idpass')
+    packaging.resources.excludes += ['META-INF/DEPENDENCIES', 'META-INF/LICENSE*', 'META-INF/NOTICE*']
+}
+
+dependencies {
+    implementation 'com.nimbusds:oauth2-oidc-sdk:11.20.1'
+    implementation 'net.openid:appauth:0.11.1'
+}
+
+preBuild.dependsOn sdkSources
