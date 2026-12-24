@@ -15,6 +15,38 @@ const validOrganization = value => typeof value === 'string' && value.length > 0
 // Another store may be passed to OrganizationEventRetention with the same two methods. They may return promises.
 export class MemoryOrganizationEvents {
   #events = new Map()
+  #deliveries = []
+
+  deliveries(organization) {
+    return structuredClone(this.#deliveries.filter(entry => entry.organization === organization))
+  }
+
+  // Snapshot, deletion and receipt must share a transaction in a durable store.
+  closeContract({organization, days, holds, now}) {
+    if (!validOrganization(organization) || !Number.isInteger(days) || days < 1 || days > MAX_DAYS ||
+        !Number.isSafeInteger(now) || !(holds instanceof MemoryRetentionHolds)) {
+      throw new TypeError('Geçersiz teslim isteği')
+    }
+    const records = this.list().filter(event => event.organization === organization)
+    const active = holds.active(organization)
+    const retained = []
+    const ids = []
+    for (const event of records) {
+      const protections = active.filter(hold => isHeld([hold], event))
+      const remaining = event.time + days * DAY - now
+      if (remaining < 0 && !protections.length) {
+        ids.push(event.id)
+        continue
+      }
+      // A hold without a deadline has no known release date.
+      const remainingMs = protections.some(hold => hold.retainUntil === undefined) ? null :
+        protections.reduce((ms, hold) => Math.max(ms, hold.retainUntil - now), Math.max(0, remaining))
+      retained.push({id: event.id, remainingMs})
+    }
+    const {removed} = this.removeExpired({organization, before: now - days * DAY, ids, holds})
+    this.#deliveries.push({organization, exportedAt: now, count: records.length, removed, retained})
+    return {records}
+  }
 
   record(event) {
     if (!validId(event?.id) || !validOrganization(event.organization) || !Number.isFinite(event.time)) {
@@ -71,7 +103,11 @@ export class MemoryRetentionHolds {
       throw new TypeError('Geçersiz koruma aralığı')
     }
     if (!events.length && !range) throw new TypeError('Koruma kararı boş')
+    if (hold.retainUntil !== undefined && !Number.isSafeInteger(hold.retainUntil)) {
+      throw new TypeError('Geçersiz zorunlu saklama tarihi')
+    }
     this.#holds.push(Object.freeze({
+      ...(hold.retainUntil === undefined ? {} : {retainUntil: hold.retainUntil}),
       organization: hold.organization,
       events: Object.freeze([...events]),
       ...(range ? {from: hold.from, until: hold.until} : {}),
