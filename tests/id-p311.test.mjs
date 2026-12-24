@@ -1,11 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {spawn} from 'node:child_process'
+import {execFileSync, spawn} from 'node:child_process'
 import {randomBytes, randomUUID} from 'node:crypto'
-import {existsSync, mkdtempSync, readFileSync, readdirSync, rmSync} from 'node:fs'
+import {cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync} from 'node:fs'
 import {request} from 'node:https'
 import {homedir, tmpdir} from 'node:os'
-import {join} from 'node:path'
+import {dirname, join} from 'node:path'
+import {fileURLToPath, pathToFileURL} from 'node:url'
 import {ReactNativeLogin, reactNativeLinking} from '../sdk/reactnative/login.mjs'
 
 // IP-P16: the sdk/reactnative sample opens a closed app with a sign-in.
@@ -161,6 +162,67 @@ test('ID-P311: uygulama açık kalınca kayıtlı giriş temizlenir', async () =
     authorize: async ({url}) => { assert.equal(store.values.size, 1); return provider.approve(url) }})
   assert.ok(await login.signIn())
   assert.equal(store.values.size, 0)
+})
+
+// The sdk/reactnative/example app runs in a clean project with the packed package, as an app installs it.
+// The package comes from npm pack. Nothing is loaded from the repository source.
+const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+async function exampleApp(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'idpass-p311-app-'))
+  t.after(() => rmSync(dir, {recursive: true, force: true}))
+  const [{filename}] = JSON.parse(execFileSync('npm', ['pack', '--json', '--pack-destination', dir], {cwd: root, encoding: 'utf8'}))
+  const target = join(dir, 'node_modules/@atonota/idpass')
+  mkdirSync(target, {recursive: true})
+  execFileSync('tar', ['-xzf', join(dir, filename), '-C', target, '--strip-components=1'])
+  for (const name of ['package.json', 'idpass.mjs']) cpSync(join(root, 'sdk/reactnative/example', name), join(dir, name))
+  return import(pathToFileURL(join(dir, 'idpass.mjs')).href)
+}
+
+// The app process starts again from the return address, as Linking.getInitialURL gives it.
+const reopened = url => ({getInitialURL: async () => url})
+
+test('ID-P311-C: örnek uygulama temiz projede kapalıyken girişle açılır', async t => {
+  const {createLogin, openApp, startSignIn} = await exampleApp(t)
+  const provider = await fakeKeycloak(offline.issuer, offline.clientId, offline.redirectUri)
+  const store = deviceStore()
+  const setup = {config: offline, verify: provider.verify, fetch: provider.fetch, store}
+  // Opened from the home screen, the app shows the sign-in button.
+  assert.deepEqual(await openApp({login: createLogin(setup), Linking: reopened(null)}), {status: 'signed-out'})
+  let opened
+  const first = createLogin({...setup, timeoutMs: 20, Linking: closingPhone(url => { opened = url })})
+  startSignIn(first)
+  await until(() => opened, 'sistem tarayıcısı')
+  assert.equal(store.values.size, 1)
+  const link = provider.approve(opened)
+  const app = createLogin(setup)
+  assert.deepEqual(await openApp({login: app, Linking: reopened(link)}),
+    {status: 'signed-in', account: {subject: 'demo-user', username: 'demo', email: 'demo@example.test'}})
+  assert.match(app.accessToken, /^access-/)
+  assert.equal(provider.calls.token, 1)
+  assert.equal(store.values.size, 0)
+})
+
+test('ID-P311-D: örnek uygulama temiz projede süresi geçmiş dönüşle oturum açmaz', async t => {
+  const {createLogin, openApp, startSignIn} = await exampleApp(t)
+  const provider = await fakeKeycloak(offline.issuer, offline.clientId, offline.redirectUri)
+  const store = deviceStore()
+  const start = Date.now()
+  const setup = {config: offline, verify: provider.verify, fetch: provider.fetch, store}
+  let opened
+  startSignIn(createLogin({...setup, now: () => start, timeoutMs: 20, Linking: closingPhone(url => { opened = url })}))
+  await until(() => opened, 'sistem tarayıcısı')
+  const link = provider.approve(opened)
+  // The app opens 10 minutes and 1 second after the sign-in started.
+  const late = createLogin({...setup, now: () => start + 601_000})
+  assert.deepEqual(await openApp({login: late, Linking: reopened(link)}),
+    {status: 'error', message: 'Giriş isteğinin süresi doldu'})
+  assert.equal(late.account, null)
+  assert.equal(late.accessToken, null)
+  assert.equal(provider.calls.token, 0)
+  assert.equal(store.values.size, 0)
+  // The same link opens the app again without a session.
+  assert.deepEqual(await openApp({login: createLogin(setup), Linking: reopened(link)}), {status: 'signed-out'})
+  assert.equal(provider.calls.token, 0)
 })
 
 // Live run against a real Keycloak and a real Chromium.
@@ -336,7 +398,11 @@ async function signsIn(tab, username, password) {
   return until(() => tab.link(), 'uygulama dönüş adresi')
 }
 
-async function trial(t) {
+// make builds the app login. The default uses the package directly. The example app passes its own createLogin.
+const direct = ({Linking, timeoutMs, ...options}) =>
+  new ReactNativeLogin({...options, ...(Linking && {authorize: reactNativeLinking({Linking, timeoutMs})})})
+
+async function trial(t, make = direct) {
   const ca = readFileSync(process.env.IDPASS_P311_CA)
   const send = trustedFetch(ca)
   const form = values => new URLSearchParams(values).toString()
@@ -366,16 +432,16 @@ async function trial(t) {
   const browser = await launchChrome()
   t.after(() => browser.close())
   const store = deviceStore()
-  const login = (extra = {}) => new ReactNativeLogin({issuer, clientId: app.clientId, redirectUri: app.redirectUri,
+  const login = (extra = {}) => make({issuer, clientId: app.clientId, redirectUri: app.redirectUri,
     verify: realmVerify(send, issuer), fetch: counted, store, ...extra})
 
   // The person starts the sign-in. The browser opens and the phone closes the app.
   async function closedApp(now) {
     let tab
     let opening
-    const first = login({now, authorize: reactNativeLinking({timeoutMs: 20, Linking: closingPhone(url => {
+    const first = login({now, timeoutMs: 20, Linking: closingPhone(url => {
       opening = systemBrowser(browser, {issuer, redirectUri: app.redirectUri}, url)
-    })})})
+    })})
     first.signIn()
     await until(() => opening, 'sistem tarayıcısı')
     tab = await opening
@@ -424,5 +490,41 @@ test('id-p311.test.mjs#iki: süresi geçmiş dönüş gerçek Keycloak ile de ot
   const again = login()
   assert.equal(await again.resume(link), null)
   assert.equal(again.account, null)
+  assert.equal(tokenCalls(), 0)
+})
+
+// The example app from a clean project, with the packed package, against the same real Keycloak.
+async function exampleTrial(t) {
+  const example = await exampleApp(t)
+  const make = ({issuer, clientId, redirectUri, ...options}) =>
+    example.createLogin({config: {issuer, clientId, redirectUri}, ...options})
+  return {example, ...await trial(t, make)}
+}
+
+test('id-p311.test.mjs#uc: örnek uygulama temiz projede gerçek Keycloak girişiyle kapalıyken açılır', {skip}, async t => {
+  const {example, userId, store, login, tokenCalls, closedApp} = await exampleTrial(t)
+  const link = await closedApp()
+  assert.equal(tokenCalls(), 0)
+  assert.equal(store.values.size, 1)
+  const started = login()
+  assert.deepEqual(await example.openApp({login: started, Linking: reopened(link)}),
+    {status: 'signed-in', account: {subject: userId, username: 'deneme-kisi', email: 'deneme-kisi@deneme.test'}})
+  assert.equal(JSON.parse(Buffer.from(started.accessToken.split('.')[1], 'base64url')).sub, userId)
+  assert.equal(tokenCalls(), 1)
+  assert.equal(store.values.size, 0)
+})
+
+test('id-p311.test.mjs#dort: örnek uygulama temiz projede süresi geçmiş gerçek dönüşle oturum açmaz', {skip}, async t => {
+  const {example, store, login, tokenCalls, closedApp} = await exampleTrial(t)
+  const start = Date.now()
+  const link = await closedApp(() => start)
+  assert.ok(new URL(link).searchParams.get('code'))
+  const late = login({now: () => start + 601_000})
+  assert.deepEqual(await example.openApp({login: late, Linking: reopened(link)}),
+    {status: 'error', message: 'Giriş isteğinin süresi doldu'})
+  assert.equal(late.accessToken, null)
+  assert.equal(tokenCalls(), 0)
+  assert.equal(store.values.size, 0)
+  assert.deepEqual(await example.openApp({login: login(), Linking: reopened(link)}), {status: 'signed-out'})
   assert.equal(tokenCalls(), 0)
 })
