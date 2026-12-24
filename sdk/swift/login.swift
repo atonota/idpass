@@ -39,6 +39,34 @@ final class LoginRequest {
               !identity.subject.isEmpty else { return nil }
         return identity.subject
     }
+
+    // A cancelled request never accepts a late callback.
+    func cancel() { consumed = true }
+}
+
+// Holds the one sign-in that waits for a browser callback.
+// Cancel and finish clear it, so the next sign-in can start.
+final class PendingLogin {
+    private var current: LoginRequest?
+
+    var isWaiting: Bool { current != nil }
+
+    func begin(_ request: LoginRequest) -> Bool {
+        guard current == nil else { return false }
+        current = request
+        return true
+    }
+
+    func cancel(_ request: LoginRequest) {
+        request.cancel()
+        if current === request { current = nil }
+    }
+
+    func finish(_ request: LoginRequest, state: String?, identity: VerifiedIdentity, now: Date) -> String? {
+        guard current === request else { request.cancel(); return nil }
+        current = nil
+        return request.accept(state: state, identity: identity, now: now)
+    }
 }
 
 #if os(iOS)
@@ -71,19 +99,28 @@ public func signIn(
         return nil
     }
     let pending = LoginRequest(issuer: issuer, clientID: clientID, state: state, nonce: nonce)
+    guard waitingLogin.begin(pending) else { completion(nil); return nil }
+    // AppAuth calls back on the main queue. Cancel, browser error and token failure all clear the slot.
+    let fail: @MainActor () -> Void = {
+        waitingLogin.cancel(pending)
+        completion(nil)
+    }
     return OIDAuthorizationService.present(request, presenting: presenting) { response, error in
-        guard error == nil, let response, response.state == state,
-              let exchange = response.tokenExchangeRequest() else { completion(nil); return }
-        OIDAuthorizationService.perform(exchange) { tokens, error in
-            guard error == nil, let rawID = tokens?.idToken else { completion(nil); return }
-            Task { @MainActor in
-                guard let identity = try? await verify(rawID, issuer, clientID) else {
-                    completion(nil)
-                    return
+        MainActor.assumeIsolated {
+            guard error == nil, let response, response.state == state,
+                  let exchange = response.tokenExchangeRequest() else { fail(); return }
+            OIDAuthorizationService.perform(exchange) { tokens, error in
+                MainActor.assumeIsolated {
+                    guard error == nil, let rawID = tokens?.idToken else { fail(); return }
+                    Task { @MainActor in
+                        guard let identity = try? await verify(rawID, issuer, clientID) else { fail(); return }
+                        completion(waitingLogin.finish(pending, state: response.state, identity: identity, now: Date()))
+                    }
                 }
-                completion(pending.accept(state: response.state, identity: identity, now: Date()))
             }
         }
     }
 }
+
+@MainActor private let waitingLogin = PendingLogin()
 #endif
