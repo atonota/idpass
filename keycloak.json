@@ -749,6 +749,30 @@
       ]
     },
     {
+      "alias": "idpass twitter first broker login",
+      "description": "X often shares no email. Keycloak asks only for a missing address. trustEmail is false, so the address is verified separately. A same-email account is never linked automatically.",
+      "providerId": "basic-flow",
+      "topLevel": true,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "idp-review-profile",
+          "authenticatorConfig": "idpass review missing profile",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 10,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "idp-create-user-if-unique",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 20,
+          "userSetupAllowed": false
+        }
+      ]
+    },
+    {
       "alias": "idpass browser",
       "description": "Normal kullanıcı varsayılan girişi kullanır. Yönetici her girişte ikinci adımı geçer. İkinci adımda kurtarma kodu da kabul edilir.",
       "providerId": "basic-flow",
@@ -946,6 +970,12 @@
   ],
   "authenticatorConfig": [
     {
+      "alias": "idpass review missing profile",
+      "config": {
+        "update.profile.on.first.login": "missing"
+      }
+    },
+    {
       "alias": "idpass admin role",
       "config": {
         "condUserRole": "idpass-admin",
@@ -1113,7 +1143,7 @@
       "storeToken": false,
       "linkOnly": false,
       "hideOnLogin": false,
-      "firstBrokerLoginFlowAlias": "idpass first broker login",
+      "firstBrokerLoginFlowAlias": "idpass twitter first broker login",
       "config": {
         "clientId": "${IDPASS_TWITTER_CLIENT_ID}",
         "clientSecret": "${vault.idpass_twitter_client_secret}",
