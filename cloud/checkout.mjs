@@ -225,6 +225,8 @@ class StripeCheckout {
       'line_items[0][price_data][currency]': currency.toLowerCase(),
       'line_items[0][price_data][unit_amount]': String(amount),
       'line_items[0][price_data][product_data][name]': `idpass ${segment(plan, BAD_OFFER)}`,
+      // The offer is in one currency. Stripe's adaptive pricing would charge another one.
+      'adaptive_pricing[enabled]': 'false',
     })
     if (expiresAt !== undefined) {
       if (!Number.isSafeInteger(expiresAt) || expiresAt <= 0) throw new Error(BAD_OFFER)

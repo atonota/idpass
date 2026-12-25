@@ -70,6 +70,8 @@ test('ID-P350 bridge A: Python and Node send Stripe the same Checkout request', 
   assert.deepEqual(Object.fromEntries(fromNode.request.form)['line_items[0][price_data][unit_amount]'], '7200')
   // The payment page closes with the quote.
   assert.equal(Object.fromEntries(fromNode.request.form).expires_at, '1798003600')
+  // Both keep the approved currency. Stripe's adaptive pricing would show another currency.
+  assert.equal(Object.fromEntries(fromNode.request.form)['adaptive_pricing[enabled]'], 'false')
   assert.deepEqual(fromPython.session, fromNode.session)
 })
 

@@ -51,4 +51,5 @@ En yalın ve en güvenli yol şudur: Aynı kurallar panelin içinde Python ile u
 - Hiçbir faturaya uymayan ödeme bildirimi hata kaydına yazılır. Örneğin tutarı tutmayan bildirim böyledir. İade ya da elle eşleştirme bu kayıttan yapılır.
 - Aynı ayı ikinci kez ödeyen bildirim yeni hak açmaz. Bu bildirim de hata kaydına yazılır.
 - Webhook ucu her adresten dakikada en çok 300 istek kabul eder.
+- Stripe'ın otomatik para birimi çevirmesi kapalıdır. Müşteri onaylı fiyatı ABD doları olarak öder. Deneme hesabında bu çevirme açıktı ve sayfa Türk lirası gösterdi.
 - Kart bilgisi panele hiç gelmez. Kartı Stripe'ın kendi sayfası alır.

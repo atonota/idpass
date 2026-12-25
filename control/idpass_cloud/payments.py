@@ -162,6 +162,8 @@ class StripeTestCheckout:
             ("line_items[0][price_data][currency]", currency.lower()),
             ("line_items[0][price_data][unit_amount]", str(amount)),
             ("line_items[0][price_data][product_data][name]", f"idpass {_segment(plan, 'Teklif doğrulanamadı')}"),
+            # The approved price is in USD. Stripe's adaptive pricing would charge another currency.
+            ("adaptive_pricing[enabled]", "false"),
         ]
         if expires_at is not None:
             if isinstance(expires_at, bool) or not isinstance(expires_at, int) or expires_at <= 0:

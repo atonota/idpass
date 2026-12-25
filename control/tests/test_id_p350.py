@@ -254,6 +254,8 @@ class StripeTestCheckoutTest(unittest.TestCase):
             "line_items[0][quantity]": "1", "line_items[0][price_data][currency]": "usd",
             "line_items[0][price_data][unit_amount]": "7200",
             "line_items[0][price_data][product_data][name]": "idpass monthly",
+            # The customer pays the approved USD price. Stripe must not convert it to another currency.
+            "adaptive_pricing[enabled]": "false",
         })
 
     def test_live_or_foreign_session_is_refused(self):
