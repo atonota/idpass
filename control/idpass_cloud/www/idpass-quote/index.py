@@ -4,7 +4,10 @@ The page never computes or stores a price. It reads the latest signed quote thro
 plan.monthly_quote(), which checks the session, the billing permission, the signature and the
 total. Only the three signed lines are shown. An unsigned extra item never reaches the page.
 
-This page only reads. It never confirms a quote and never starts a payment.
+ID-P350: the page also offers the next step of the paid path to the organization owner. First the
+owner approves the quote (overage_consent.accept). Then the owner opens the Stripe test payment
+page (payments.start). After Stripe reports the payment, the page shows the paid invoice.
+GET never writes. Both buttons post to endpoints that check everything again on the server.
 """
 
 from __future__ import annotations
@@ -17,9 +20,9 @@ except ImportError:  # pragma: no cover - depends on the environment
     _frappe = None
 
 try:  # Frappe site: the app package is importable as idpass_cloud.
-    from idpass_cloud import plan as _plan
+    from idpass_cloud import overage_consent as _consent, payments as _payments, plan as _plan
 except ImportError:  # Repository tests import the app from the repository root.
-    from control.idpass_cloud import plan as _plan
+    from control.idpass_cloud import overage_consent as _consent, payments as _payments, plan as _plan
 
 no_cache = 1
 
@@ -40,6 +43,36 @@ def quote_page(body: object, *, session, access, store, verifier, clock=lambda: 
     if quote.get("expires_at"):
         quote = {**quote, "expires_text": _turkish_moment(quote["expires_at"])}
     return quote
+
+
+NOTICES = frozenset({"done", "cancelled"})
+BUTTONS = frozenset({"approve", "pay", "waiting"})
+
+
+def payment_panel(f, quote: dict, notice=None) -> dict:
+    """The paid path step for the session user. Any doubt shows no button."""
+    notice = notice if notice in NOTICES else None
+    try:
+        organization = quote["organization"]
+        user = _plan.FrappeSessionUser(f).current_user()
+        owner = _consent.FrappeOwnerAccess(f).is_owner(user, organization) is True
+        invoice = approval = None
+        if quote.get("quote_id"):
+            invoice = _payments.FrappeInvoices(f).read(_payments.invoice_name(organization, quote["quote_id"]))
+            if owner:
+                approval = _payments.FrappeConsents(f).read(organization, quote["quote_id"])
+        state = _payments.payment_state(quote, user=user, is_owner=owner, consent=approval, invoice=invoice,
+                                        now=datetime.now(UTC))
+        if state["status"] == "paid":
+            state["period_text"] = _turkish_moment(state["period_end"])
+        if state["status"] in BUTTONS:
+            token = f.sessions.get_csrf_token()
+            if not isinstance(token, str) or not token.strip():
+                return {"status": "unavailable", "notice": notice}
+            state["csrf"] = token
+    except (_plan.PlanError, _consent.ConsentError, _payments.PaymentError, *_payments.BACKEND_ERRORS):
+        return {"status": "unavailable", "notice": notice}
+    return {**state, "notice": notice}
 
 
 def get_context(context):
@@ -65,4 +98,5 @@ def get_context(context):
         f.throw(str(error), f.ValidationError)
     except ValueError:
         f.throw("Teklif doğrulanamadı", f.ValidationError)
+    context.payment = payment_panel(f, context.quote, (getattr(f, "form_dict", None) or {}).get("payment"))
     return context

@@ -4,7 +4,16 @@
  "name": "Idpass Addon Subscription",
  "engine": "InnoDB",
  "autoname": "hash",
- "field_order": ["organization", "addon", "monthly", "period_end", "cancel_at", "cancelled_by"],
+ "field_order": [
+  "organization",
+  "addon",
+  "monthly",
+  "period_end",
+  "cancel_at",
+  "cancelled_by",
+  "invoice",
+  "entitlement_key"
+ ],
  "fields": [
   {
    "fieldname": "organization",
@@ -44,6 +53,23 @@
    "fieldtype": "Link",
    "options": "User",
    "read_only": 1
+  },
+  {
+   "fieldname": "invoice",
+   "label": "Invoice",
+   "fieldtype": "Link",
+   "options": "Idpass Invoice",
+   "read_only": 1,
+   "description": "Paid invoice that opened this add-on. Empty for an add-on entered by an operator."
+  },
+  {
+   "fieldname": "entitlement_key",
+   "label": "Entitlement Key",
+   "fieldtype": "Data",
+   "length": 140,
+   "unique": 1,
+   "read_only": 1,
+   "description": "Invoice and add-on. One paid invoice opens each add-on once."
   }
  ],
  "permissions": [

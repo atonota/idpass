@@ -1,0 +1,39 @@
+.idpass-quote {
+  --quote-body: max(16px, 1rem);
+  --quote-touch: 2.875em;
+  --quote-gap: 1em;
+  --quote-section: 2em;
+  --quote-cta: #174d61;
+  --quote-hover: #103849;
+  --quote-on-cta: #fff;
+  --quote-radius: .5em;
+  --quote-focus: inset 0 -4px 0 var(--quote-on-cta);
+  --quote-motion: 140ms cubic-bezier(.65, 0, .35, 1);
+  font: var(--quote-body)/1.5 Outfit, sans-serif;
+  overflow-wrap: break-word;
+}
+.idpass-quote .iq-pay { margin-top: var(--quote-section); }
+.idpass-quote button {
+  border: 0;
+  color: var(--quote-on-cta);
+  background: var(--quote-cta);
+  font: inherit;
+  max-width: 100%;
+  min-height: var(--quote-touch);
+  padding: var(--quote-radius) var(--quote-gap);
+  border-radius: var(--quote-radius);
+  transition: background-color var(--quote-motion);
+}
+.idpass-quote button:is(:hover, :active) { background: var(--quote-hover); }
+.idpass-quote button:disabled { opacity: .7; }
+.idpass-quote[data-keyboard] button:focus { outline: none; }
+.idpass-quote[data-keyboard="on"] button:focus-visible { box-shadow: var(--quote-focus); }
+@media (forced-colors: active) {
+  .idpass-quote[data-keyboard="on"] button:focus-visible {
+    box-shadow: none;
+    outline: 2px solid CanvasText;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .idpass-quote button { transition: none; }
+}
