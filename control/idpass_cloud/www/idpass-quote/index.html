@@ -21,9 +21,53 @@
 
   <p>{{ _("Tutarlara vergi dahil değildir.") }}</p>
   <p>{{ _("Teklif şu zamana kadar geçerlidir:") }} {{ quote.expires_text }}</p>
-  <p>{{ _("Bu sayfa ödeme başlatmaz.") }}</p>
   {% else %}
   <p>{{ quote.message }}</p>
+  {% endif %}
+
+  {% if payment and payment.status != "unavailable" or payment and payment.notice %}
+  <section class="iq-pay" aria-labelledby="iq-pay-title">
+    <h2 id="iq-pay-title">{{ _("Ödeme") }}</h2>
+
+    {% if payment.status == "paid" %}
+    <p role="status">{{ _("Ödeme alındı.") }}</p>
+    <dl>
+      <dt>{{ _("Ödenen tutar") }}</dt>
+      <dd>{{ payment.total | e }} {{ payment.currency | e }}</dd>
+      <dt>{{ _("Ödenen dönemin sonu") }}</dt>
+      <dd>{{ payment.period_text | e }}</dd>
+    </dl>
+    {% else %}
+      {% if payment.notice == "cancelled" %}
+      <p role="status">{{ _("Ödeme yapılmadı. İsterseniz yeniden deneyin.") }}</p>
+      {% elif payment.notice == "done" %}
+      <p role="status">{{ _("Ödeme onayı bekleniyor. Stripe ödemeyi bildirince bu sayfa güncellenir.") }}</p>
+      {% endif %}
+
+      {% if payment.status == "approve" %}
+      <p>{{ _("Ödeme için önce teklifi onaylayın. Siz onay vermeden ödeme başlamaz.") }}</p>
+      <form method="post" action="/api/method/idpass_cloud.overage_consent.accept" data-step="approve">
+        <input type="hidden" name="csrf_token" value="{{ payment.csrf | e }}">
+        <input type="hidden" name="organization" value="{{ quote.organization | e }}">
+        <input type="hidden" name="quote_id" value="{{ quote.quote_id | e }}">
+        <input type="hidden" name="total" value="{{ quote.total | e }}">
+        <button type="submit">{{ _("Teklifi onayla") }}</button>
+      </form>
+      {% elif payment.status == "pay" or payment.status == "waiting" %}
+      <p>{{ _("Teklifi onayladınız.") }}</p>
+      <p>{{ _("Kart bilgisini Stripe'ın güvenli ödeme sayfası alır.") }}</p>
+      <form method="post" action="/api/method/idpass_cloud.payments.start" data-step="pay">
+        <input type="hidden" name="csrf_token" value="{{ payment.csrf | e }}">
+        <input type="hidden" name="organization" value="{{ quote.organization | e }}">
+        <input type="hidden" name="quote_id" value="{{ quote.quote_id | e }}">
+        <button type="submit">{% if payment.status == "waiting" %}{{ _("Ödemeye devam et") }}{% else %}{{ _("Ödemeye geç") }}{% endif %}</button>
+      </form>
+      {% elif payment.status == "owner-only" %}
+      <p>{{ _("Yalnız kurum sahibi ödeme yapabilir.") }}</p>
+      {% endif %}
+      <p class="iq-alert" role="alert" hidden>{{ _("İşlem tamamlanamadı. Sayfayı yenileyin.") }}</p>
+    {% endif %}
+  </section>
   {% endif %}
 </main>
 {% endblock %}

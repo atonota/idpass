@@ -1,0 +1,167 @@
+{
+ "doctype": "DocType",
+ "module": "Idpass Cloud",
+ "name": "Idpass Invoice",
+ "engine": "InnoDB",
+ "autoname": "prompt",
+ "description": "One invoice per approved quote. Only the payment module writes it.",
+ "field_order": [
+  "organization",
+  "quote_id",
+  "currency",
+  "usage_cents",
+  "branding_cents",
+  "connection_cents",
+  "total_cents",
+  "status",
+  "checkout_session",
+  "checkout_url",
+  "checkout_expires_at",
+  "payment_key",
+  "paid_at",
+  "period_end",
+  "opened_by"
+ ],
+ "fields": [
+  {
+   "fieldname": "organization",
+   "label": "Organization",
+   "fieldtype": "Link",
+   "options": "Idpass Organization",
+   "reqd": 1,
+   "read_only": 1,
+   "description": "Organization that pays.",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "quote_id",
+   "label": "Quote",
+   "fieldtype": "Data",
+   "length": 140,
+   "reqd": 1,
+   "read_only": 1,
+   "description": "Signed quote that the owner approved."
+  },
+  {
+   "fieldname": "currency",
+   "label": "Currency",
+   "fieldtype": "Data",
+   "length": 3,
+   "reqd": 1,
+   "read_only": 1,
+   "description": "Currency of every amount."
+  },
+  {
+   "fieldname": "usage_cents",
+   "label": "Usage Cents",
+   "fieldtype": "Long Int",
+   "reqd": 1,
+   "non_negative": 1,
+   "read_only": 1,
+   "description": "Account usage line in cents."
+  },
+  {
+   "fieldname": "branding_cents",
+   "label": "Branding Cents",
+   "fieldtype": "Long Int",
+   "reqd": 1,
+   "non_negative": 1,
+   "read_only": 1,
+   "description": "Brand screen line in cents."
+  },
+  {
+   "fieldname": "connection_cents",
+   "label": "Connection Cents",
+   "fieldtype": "Long Int",
+   "reqd": 1,
+   "non_negative": 1,
+   "read_only": 1,
+   "description": "Enterprise connection line in cents."
+  },
+  {
+   "fieldname": "total_cents",
+   "label": "Total Cents",
+   "fieldtype": "Long Int",
+   "reqd": 1,
+   "non_negative": 1,
+   "read_only": 1,
+   "description": "Total of the three lines in cents.",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "status",
+   "label": "Status",
+   "fieldtype": "Select",
+   "options": "Open\nPaid",
+   "reqd": 1,
+   "default": "Open",
+   "read_only": 1,
+   "description": "Open until Stripe reports the payment, then Paid.",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "checkout_session",
+   "label": "Checkout Session",
+   "fieldtype": "Data",
+   "length": 255,
+   "unique": 1,
+   "read_only": 1,
+   "description": "Stripe Checkout session of this invoice."
+  },
+  {
+   "fieldname": "checkout_url",
+   "label": "Checkout Address",
+   "fieldtype": "Small Text",
+   "read_only": 1,
+   "description": "Stripe payment page address."
+  },
+  {
+   "fieldname": "checkout_expires_at",
+   "label": "Checkout Expires At",
+   "fieldtype": "Data",
+   "length": 32,
+   "read_only": 1,
+   "description": "Moment the payment page closes, in UTC."
+  },
+  {
+   "fieldname": "payment_key",
+   "label": "Payment Key",
+   "fieldtype": "Data",
+   "length": 255,
+   "unique": 1,
+   "read_only": 1,
+   "description": "Stripe session that paid the invoice. One payment pays one invoice."
+  },
+  {
+   "fieldname": "paid_at",
+   "label": "Paid At",
+   "fieldtype": "Data",
+   "length": 32,
+   "read_only": 1,
+   "description": "Server time of the payment notice, in UTC."
+  },
+  {
+   "fieldname": "period_end",
+   "label": "Period End",
+   "fieldtype": "Data",
+   "length": 32,
+   "read_only": 1,
+   "description": "End of the paid month, in UTC."
+  },
+  {
+   "fieldname": "opened_by",
+   "label": "Opened By",
+   "fieldtype": "Link",
+   "options": "User",
+   "reqd": 1,
+   "read_only": 1,
+   "description": "Owner who started the payment."
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1
+  }
+ ]
+}
