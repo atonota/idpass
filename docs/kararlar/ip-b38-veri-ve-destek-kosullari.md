@@ -70,7 +70,7 @@ Sitedeki alt veri işleyen listesi örnek içerikti. Listedeki şirket adları u
 
 Resend ve Cloudflare kişisel veriye dokunur. Örneğin Resend alıcının e-posta adresini görür. Bu iki şirketle veri işleme sözleşmesi gerekir.
 
-Karar şudur. Gerçek liste bu tablodaki gibidir. Site aynı listeyi gösterir. Site yalnız barındırma şirketinin adını yazmaz. Sitenin beyaz etiket kuralı bu adı yasaklar. Site bu satırda "Almanya'daki veri merkezi işletmecisi (AB)" yazar. Her şirketin hazır veri işleme sözleşmesi kullanılır. Sözleşmenin kabul kaydı bu depoda yoktur. Bu yüzden site sözleşmenin imzalandığını yazmaz.
+Karar şudur. Gerçek liste bu tablodaki gibidir. Site aynı listeyi gösterir. Site yalnız barındırma şirketinin adını yazmaz. Sitenin bir kuralı altyapı şirketlerinin adını yasaklar. Site bu satırda "Almanya'daki veri merkezi işletmecisi (AB)" yazar. Her şirketin hazır veri işleme sözleşmesi kullanılır. Sözleşmenin kabul kaydı bu depoda yoktur. Bu yüzden site sözleşmenin imzalandığını yazmaz.
 
 ## 5. Destek
 
