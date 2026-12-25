@@ -348,6 +348,7 @@ def set_application_environment(body: object, *, session, access, store) -> dict
         not isinstance(record, Mapping)
         or record.get("client_id") != client_id
         or record.get("organization") != organization
+        or record.get("disabled") not in (0, None)
         or record.get("public_client") not in (True, 1)
         or record.get("environment") not in ENVIRONMENTS
     ):

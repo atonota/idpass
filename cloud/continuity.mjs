@@ -1,6 +1,9 @@
 // Keeps people working while their organization has an unpaid invoice.
 // Billing never decides who is signed in. Keycloak does. An unpaid invoice only
 // warns the admins and stops new paid add-ons.
+import {randomUUID} from 'node:crypto'
+import {readFile, rename, writeFile} from 'node:fs/promises'
+import {resolve} from 'node:path'
 import {SessionVerification} from '../headless.mjs'
 
 const SEGMENT = /^[A-Za-z0-9._~-]+$/
@@ -57,19 +60,93 @@ export function keycloakIntrospection({
   }
 }
 
+// A stored payment result: {state: 'declined' | 'paid', invoice, occurredAt, notified}.
+function paymentRecord(value) {
+  return value && (value.state === 'declined' || value.state === 'paid') && isSegment(value.invoice) &&
+    Number.isSafeInteger(value.occurredAt) && value.occurredAt >= 0 && typeof value.notified === 'boolean'
+    ? {state: value.state, invoice: value.invoice, occurredAt: value.occurredAt, notified: value.notified}
+    : undefined
+}
+
+// Keeps payment results in memory only. They are lost when the process ends.
+function memoryPayments() {
+  const records = new Map()
+  return {get: async organization => records.get(organization), set: async (organization, record) => { records.set(organization, record) }}
+}
+
+// All handles for a file in this process share the same read/modify/write queue.
+// For other stores the store object itself identifies the queue.
+const files = new WeakMap()
+const pending = new Map()
+function update(store, work) {
+  const file = files.get(store)
+  const key = file?.path ?? store
+  const run = () => work(file ?? store)
+  const next = (pending.get(key) ?? Promise.resolve()).then(run, run)
+  pending.set(key, next)
+  const release = () => {
+    if (pending.get(key) === next) pending.delete(key)
+  }
+  next.then(release, release)
+  return next
+}
+
+// Keeps payment results in a JSON file, so a restart does not forget them.
+// One process owns the file. Each write goes to a temporary file first and then replaces the old one.
+// A missing file means no results yet. An unreadable file is an error and is never overwritten.
+export function paymentResultFile(path) {
+  if (typeof path !== 'string' || !path) throw new TypeError('Geçersiz dosya yolu')
+  path = resolve(path)
+  async function load() {
+    let text
+    try {
+      text = await readFile(path, 'utf8')
+    } catch (error) {
+      if (error?.code === 'ENOENT') return {}
+      throw error
+    }
+    const data = JSON.parse(text)
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Geçersiz ödeme kaydı')
+    return data
+  }
+  const file = {
+    path,
+    async get(organization) {
+      const data = await load()
+      return Object.hasOwn(data, organization) ? data[organization] : undefined
+    },
+    async set(organization, record) {
+      const data = {...await load(), [organization]: record}
+      const temporary = path + '.' + randomUUID() + '.tmp'
+      await writeFile(temporary, JSON.stringify(data), {mode: 0o600})
+      await rename(temporary, path)
+    },
+  }
+  const store = {
+    get: file.get,
+    set: (organization, record) => update(store, target => target.set(organization, record)),
+  }
+  files.set(store, file)
+  return store
+}
+
 // session(token)                 resolves to {active, subject}. keycloakIntrospection builds one.
 // billing(organization)          resolves to {overdue, invoice}. invoice names the unpaid invoice.
 // notifyAdmins(organization, n)  shows notice n to the organization's admins.
+// payments                       optional result store {get(organization), set(organization, record)}.
+//                                paymentResultFile builds one. Without it, results live in memory only.
 export class BillingContinuity {
   #session
   #authorize
   #billing
   #notifyAdmins
   #warned = new Set()
-  // organization -> the newest applied payment result: {state, invoice, occurredAt}
-  #payments = new Map()
+  // organization -> the newest applied payment result. See paymentRecord.
+  #payments
 
-  constructor({session, billing, notifyAdmins, authorize} = {}) {
+  constructor({session, billing, notifyAdmins, authorize, payments = memoryPayments()} = {}) {
+    if (typeof payments?.get !== 'function' || typeof payments?.set !== 'function') throw new TypeError('Geçersiz ödeme deposu')
+    this.#payments = payments
     if (typeof session !== 'function') throw new TypeError('Geçersiz oturum denetimi')
     if (typeof billing !== 'function') throw new TypeError('Geçersiz fatura denetimi')
     if (typeof notifyAdmins !== 'function') throw new TypeError('Geçersiz yönetici bildirimi')
@@ -98,8 +175,19 @@ export class BillingContinuity {
 
   // 'overdue', 'paid' or 'unknown'. A billing failure is never a sign-in failure.
   async #invoice(organization) {
-    const payment = this.#payments.get(organization)
-    if (payment?.state === 'declined') return {state: 'overdue', invoice: payment.invoice}
+    let payment
+    try {
+      const stored = await this.#payments.get(organization)
+      payment = paymentRecord(stored)
+      if (stored !== undefined && !payment) return {state: 'unknown'}
+    } catch {
+      return {state: 'unknown'}
+    }
+    if (payment?.state === 'declined') {
+      // The decline notice was sent before a restart. Do not send it again.
+      if (payment.notified) this.#warned.add(this.#warnKey(organization, payment.invoice))
+      return {state: 'overdue', invoice: payment.invoice}
+    }
     try {
       const state = await this.#billing(organization)
       if (state?.overdue === true) return {state: 'overdue', invoice: typeof state.invoice === 'string' ? state.invoice : null}
@@ -168,22 +256,43 @@ export class BillingContinuity {
   // event is {type: 'payment.failed' | 'payment.succeeded', organization, invoice, occurredAt}.
   // occurredAt is the provider's event time in milliseconds. Results are applied in that order.
   // An event that is not newer than the last applied one is stale and changes nothing.
+  // If the store cannot be read or written, nothing changes and the result is {status: 'retry'}.
+  // The provider then sends the event again.
   async paymentResult(event) {
-    const state = PAYMENT_STATES[event?.type]
-    if (!state || !isSegment(event.organization) || !isSegment(event.invoice) ||
+    const type = event?.type
+    if (typeof type !== 'string' || !Object.hasOwn(PAYMENT_STATES, type) ||
+        !isSegment(event.organization) || !isSegment(event.invoice) ||
         !Number.isSafeInteger(event.occurredAt) || event.occurredAt < 0) {
       return {status: 'rejected', reason: 'bad-event'}
     }
+    const state = PAYMENT_STATES[type]
     const {organization, invoice, occurredAt} = event
-    const last = this.#payments.get(organization)
-    if (last && occurredAt <= last.occurredAt) return {status: 'stale'}
-    // Recorded before any wait, so a late event that arrives meanwhile sees it.
-    this.#payments.set(organization, {state, invoice, occurredAt})
+    const record = {state, invoice, occurredAt, notified: false}
+    try {
+      const refusal = await update(this.#payments, async store => {
+        const stored = await store.get(organization)
+        const last = paymentRecord(stored)
+        if (stored !== undefined && !last) return {status: 'retry', reason: 'store-unavailable'}
+        if (last && occurredAt <= last.occurredAt) return {status: 'stale'}
+        await store.set(organization, record)
+      })
+      if (refusal) return refusal
+    } catch {
+      return {status: 'retry', reason: 'store-unavailable'}
+    }
+    // A slow notification must not delay another payment. Recheck before marking it sent.
     const key = this.#warnKey(organization, invoice)
     if (state === 'paid') this.#warned.delete(key)
     try {
       await this.#notifyAdmins(organization, {kind: state === 'paid' ? 'payment-recovered' : 'payment-declined', invoice})
-      if (state === 'declined') this.#warned.add(key)
+      if (state === 'declined') {
+        await update(this.#payments, async store => {
+          const current = paymentRecord(await store.get(organization))
+          if (current?.occurredAt !== occurredAt || current.invoice !== invoice || current.state !== state) return
+          this.#warned.add(key)
+          await store.set(organization, {...current, notified: true})
+        })
+      }
     } catch {
       // A failed decline notice is sent again as an overdue notice on the next access.
     }
