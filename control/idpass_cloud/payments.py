@@ -28,7 +28,7 @@ import re
 import urllib.parse
 import urllib.request
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 try:  # Frappe is only present on a real site. The core logic runs without it.
     import frappe as _frappe
@@ -57,6 +57,10 @@ WEBHOOK_SECRET = re.compile(r"^whsec_[A-Za-z0-9_]+$")
 TEST_SESSION = re.compile(r"^cs_test_[A-Za-z0-9_]{1,200}$")
 SEGMENT = re.compile(r"^[A-Za-z0-9._~-]{1,255}$")
 SIGNATURE_TOLERANCE = 300
+# Stripe keeps a Checkout page open for 30 minutes at least and 24 hours at most.
+CHECKOUT_MIN = timedelta(minutes=31)
+CHECKOUT_MAX = timedelta(hours=24)
+LOGGED = frozenset({"unknown-invoice", "session-mismatch", "amount-mismatch", "period-overlap"})
 MAX_BODY_BYTES = 64 * 1024
 INVOICE_FIELDS = ("name", "organization", "quote_id", "currency", "usage_cents", "branding_cents",
                   "connection_cents", "total_cents", "status", "checkout_session", "checkout_url",
@@ -146,9 +150,10 @@ class StripeTestCheckout:
         self._open = opener or urllib.request.build_opener(_NoRedirect).open
         self._timeout = timeout
 
-    def create_session(self, *, order_id: str, plan: str, amount: int, currency: str, idempotency_key: str) -> dict:
+    def create_session(self, *, order_id: str, plan: str, amount: int, currency: str, idempotency_key: str,
+                       expires_at: int | None = None) -> dict:
         bad = CheckoutUnavailable("Ödeme oturumu doğrulanamadı")
-        form = urllib.parse.urlencode([
+        fields = [
             ("mode", "payment"),
             ("client_reference_id", _segment(order_id, "Teklif doğrulanamadı")),
             ("success_url", self._success),
@@ -157,7 +162,12 @@ class StripeTestCheckout:
             ("line_items[0][price_data][currency]", currency.lower()),
             ("line_items[0][price_data][unit_amount]", str(amount)),
             ("line_items[0][price_data][product_data][name]", f"idpass {_segment(plan, 'Teklif doğrulanamadı')}"),
-        ]).encode("ascii")
+        ]
+        if expires_at is not None:
+            if isinstance(expires_at, bool) or not isinstance(expires_at, int) or expires_at <= 0:
+                raise CheckoutUnavailable("Teklif doğrulanamadı")
+            fields.append(("expires_at", str(expires_at)))
+        form = urllib.parse.urlencode(fields).encode("ascii")
         request = urllib.request.Request(
             "https://api.stripe.com/v1/checkout/sessions", data=form, method="POST",
             headers={"Authorization": f"Bearer {self._key}", "Content-Type": "application/x-www-form-urlencoded",
@@ -263,6 +273,11 @@ def start_checkout(body: object, *, session, access, quotes, verifier, consents,
         raise InvalidRequest("Teklif numarası geçersiz")
 
     user, organization = _organization(body, session, access)
+    try:
+        # Two clicks of one organization, even on two quotes, run one after the other from here.
+        invoices.lock_organization(organization)
+    except BACKEND_ERRORS:
+        raise CheckoutUnavailable("Kurum kaydı okunamadı") from None
     now = clock()
     if not isinstance(now, datetime) or now.tzinfo is None:
         raise CheckoutUnavailable("Ödeme başlatılamadı")
@@ -298,11 +313,25 @@ def start_checkout(body: object, *, session, access, quotes, verifier, consents,
     if quote["total"] <= 0:
         raise CheckoutUnavailable("Ödenecek tutar yok.")
     try:
+        others = [_clean_invoice(row) for row in invoices.for_organization(organization) if row.get("name") != name]
         busy = entitlements.active_period(organization, now) is True
+        cancelled = set(entitlements.cancelled_addons(organization))
     except BACKEND_ERRORS:
         raise CheckoutUnavailable("Abonelik kaydı okunamadı") from None
-    if busy and invoice_found is None:
+    paid_period = any(row["status"] == PAID and row["period_end"] and datetime.fromisoformat(row["period_end"]) > now
+                      for row in others)
+    if paid_period or (busy and invoice_found is None):
         raise CheckoutUnavailable("Bu dönemin ödemesi alındı. Yeni ödeme dönem bitince başlar.")
+    if any(row["status"] == OPEN and row["checkout_expires_at"] and datetime.fromisoformat(row["checkout_expires_at"]) > now
+           for row in others):
+        raise CheckoutUnavailable("Başka bir teklifin ödeme sayfası açık. Önce o ödemeyi tamamlayın.")
+    # The pricing service must leave out an add-on the owner cancelled. A quote that keeps it is not paid.
+    if any(addon in cancelled for addon, _ in addon_lines({field: quote["lines"][kind] for kind, field in
+                                                           (("branding", "branding_cents"), ("connections", "connection_cents"))})):
+        raise CheckoutUnavailable("Teklif iptal ettiğiniz bir ek hizmeti içeriyor. Güncel teklif isteyin.")
+    closes = min(quote["expires_at"], now + CHECKOUT_MAX)
+    if closes - now < CHECKOUT_MIN:
+        raise CheckoutUnavailable("Teklifin süresi bitmek üzere. Güncel teklif isteyin.")
 
     row = {
         "name": name, "organization": organization, "quote_id": quote_id, "currency": _plan.CURRENCY,
@@ -333,7 +362,8 @@ def start_checkout(body: object, *, session, access, quotes, verifier, consents,
         return {"status": "existing", "url": url, **answer}
 
     made = provider.create_session(order_id=name, plan=PLAN, amount=invoice["total_cents"],
-                                   currency=invoice["currency"], idempotency_key=f"idpass-checkout-{name}")
+                                   currency=invoice["currency"], idempotency_key=f"idpass-checkout-{name}",
+                                   expires_at=int(closes.timestamp()))
     try:
         saved = invoices.save_session(name, made["id"], made["url"], made["expires_at"])
     except BACKEND_ERRORS:
@@ -351,7 +381,7 @@ def verify_stripe_signature(raw: bytes, header: str, secret: str, now_seconds: i
     stamp, signatures = None, []
     for item in header.split(","):
         key, _, value = item.strip().partition("=")
-        if key == "t" and value.isdigit():
+        if key == "t" and re.fullmatch(r"[0-9]{1,12}", value):
             stamp = int(value)
         elif key == "v1" and re.fullmatch(r"[0-9a-f]{64}", value):
             signatures.append(value)
@@ -366,14 +396,23 @@ def _result(status: str, reason: str | None = None) -> dict:
 
 
 def apply_stripe_event(raw: bytes, signature: str, *, secret: str, invoices, entitlements,
-                       clock=lambda: datetime.now(UTC)) -> dict:
+                       clock=lambda: datetime.now(UTC), log=None) -> dict:
     """Keep one Stripe payment result as one paid invoice and one add-on right.
 
-    invoices.read(name) -> row | None
+    invoices.read(name, for_update=True) -> row | None   holds the invoice row until the request ends
     invoices.mark_paid(name, payment_key, paid_at, period_end) -> bool   one atomic step on an open invoice
-    invoices.commit()                                                    keeps the payment before the right
-    entitlements.ensure(invoice) -> list                                 opens each paid add-on once
+    invoices.for_organization(organization) -> [row]
+    entitlements.ensure(invoice) -> list                 opens each paid add-on once
+    log(reason, details)                                 keeps a paid session that matched no invoice
+
+    The payment mark and the rights share one transaction. If a right fails, the caller answers 503,
+    Frappe rolls both back and Stripe sends the notice again.
     """
+    def kept(reason, details):
+        if log is not None:
+            log(reason, details)
+        return _result("kept", reason)
+
     if not isinstance(raw, bytes) or not raw or len(raw) > MAX_BODY_BYTES:
         return _result("rejected", "bad-request")
     now = clock()
@@ -387,15 +426,17 @@ def apply_stripe_event(raw: bytes, signature: str, *, secret: str, invoices, ent
         return _result("rejected", "bad-event")
     if not isinstance(event, Mapping) or not isinstance(event.get("type"), str):
         return _result("rejected", "bad-event")
-    data = event.get("data")
-    session = data.get("object") if isinstance(data, Mapping) else None
     # Live events need a separate approval. They never reach an invoice here.
-    if event.get("livemode") is not False or (isinstance(session, Mapping) and session.get("livemode") is not False):
+    if event.get("livemode") is not False:
         return _result("rejected", "live-event")
     if event["type"] not in PAID_EVENTS:
         return _result("ignored")
+    data = event.get("data")
+    session = data.get("object") if isinstance(data, Mapping) else None
     if not isinstance(session, Mapping):
         return _result("rejected", "bad-event")
+    if session.get("livemode") is not False:
+        return _result("rejected", "live-event")
     if session.get("payment_status") != "paid":
         return _result("ignored")
     name, session_id = session.get("client_reference_id"), session.get("id")
@@ -405,41 +446,49 @@ def apply_stripe_event(raw: bytes, signature: str, *, secret: str, invoices, ent
             or not isinstance(currency, str):
         return _result("rejected", "bad-event")
 
-    found = invoices.read(name)
+    details = {"event": event.get("id"), "session": session_id, "invoice": name, "amount": amount}
+    # A locked read waits for another copy of this notice, then sees what that copy wrote.
+    found = invoices.read(name, for_update=True)
     if found is None:
-        return _result("kept", "unknown-invoice")
+        return kept("unknown-invoice", details)
     invoice = _clean_invoice(found)
     if invoice["checkout_session"] != session_id:
-        return _result("kept", "session-mismatch")
+        return kept("session-mismatch", details)
     if invoice["total_cents"] != amount or invoice["currency"] != currency.upper():
-        return _result("kept", "amount-mismatch")
+        return kept("amount-mismatch", details)
 
     changed = False
     if invoice["status"] == OPEN:
         changed = invoices.mark_paid(name, session_id, _moment_text(now), _moment_text(add_month(now))) is True
-        if changed:
-            # The payment is kept even if opening the right fails below. A retry only opens the right.
-            invoices.commit()
-    saved = _clean_invoice(invoices.read(name))
+    saved = _clean_invoice(invoices.read(name, for_update=True))
     if saved["status"] != PAID or saved["payment_key"] != session_id:
         return _result("kept", "not-open")
+    paid_at = datetime.fromisoformat(saved["paid_at"])
+    overlap = [row["name"] for row in map(_clean_invoice, invoices.for_organization(saved["organization"]))
+               if row["name"] != name and row["status"] == PAID and row["paid_at"] and row["period_end"]
+               and datetime.fromisoformat(row["paid_at"]) <= paid_at < datetime.fromisoformat(row["period_end"])]
+    if overlap:
+        # Money was taken for a month that another invoice already paid. The payment is kept for a refund.
+        if log is not None:
+            log("period-overlap", {**details, "paid_by": overlap})
+        return _result("paid", "period-overlap")
     entitlements.ensure(saved)
     return _result("paid" if changed else "duplicate")
 
 
 def handle_webhook(raw: bytes, signature: str, *, secret: str, invoices, entitlements,
-                   clock=lambda: datetime.now(UTC)) -> tuple[int, dict]:
+                   clock=lambda: datetime.now(UTC), log=None) -> tuple[int, dict]:
     """HTTP answer for Stripe: 400 for an untrusted call, 503 to ask for a retry, otherwise 200."""
     try:
         result = apply_stripe_event(raw, signature, secret=secret, invoices=invoices, entitlements=entitlements,
-                                    clock=clock)
+                                    clock=clock, log=log)
     except (PaymentError, *BACKEND_ERRORS):
         return 503, _result("retry")
     return (400 if result["status"] == "rejected" else 200), result
 
 
-def payment_state(quote: Mapping, *, user: str, is_owner: bool, consent, invoice) -> dict:
-    """What the quote page offers: approve, pay, paid or owner-only."""
+def payment_state(quote: Mapping, *, user: str, is_owner: bool, consent, invoice, now: datetime) -> dict:
+    """What the quote page offers: approve, pay, waiting, expired, paid or owner-only."""
     if invoice is not None:
         row = _clean_invoice(invoice)
         if row["status"] == PAID:
@@ -453,6 +502,9 @@ def payment_state(quote: Mapping, *, user: str, is_owner: bool, consent, invoice
             or _plan.money(consent.get("total_cents", -1)) != quote.get("total"):
         return {"status": "approve"}
     if invoice is not None and _clean_invoice(invoice)["checkout_session"] is not None:
+        closes = invoice.get("checkout_expires_at")
+        if not isinstance(closes, str) or datetime.fromisoformat(closes) <= now:
+            return {"status": "expired"}
         return {"status": "waiting"}
     return {"status": "pay"}
 
@@ -486,6 +538,15 @@ class FrappeInvoices:
                                         for_update=for_update)
         return dict(row) if row else None
 
+    def lock_organization(self, organization: str) -> None:
+        if not self._frappe.db.get_value(_plan.ORGANIZATION_DOCTYPE, organization, "name", for_update=True):
+            raise LookupError("organization")
+
+    def for_organization(self, organization: str) -> list:
+        rows = self._frappe.get_all(INVOICE_DOCTYPE, filters={"organization": organization},
+                                    fields=list(INVOICE_FIELDS), limit_page_length=0)
+        return [dict(row) for row in rows]
+
     def open_once(self, row: dict) -> dict:
         f = self._frappe
         values = {key: value for key, value in row.items() if key != "name" and value is not None}
@@ -516,8 +577,6 @@ class FrappeInvoices:
         })
         return True
 
-    def commit(self) -> None:
-        self._frappe.db.commit()
 
 
 class FrappeEntitlements:
@@ -533,8 +592,20 @@ class FrappeEntitlements:
         rows = self._frappe.get_all(ADDON_DOCTYPE, filters={"organization": organization}, fields=["period_end"])
         return any(datetime.fromisoformat(row.period_end) > now for row in rows)
 
+    def cancelled_addons(self, organization: str) -> set:
+        """Add-ons whose latest row carries a cancellation."""
+        rows = self._frappe.get_all(ADDON_DOCTYPE, filters={"organization": organization},
+                                    fields=["addon", "period_end", "cancel_at"])
+        latest = {}
+        for row in rows:
+            if row.addon not in latest or datetime.fromisoformat(row.period_end) > datetime.fromisoformat(latest[row.addon].period_end):
+                latest[row.addon] = row
+        return {addon for addon, row in latest.items() if row.cancel_at}
+
     def ensure(self, invoice: Mapping) -> list:
         f = self._frappe
+        # Frappe raises UniqueValidationError for a unique field and DuplicateEntryError for the name.
+        duplicate = (f.DuplicateEntryError, getattr(f, "UniqueValidationError", f.DuplicateEntryError))
         created = []
         for addon, monthly in addon_lines(invoice):
             key = f"{invoice['name']}-{addon}"
@@ -545,7 +616,7 @@ class FrappeEntitlements:
                              "entitlement_key": key})
             try:
                 doc.insert(ignore_permissions=True)
-            except f.DuplicateEntryError:
+            except duplicate:
                 continue
             created.append(key)
         return created
@@ -565,10 +636,14 @@ def provider_from_frappe(frappe_module=None) -> StripeTestCheckout:
                               success_url=f"{base}?payment=done", cancel_url=f"{base}?payment=cancelled")
 
 
-def _post(fn=None, *, allow_guest=False):
+def _post(fn=None, *, allow_guest=False, per_minute=None):
     def wrap(fn):
         if _frappe is None:
             return fn
+        if per_minute is not None:
+            from frappe.rate_limiter import rate_limit
+
+            fn = rate_limit(limit=per_minute, seconds=60)(fn)
         return _frappe.whitelist(methods=["POST"], allow_guest=allow_guest)(fn)
 
     return wrap(fn) if fn is not None else wrap
@@ -593,7 +668,16 @@ def start(**body):
         f.throw("Ödeme başlatılamadı", f.ValidationError)
 
 
-@_post(allow_guest=True)
+def _log(f):
+    def log(reason, details):
+        # Kept for a refund or a manual match. No card data is in the details.
+        f.log_error(title=f"idpass Stripe {reason}", message=json.dumps(details, sort_keys=True))
+
+    return log
+
+
+# Stripe sends from a few addresses. The limit counts per address and stops a flood of guest calls.
+@_post(allow_guest=True, per_minute=300)
 def stripe_webhook(**_parsed):
     """Frappe endpoint: idpass_cloud.payments.stripe_webhook. Stripe calls it without a session."""
     f = _require_frappe(None)
@@ -605,7 +689,7 @@ def stripe_webhook(**_parsed):
         code, body = 503, _result("retry")
     else:
         code, body = handle_webhook(raw, f.get_request_header("Stripe-Signature") or "", secret=secret,
-                                    invoices=FrappeInvoices(f), entitlements=FrappeEntitlements(f))
+                                    invoices=FrappeInvoices(f), entitlements=FrappeEntitlements(f), log=_log(f))
     if code != 200:
         f.db.rollback()
     f.local.response["http_status_code"] = code

@@ -61,7 +61,8 @@ def payment_panel(f, quote: dict, notice=None) -> dict:
             invoice = _payments.FrappeInvoices(f).read(_payments.invoice_name(organization, quote["quote_id"]))
             if owner:
                 approval = _payments.FrappeConsents(f).read(organization, quote["quote_id"])
-        state = _payments.payment_state(quote, user=user, is_owner=owner, consent=approval, invoice=invoice)
+        state = _payments.payment_state(quote, user=user, is_owner=owner, consent=approval, invoice=invoice,
+                                        now=datetime.now(UTC))
         if state["status"] == "paid":
             state["period_text"] = _turkish_moment(state["period_end"])
         if state["status"] in BUTTONS:

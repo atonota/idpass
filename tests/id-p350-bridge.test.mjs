@@ -10,7 +10,7 @@ import {StripeTestCheckout} from '../cloud/checkout.mjs'
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const PYTHON = process.env.IDPASS_PYTHON || 'python3'
 const KEY = 'sk_test_' + 'P350'.repeat(6)
-const INPUT = {orderId: 'inv-p350', plan: 'monthly', amount: 7200, currency: 'USD', idempotencyKey: 'idpass-checkout-inv-p350'}
+const INPUT = {orderId: 'inv-p350', plan: 'monthly', amount: 7200, currency: 'USD', idempotencyKey: 'idpass-checkout-inv-p350', expiresAt: 1798003600}
 const RETURNS = {successUrl: 'https://site.idpass.test/idpass-quote?payment=done', cancelUrl: 'https://site.idpass.test/idpass-quote?payment=cancelled'}
 const ANSWER = {id: 'cs_test_bridge1', url: 'https://checkout.stripe.com/c/pay/cs_test_bridge1', livemode: false, expires_at: 1798000000}
 
@@ -35,7 +35,8 @@ except TypeError:
     live = "refused"
 adapter = StripeTestCheckout(secret_key=key, success_url=returns["successUrl"], cancel_url=returns["cancelUrl"], opener=opener)
 session = adapter.create_session(order_id=data["orderId"], plan=data["plan"], amount=data["amount"],
-                                 currency=data["currency"], idempotency_key=data["idempotencyKey"])
+                                 currency=data["currency"], idempotency_key=data["idempotencyKey"],
+                                 expires_at=data["expiresAt"])
 print(json.dumps({"live": live, "request": seen, "session": {"id": session["id"], "url": session["url"]}}))
 `
 
@@ -67,6 +68,8 @@ test('ID-P350 bridge A: Python and Node send Stripe the same Checkout request', 
   assert.equal(fromNode.request.url, 'https://api.stripe.com/v1/checkout/sessions')
   assert.equal(fromNode.request.idempotency, INPUT.idempotencyKey)
   assert.deepEqual(Object.fromEntries(fromNode.request.form)['line_items[0][price_data][unit_amount]'], '7200')
+  // The payment page closes with the quote.
+  assert.equal(Object.fromEntries(fromNode.request.form).expires_at, '1798003600')
   assert.deepEqual(fromPython.session, fromNode.session)
 })
 

@@ -94,7 +94,8 @@ class Invoices:
     def __init__(self):
         self.rows = {}
         self.marks = []
-        self.commits = 0
+        self.locks = []
+        self.locked_reads = 0
 
     def open_once(self, row):
         if row["name"] in self.rows:
@@ -102,9 +103,16 @@ class Invoices:
         self.rows[row["name"]] = dict(row)
         return {"created": True, "invoice": dict(row)}
 
-    def read(self, name):
+    def read(self, name, *, for_update=False):
+        self.locked_reads += for_update
         row = self.rows.get(name)
         return dict(row) if row else None
+
+    def lock_organization(self, organization):
+        self.locks.append(organization)
+
+    def for_organization(self, organization):
+        return [dict(row) for row in self.rows.values() if row["organization"] == organization]
 
     def save_session(self, name, session_id, url, expires_at):
         row = self.rows[name]
@@ -121,17 +129,19 @@ class Invoices:
         row.update(status="Paid", payment_key=payment_key, paid_at=paid_at, period_end=period_end)
         return True
 
-    def commit(self):
-        self.commits += 1
 
 
 class Entitlements:
-    def __init__(self, active=False):
+    def __init__(self, active=False, cancelled=()):
         self.active = active
+        self.cancelled = set(cancelled)
         self.rows = {}
 
     def active_period(self, organization, now):
         return self.active
+
+    def cancelled_addons(self, organization):
+        return set(self.cancelled)
 
     def ensure(self, invoice):
         created = []
@@ -205,10 +215,10 @@ def event(invoice, *, kind="checkout.session.completed", livemode=False, amount=
                        "data": {"object": session}}).encode()
 
 
-def deliver(raw, invoices, entitlements, *, header=None, at=NOW):
+def deliver(raw, invoices, entitlements, *, header=None, at=NOW, log=None):
     return payments.apply_stripe_event(raw, header if header is not None else stripe_header(raw, at=at),
                                        secret=HOOK_SECRET, invoices=invoices, entitlements=entitlements,
-                                       clock=lambda: at)
+                                       clock=lambda: at, log=log)
 
 
 def paid_invoice():
@@ -359,7 +369,8 @@ class WebhookTest(unittest.TestCase):
         self.assertEqual((saved["status"], saved["payment_key"]), ("Paid", "cs_test_a1P350"))
         self.assertEqual(saved["paid_at"], NOW.isoformat())
         self.assertEqual(saved["period_end"], datetime(2027, 1, 25, 9, 0, tzinfo=UTC).isoformat())
-        self.assertEqual(invoices.commits, 1)
+        # Both reads of the invoice hold its lock, so two copies of the notice run one after the other.
+        self.assertEqual(invoices.locked_reads, 3 * 2)
         self.assertEqual(sorted(r["addon"] for r in entitlements.rows.values()), ["branding", "connections"])
         self.assertEqual({r["addon"]: r["monthly"] for r in entitlements.rows.values()},
                          {"branding": 1900, "connections": 4900})
@@ -408,14 +419,14 @@ class WebhookTest(unittest.TestCase):
         self.assertEqual(payments.handle_webhook(raw, stripe_header(raw), secret=HOOK_SECRET, invoices=invoices,
                                                  entitlements=Broken(), clock=lambda: NOW),
                          (503, {"status": "retry"}))
-        # The payment was committed before the right failed. Stripe sends the notification again.
-        self.assertEqual((invoices.rows[row["name"]]["status"], invoices.commits), ("Paid", 1))
+        # Frappe rolls the request back on a non-200 answer. Stripe sends the notification again.
+        invoices.rows[row["name"]].update(status="Open", payment_key=None, paid_at=None, period_end=None)
         healed = Entitlements()
         self.assertEqual(payments.handle_webhook(raw, stripe_header(raw), secret=HOOK_SECRET, invoices=invoices,
                                                  entitlements=healed, clock=lambda: NOW),
-                         (200, {"status": "duplicate"}))
+                         (200, {"status": "paid"}))
         self.assertEqual(len(healed.rows), 2)
-        self.assertEqual(invoices.commits, 1)
+        self.assertEqual(invoices.rows[row["name"]]["status"], "Paid")
 
     def test_http_codes(self):
         invoices, entitlements, row = paid_invoice()
@@ -527,7 +538,8 @@ class PanelStateTest(unittest.TestCase):
         quote = quote or plan.monthly_quote({"organization": ORG}, session=Session(user), access=SimpleNamespace(
             member_organizations=lambda u: [ORG], can_view_billing=lambda u, o: True), store=Quotes(signed_quote()),
             verifier=plan.HmacQuoteVerifier(KEY), clock=lambda: NOW)
-        return payments.payment_state(quote, user=user, is_owner=user == OWNER, consent=consent_row, invoice=invoice)
+        return payments.payment_state(quote, user=user, is_owner=user == OWNER, consent=consent_row, invoice=invoice,
+                                      now=NOW)
 
     def test_owner_sees_approve_then_pay_then_paid(self):
         self.assertEqual(self.state()["status"], "approve")
@@ -540,6 +552,100 @@ class PanelStateTest(unittest.TestCase):
 
     def test_member_sees_owner_only(self):
         self.assertEqual(self.state(MEMBER)["status"], "owner-only")
+
+
+class ReviewFindingsTest(unittest.TestCase):
+    """Cases from the independent review of ID-P350."""
+
+    def test_second_quote_cannot_pay_a_period_that_is_paid(self):
+        invoices, entitlements, row = paid_invoice()
+        deliver(event(row), invoices, entitlements)
+        later = signed_quote("TEKLIF-P350-2", branding=0, connections=0, usage=600)
+        stripe = Stripe(session_id="cs_test_b2", url="https://checkout.stripe.com/c/pay/cs_test_b2")
+        # A usage-only quote opens no add-on, so the paid invoice alone must block it.
+        with self.assertRaisesRegex(payments.CheckoutUnavailable, "Bu dönemin ödemesi alındı"):
+            start(quote=later, consents=Consents([consent(later)]), invoices=invoices, stripe=stripe)
+        self.assertEqual(stripe.calls, [])
+        self.assertIn(ORG, invoices.locks)
+        # After the paid month ends, the next quote can be paid.
+        after = NOW + timedelta(days=32)
+        next_quote = signed_quote("TEKLIF-P350-3", usage=600, branding=0, connections=0, expires=after + timedelta(days=1))
+        next_quote["issued_at"] = (after - timedelta(hours=1)).isoformat()
+        next_quote["signature"] = hmac.new(KEY, plan.canonical_quote(next_quote), hashlib.sha256).hexdigest()
+        self.assertEqual(start(quote=next_quote, consents=Consents([consent(next_quote)]), invoices=invoices,
+                               stripe=stripe, at=after)["status"], "created")
+
+    def test_open_page_of_another_quote_blocks_a_second_page(self):
+        invoices = Invoices()
+        start(invoices=invoices)
+        other = signed_quote("TEKLIF-P350-2")
+        stripe = Stripe(session_id="cs_test_b2", url="https://checkout.stripe.com/c/pay/cs_test_b2")
+        with self.assertRaisesRegex(payments.CheckoutUnavailable, "Başka bir teklifin ödeme sayfası açık"):
+            start(quote=other, consents=Consents([consent(other)]), invoices=invoices, stripe=stripe)
+        self.assertEqual(stripe.calls, [])
+
+    def test_payment_page_closes_with_the_quote(self):
+        stripe = Stripe()
+        start(stripe=stripe)
+        form = dict(stripe.calls[0]["form"])
+        # The quote expires one day after NOW. Stripe allows at most 24 hours.
+        self.assertEqual(form["expires_at"], str(int((NOW + timedelta(days=1)).timestamp())))
+        soon = signed_quote(expires=NOW + timedelta(minutes=20))
+        stripe = Stripe()
+        with self.assertRaisesRegex(payments.CheckoutUnavailable, "süresi bitmek üzere"):
+            start(quote=soon, consents=Consents([consent(soon)]), stripe=stripe)
+        self.assertEqual(stripe.calls, [])
+
+    def test_cancelled_add_on_is_not_charged_again(self):
+        stripe = Stripe()
+        with self.assertRaisesRegex(payments.CheckoutUnavailable, "iptal ettiğiniz"):
+            start(entitlements=Entitlements(cancelled={"branding"}), stripe=stripe)
+        self.assertEqual(stripe.calls, [])
+        without = signed_quote(branding=0)
+        self.assertEqual(start(quote=without, consents=Consents([consent(without)]),
+                               entitlements=Entitlements(cancelled={"branding"}))["status"], "created")
+
+    def test_overlapping_paid_invoice_gets_no_second_right_and_is_logged(self):
+        invoices, entitlements, row = paid_invoice()
+        deliver(event(row), invoices, entitlements)
+        # A second invoice that was opened before the guard, for example by an older release.
+        second = dict(row, name="second-invoice", quote_id="TEKLIF-P350-2", checkout_session="cs_test_b2",
+                      status="Open", payment_key=None, paid_at=None, period_end=None)
+        invoices.rows[second["name"]] = second
+        logged = []
+        answer = deliver(event(second, event_id="evt_test_9"), invoices, Entitlements(),
+                         at=NOW + timedelta(hours=1), log=lambda reason, details: logged.append((reason, details)))
+        self.assertEqual(answer, {"status": "paid", "reason": "period-overlap"})
+        self.assertEqual(invoices.rows["second-invoice"]["status"], "Paid")
+        self.assertEqual(logged[0][0], "period-overlap")
+        self.assertEqual(logged[0][1]["session"], "cs_test_b2")
+
+    def test_unmatched_payments_are_logged(self):
+        invoices, entitlements, row = paid_invoice()
+        logged = []
+        deliver(event(row, amount=100), invoices, entitlements, log=lambda reason, details: logged.append(reason))
+        deliver(event({**row, "name": "unknown"}), invoices, entitlements, log=lambda reason, details: logged.append(reason))
+        self.assertEqual(logged, ["amount-mismatch", "unknown-invoice"])
+
+    def test_other_test_events_without_an_object_are_ignored(self):
+        invoices, entitlements, _ = paid_invoice()
+        raw = json.dumps({"id": "evt_test_x", "type": "customer.created", "livemode": False, "data": {}}).encode()
+        self.assertEqual(deliver(raw, invoices, entitlements), {"status": "ignored"})
+
+    def test_odd_digits_in_the_signature_header_are_refused(self):
+        raw = b"{}"
+        self.assertFalse(payments.verify_stripe_signature(raw, "t=\u00b2,v1=" + "0" * 64, HOOK_SECRET, 0))
+
+    def test_expired_payment_page_is_shown_as_expired(self):
+        invoices = Invoices()
+        start(invoices=invoices)
+        (row,) = invoices.rows.values()
+        quote = plan.monthly_quote({"organization": ORG}, session=Session(OWNER), access=SimpleNamespace(
+            member_organizations=lambda u: [ORG], can_view_billing=lambda u, o: True), store=Quotes(signed_quote()),
+            verifier=plan.HmacQuoteVerifier(KEY), clock=lambda: NOW)
+        state = payments.payment_state(quote, user=OWNER, is_owner=True, consent=consent(), invoice=row,
+                                       now=NOW + timedelta(hours=25))
+        self.assertEqual(state["status"], "expired")
 
 
 QUOTE_DIR = pathlib.Path(__file__).resolve().parents[1] / "idpass_cloud/www/idpass-quote"

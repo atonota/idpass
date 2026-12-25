@@ -42,5 +42,13 @@ En yalın ve en güvenli yol şudur: Aynı kurallar panelin içinde Python ile u
 - Ödemeyi yalnız kurum sahibi başlatır. Önce teklifi onaylamış olmalıdır.
 - Bir teklif bir fatura açar. İkinci tıklama aynı ödeme sayfasını verir.
 - Tekrarlanan bildirim ikinci tahsilat yazmaz. Ek hizmet hakkı da bir kez açılır.
-- Kurumun açık bir ödeme dönemi varsa yeni ödeme başlamaz.
+- Kurumun ödenmiş bir ayı sürüyorsa yeni ödeme başlamaz. Bu kural yalnız kullanıcı ücreti olan teklifte de geçerlidir.
+- Başka bir teklifin ödeme sayfası açıksa ikinci sayfa açılmaz.
+- Ödeme sayfası en geç teklifle birlikte kapanır. Stripe sayfayı en çok 24 saat açık tutar.
+- Teklifin kapanmasına 31 dakikadan az kaldıysa ödeme başlamaz. Stripe sayfayı en az 30 dakika açık tutar.
+- Kurum sahibi bir ek hizmeti iptal ettiyse o hizmeti taşıyan teklif ödenmez. Fiyat servisi güncel teklifi iptal edilen hizmet olmadan verir.
+- Ödeme kaydı ve ek hizmet hakkı aynı işlemde yazılır. Hak yazılamazsa ikisi de geri alınır. Stripe bildirimi yeniden gönderir.
+- Hiçbir faturaya uymayan ödeme bildirimi hata kaydına yazılır. Örneğin tutarı tutmayan bildirim böyledir. İade ya da elle eşleştirme bu kayıttan yapılır.
+- Aynı ayı ikinci kez ödeyen bildirim yeni hak açmaz. Bu bildirim de hata kaydına yazılır.
+- Webhook ucu her adresten dakikada en çok 300 istek kabul eder.
 - Kart bilgisi panele hiç gelmez. Kartı Stripe'ın kendi sayfası alır.

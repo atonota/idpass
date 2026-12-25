@@ -62,6 +62,8 @@
         <input type="hidden" name="quote_id" value="{{ quote.quote_id | e }}">
         <button type="submit">{% if payment.status == "waiting" %}{{ _("Ödemeye devam et") }}{% else %}{{ _("Ödemeye geç") }}{% endif %}</button>
       </form>
+      {% elif payment.status == "expired" %}
+      <p>{{ _("Ödeme sayfasının süresi doldu. Güncel teklif isteyin.") }}</p>
       {% elif payment.status == "owner-only" %}
       <p>{{ _("Yalnız kurum sahibi ödeme yapabilir.") }}</p>
       {% endif %}
