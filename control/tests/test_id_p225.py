@@ -6,13 +6,17 @@ Only isolated test data is used. No real Keycloak, account or customer is touche
 import pathlib
 import sys
 import unittest
+from unittest.mock import patch
+from urllib.parse import parse_qs
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 
 from control.idpass_cloud.applications import Conflict, register_application
 from control.idpass_cloud.environments import (
     EnvironmentMismatch,
+    KeycloakRealmDirectory,
     NotFound,
+    Unavailable,
     connection_for,
     hash_key,
     load_realms,
@@ -153,6 +157,32 @@ class IdP225Test(unittest.TestCase):
         self.assertNotIn(REALMS["live"].issuer, self.directory.searched)
         with self.assertRaises(EnvironmentMismatch):
             connect(LIVE_KEY, self.test_app["client_id"], self.store, self.directory)
+
+    def test_directory_asks_for_admin_scope_in_the_selected_realm(self):
+        for stage, key, app in (("test", TEST_KEY, self.test_app), ("live", LIVE_KEY, self.live_app)):
+            with self.subTest(stage=stage):
+                realm = REALMS[stage]
+                directory = KeycloakRealmDirectory({realm.issuer: ("lookup", "trial")})
+                client_id = app["client_id"]
+                replies = [{"access_token": "trial-access"}, [{"clientId": client_id}]]
+                with patch.object(directory, "_json", side_effect=replies) as send:
+                    result = connect(key, client_id, self.store, directory)
+                self.assertEqual(result["environment"], stage)
+                token_request, lookup = (call.args[0] for call in send.call_args_list)
+                self.assertEqual(token_request.full_url, realm.issuer + "/protocol/openid-connect/token")
+                form = parse_qs(token_request.data.decode())
+                self.assertEqual(form.get("scope"), ["kc-admin-api"])
+                self.assertEqual(form["grant_type"], ["client_credentials"])
+                prefix = f"{realm.base_url}/admin/realms/{realm.realm}/clients?"
+                self.assertTrue(lookup.full_url.startswith(prefix))
+                self.assertEqual(lookup.get_header("Authorization"), "Bearer trial-access")
+
+    def test_admin_scope_refusal_does_not_retry_without_scope(self):
+        directory = KeycloakRealmDirectory({REALMS["test"].issuer: ("lookup", "trial")})
+        with patch.object(directory, "_json", side_effect=OSError("invalid_scope")) as send:
+            with self.assertRaises(Unavailable):
+                connect(TEST_KEY, self.test_app["client_id"], self.store, directory)
+        send.assert_called_once()
 
     def test_same_name_twice_in_one_environment_is_still_refused(self):
         for environment in ("test", "live"):

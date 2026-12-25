@@ -711,6 +711,8 @@ class KeycloakRealmDirectory:
                 "grant_type": "client_credentials",
                 "client_id": admin_id,
                 "client_secret": admin_secret,
+                # Link kc-admin-api to each lookup client. Keycloak 26.8 requires it for admin reads.
+                "scope": "kc-admin-api",
             }
         ).encode()
         token = self._json(
