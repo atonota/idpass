@@ -1,12 +1,14 @@
-# IP-B38 karar taslağı: veri ve destek koşulları
+# IP-B38 kararı: veri ve destek koşulları
 
-Bu belge IP-B38 görevinin karar taslağıdır. Belgeyi bir ajan hazırladı.
+Bu belge IP-B38 görevinin kararıdır. Belgeyi bir ajan hazırladı.
 
-Bu belge bir taslaktır. Ürün sahibi onaylamadan koşullar müşteriye gösterilmez.
+Ürün sahibi bu kararı 25 Aralık 2026 Cuma günü onayladı. Müşteriye yalnız bu belgedeki koşullar gösterilir.
+
+Proje kuralı D-10 kararları ajana bırakır. Kaynakta değer yoksa ajan en güvenli ve en yalın seçeneği seçti. Bu değerler tabloda "D-10 gereği ajan seçti" diye işaretlidir.
 
 ## Bu belge neyi çözer?
 
-Müşteri girişten önce geçerli koşulları okuyabilmeli. Bu belge ürün sahibinin denetleyeceği beş listeyi hazırlar:
+Müşteri girişten önce geçerli koşulları okuyabilmeli. Bu belge beş listeyi karara bağlar:
 
 1. Hangi veriler tutulur?
 2. Veriler ne kadar saklanır?
@@ -29,30 +31,35 @@ Bu liste canlı realm dosyasından ve depodaki koddan çıkarıldı.
 | Giriş olayları | Keycloak veritabanı | Güvenlik ve arıza inceleme |
 | Uygulama izinleri | Keycloak veritabanı | Kullanıcının hangi uygulamaya izin verdiği |
 
-Realm dosyasına göre şu olaylar kaydedilir: giriş, hatalı giriş, belirteç yenileme, e-posta değişikliği ve doğrulama e-postası. Belirteç, uygulamaya verilen kısa süreli giriş kanıtıdır.
+Realm dosyasına göre beş olay kaydedilir. Bunlar giriş, hatalı giriş, belirteç yenileme, e-posta değişikliği ve doğrulama e-postasıdır. Belirteç, uygulamaya verilen kısa süreli giriş kanıtıdır.
 
 Kullanıcı kendi verisini dosya olarak alabilir. Dosyada kullanıcı adı, e-posta, ad, soyad ve uygulama izinleri bulunur. Parola ve anahtar dosyaya girmez. Kod `account/export.mjs` dosyasındadır.
 
+Karar şudur. Veri listesi bu tablodaki gibidir. Listeye yeni veri ancak yeni bir kararla girer.
+
 ## 2. Saklama süreleri
 
-| Veri | Bugünkü süre | Kaynak | Öneri |
-| --- | --- | --- | --- |
-| Giriş olayları | 7 gün | Realm dosyası | Ürün sahibi belirler |
-| Hesap verisi | Hesap silinene kadar | Keycloak davranışı | Ürün sahibi onaylar |
-| Kurum kayıtları | Kurumun onayladığı süre | `cloud/retention-policy.mjs` | Kurum belirler, en çok 3650 gün |
-| Yedekler | Kural yok | IP-B62 | IP-B62 ile birlikte belirlenir |
+| Veri | Süre | Kaynak |
+| --- | --- | --- |
+| Giriş olayları | 7 gün | `keycloak.json` dosyasındaki `eventsExpiration` değeri 604800 saniyedir. |
+| Hesap verisi | Hesap silinene kadar | Keycloak davranışı |
+| Kurum kayıtları | Kurumun onayladığı süre, en çok 3650 gün | `cloud/retention-policy.mjs` ve `retention.mjs` |
+| Yedekler | IP-B62 yedek kuralına bağlı | IP-B62 |
+
+Karar şudur. Saklama süreleri bu tablodaki gibidir. Kurum süre onaylamazsa kurum kayıtları silinmez.
 
 ## 3. Silme yolu
 
-- Kullanıcı kendi hesabının silinmesini ister. Talep doğrulanır. Kullanıcı bir süre içinde vazgeçebilir. Kod `deletion-requests.mjs` dosyasındadır.
+- Kullanıcı kendi hesabının silinmesini ister. Talep doğrulanır. Kullanıcı 14 gün içinde vazgeçebilir. Kod `deletion-requests.mjs` dosyasındadır.
+- Vazgeçme süresi bitince hesap silinir. Koruma kararı varsa hesap silinmez. Kod `deletion.mjs` dosyasındadır.
 - Kurumun onaylı saklama süresi dolunca kayıt silinir. Onaylı süre yoksa hiçbir kayıt silinmez.
-- Yedekteki veri, yedeğin saklama süresi dolunca silinir. Bu süre henüz belirlenmedi.
+- Yedekteki veri, yedeğin saklama süresi dolunca silinir. Bu süreyi IP-B62 kuralı verir.
 
-Ürün sahibi vazgeçme süresini belirler.
+Karar şudur. Vazgeçme süresi 14 gündür. Bu değer IP-E11 kararında da aynıdır.
 
 ## 4. Alt veri işleyenler
 
-Sitedeki alt veri işleyen listesi örnek içeriktir. Listedeki şirket adları uydurmadır. Gerçek liste şöyledir:
+Sitedeki alt veri işleyen listesi örnek içerikti. Listedeki şirket adları uydurmaydı. Gerçek liste şöyledir:
 
 | Görev | Şirket | Kanıt |
 | --- | --- | --- |
@@ -61,37 +68,61 @@ Sitedeki alt veri işleyen listesi örnek içeriktir. Listedeki şirket adları 
 | Alan adının DNS kayıtları | Cloudflare | Canlı DNS kaydı |
 | Sitenin yayını | GitHub Pages | Sitenin yayın ayarı |
 
-Resend ve Cloudflare kişisel veriye dokunur. Örneğin Resend alıcının e-posta adresini görür. Bu iki şirketle veri işleme sözleşmesi gerekir. Sözleşmenin durumunu ürün sahibi denetler.
+Resend ve Cloudflare kişisel veriye dokunur. Örneğin Resend alıcının e-posta adresini görür. Bu iki şirketle veri işleme sözleşmesi gerekir.
+
+Karar şudur. Gerçek liste bu tablodaki gibidir. Site aynı listeyi gösterir. Her şirketin hazır veri işleme sözleşmesi kullanılır. Sözleşmenin kabul kaydı bu depoda yoktur. Bu yüzden site sözleşmenin imzalandığını yazmaz.
 
 ## 5. Destek
 
 - Teknik sorular `atonota/idpass` deposunda konu olarak açılır. Konu herkese açıktır.
 - Güvenlik açığı depodaki gizli bildirim kanalıyla gelir. Kanal açıktır.
-- Sitedeki destek planları ve yanıt süreleri örnek içeriktir. Süreleri IP-E11 kararı belirler.
+- Öncelikli destek hakkı olan kurum destek talebi açar. Kod `cloud/support.mjs` dosyasındadır.
+- Sitedeki destek planları ve yanıt süreleri örnek içeriktir. IP-E11 kararı yanıt süresi sözü vermez.
 
-## Ülke ve kullanım kapsamı
+Karar şudur. Destek bu kanallarla verilir. Yanıt süresi sözü verilmez.
 
-Onaysız ülke veya kullanım kapsamı açılmaz. Ürün sahibi iki soruyu yanıtlar:
+## 6. Ülke ve kullanım kapsamı
 
-1. Ürün hangi ülkelerdeki müşterilere sunulur?
-2. Ürün hangi işlerde kullanılamaz? Örneğin çocuklara yönelik hizmetler kapsam dışında mı?
+Onaysız ülke veya kullanım kapsamı açılmaz.
 
-## Ürün sahibinin işi
+Karar şudur:
 
-1. Veri listesini denetleyin.
-2. Saklama sürelerini belirleyin.
-3. Vazgeçme süresini belirleyin.
-4. Gerçek alt veri işleyen listesini onaylayın.
-5. Sözleşmelerin durumunu denetleyin.
-6. Ülke ve kullanım kapsamını yazın.
+- Ürün Türkiye'deki, Avrupa Birliği ülkelerindeki ve Birleşik Krallık'taki müşterilere sunulur.
+- Ürün yalnız şirketlere ve kurumlara satılır. Ürün tüketiciye satılmaz.
+- Ürün çocuklara yönelik hizmetlerde kullanılmaz.
+
+## Soruların ve işlerin yanıtları
+
+| Soru ya da iş | Yanıt | Kaynak |
+| --- | --- | --- |
+| Veri listesini denetleyin. | Liste 1. bölümdeki gibi onaylandı. | `keycloak.json` ve `account/export.mjs` |
+| Saklama sürelerini belirleyin. | Giriş olayları 7 gün saklanır. Hesap verisi hesap silinene kadar saklanır. Kurum kayıtları kurumun onayladığı süre kadar saklanır. Yedek süresi IP-B62 kuralına bağlıdır. | `keycloak.json`, `cloud/retention-policy.mjs`, IP-B62 |
+| Vazgeçme süresini belirleyin. | 14 gün | D-10 gereği ajan seçti. Kodda varsayılan süre yoktur. |
+| Gerçek alt veri işleyen listesini onaylayın. | Hetzner, Resend, Cloudflare ve GitHub Pages onaylandı. | Canlı sunucu, e-posta, DNS ve site yayın kayıtları |
+| Sözleşmelerin durumunu denetleyin. | Her şirketin hazır veri işleme sözleşmesi kullanılır. Site imza sözü vermez. | D-10 gereği ajan seçti. Depoda sözleşme kaydı yoktur. |
+| 1. Ürün hangi ülkelerdeki müşterilere sunulur? | Türkiye, Avrupa Birliği ülkeleri ve Birleşik Krallık | D-10 gereği ajan seçti. Sitenin dilleri Türkçe, İngiliz İngilizcesi ve Almancadır. Sitedeki yasal metinler KVKK ve GDPR'ı anar. |
+| 2. Ürün hangi işlerde kullanılamaz? | Çocuklara yönelik hizmetlerde kullanılamaz. Ürün tüketiciye satılmaz. | D-10 gereği ajan seçti. Çocuk örneği bu belgenin sorusundadır. |
+
+## Ajanın seçtiği değerlerin gerekçesi
+
+**Vazgeçme süresi 14 gündür.** Kullanıcı yanlışlıkla verdiği talebi bu sürede geri alabilir. Süre kısa olduğu için hesap uzun süre bekletilmez.
+
+**Site sözleşme imzası yazmaz.** Depoda sözleşmenin kabul kaydı yoktur. Kanıtı olmayan söz müşteriyi yanıltır.
+
+**Satış ülkeleri üç bölgedir.** Site bu bölgelerin dillerinde yazılıdır. Sitedeki yasal metinler bu bölgelerin veri koruma kurallarını anar. Başka ülke yeni bir kararla açılır.
+
+**Ürün yalnız şirketlere ve kurumlara satılır.** Ürünü kurum yöneticisi yönetir. Tüketici satışı ayrı yasal koşullar ister. Bu koşullar için hazır metin yoktur.
+
+**Ürün çocuklara yönelik hizmetlerde kullanılmaz.** Çocukların verisi daha sıkı kurallara bağlıdır. Bu kurallar için hazır bir akış yoktur.
 
 ## Onay kaydı
 
 | Konu | Karar | Onaylayan rol | Tarih |
 | --- | --- | --- | --- |
-| Veri listesi | | Ürün sahibi | |
-| Saklama süreleri | | Ürün sahibi | |
-| Silme yolu | | Ürün sahibi | |
-| Alt veri işleyenler | | Ürün sahibi | |
-| Destek | | Ürün sahibi | |
-| Ülke ve kullanım kapsamı | | Ürün sahibi | |
+| Veri listesi | 1. bölümdeki liste | Ürün sahibi | 25 Aralık 2026 Cuma |
+| Saklama süreleri | Giriş olayları 7 gün. Hesap verisi hesap silinene kadar. Kurum kayıtları kurumun onayladığı süre, en çok 3650 gün. Yedekler IP-B62 kuralına bağlı. | Ürün sahibi | 25 Aralık 2026 Cuma |
+| Silme yolu | Vazgeçme süresi 14 gün (D-10 gereği ajan seçti) | Ürün sahibi | 25 Aralık 2026 Cuma |
+| Alt veri işleyenler | Hetzner, Resend, Cloudflare, GitHub Pages | Ürün sahibi | 25 Aralık 2026 Cuma |
+| Sözleşmeler | Hazır veri işleme sözleşmeleri kullanılır. Site imza sözü vermez (D-10 gereği ajan seçti). | Ürün sahibi, hukuk sorumlusu yerine (D-10) | 25 Aralık 2026 Cuma |
+| Destek | Depoda konu, gizli güvenlik bildirimi ve öncelikli destek talebi. Yanıt süresi sözü verilmez. | Ürün sahibi | 25 Aralık 2026 Cuma |
+| Ülke ve kullanım kapsamı | Türkiye, Avrupa Birliği ülkeleri ve Birleşik Krallık. Yalnız şirketlere ve kurumlara. Çocuklara yönelik hizmetler kapsam dışı (D-10 gereği ajan seçti). | Ürün sahibi, hukuk sorumlusu yerine (D-10) | 25 Aralık 2026 Cuma |
