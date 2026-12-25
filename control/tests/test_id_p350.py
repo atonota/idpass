@@ -159,9 +159,17 @@ class Entitlements:
             name = f"{invoice['name']}-{addon}"
             if name not in self.rows:
                 self.rows[name] = {"organization": invoice["organization"], "addon": addon, "monthly": monthly,
-                                   "period_end": invoice["period_end"]}
+                                   "period_end": invoice["period_end"], "invoice": invoice["name"]}
                 created.append(name)
         return created
+
+    def close_for_invoice(self, invoice, now):
+        closed = []
+        for name, row in sorted(self.rows.items()):
+            if row["invoice"] == invoice and datetime.fromisoformat(row["period_end"]) > now:
+                row["period_end"] = now.astimezone(UTC).replace(microsecond=0).isoformat()
+                closed.append(name)
+        return closed
 
 
 class Response:

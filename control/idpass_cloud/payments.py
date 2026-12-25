@@ -467,7 +467,7 @@ def apply_stripe_event(raw: bytes, signature: str, *, secret: str, invoices, ent
     if event.get("livemode") is not False:
         return _result("rejected", "live-event")
     if event["type"] in REFUND_EVENTS:
-        return _apply_refund(event, invoices=invoices, refunds=refunds, now=now, log=log)
+        return _apply_refund(event, invoices=invoices, entitlements=entitlements, refunds=refunds, now=now, log=log)
     if event["type"] not in PAID_EVENTS:
         return _result("ignored")
     data = event.get("data")
@@ -517,13 +517,17 @@ def apply_stripe_event(raw: bytes, signature: str, *, secret: str, invoices, ent
     return _result("paid" if changed else "duplicate")
 
 
-def _apply_refund(event: Mapping, *, invoices, refunds, now: datetime, log) -> dict:
+def _apply_refund(event: Mapping, *, invoices, entitlements, refunds, now: datetime, log) -> dict:
     """Keep one succeeded Stripe refund once and lower the paid balance once.
 
     invoices.find_by_payment_intent(payment_intent, for_update=True) -> row | None
     invoices.set_refunded(name, cents)
     refunds.record_once(row) -> {"created": bool, "refund": row}
     refunds.for_invoice(name) -> [row]
+    entitlements.close_for_invoice(name, now) -> list   ends the open add-ons of the invoice at now
+
+    A full refund ends the add-ons the invoice opened. A partial refund leaves them open.
+    A repeated notice of a full refund ends what is still open, so a refund kept earlier heals.
     """
     if refunds is None:
         raise RuntimeError("refund store")
@@ -553,10 +557,13 @@ def _apply_refund(event: Mapping, *, invoices, refunds, now: datetime, log) -> d
     invoice = _clean_invoice(found)
     if invoice["status"] != PAID or invoice["currency"] != currency.upper():
         return kept("refund-mismatch")
-    saved = [row for row in refunds.for_invoice(invoice["name"])]
-    if any(row["name"] == refund_id for row in saved):
+    # The invoice row comes from a locking read, so its refunded total holds every committed refund.
+    # The refund rows below are a plain read and may miss a refund another request just committed.
+    refunded = invoice["refunded_cents"]
+    if any(row["name"] == refund_id for row in refunds.for_invoice(invoice["name"])):
+        _close_if_refunded(invoice, refunded, entitlements, now)
         return _result("duplicate")
-    if sum(row["amount_cents"] for row in saved) + amount > invoice["total_cents"]:
+    if refunded + amount > invoice["total_cents"]:
         return kept("refund-too-large")
     result = refunds.record_once({
         "name": refund_id, "invoice": invoice["name"], "organization": invoice["organization"],
@@ -565,8 +572,15 @@ def _apply_refund(event: Mapping, *, invoices, refunds, now: datetime, log) -> d
     })
     if not isinstance(result, Mapping) or result.get("created") is not True:
         return _result("duplicate")
-    invoices.set_refunded(invoice["name"], sum(row["amount_cents"] for row in refunds.for_invoice(invoice["name"])))
+    invoices.set_refunded(invoice["name"], refunded + amount)
+    _close_if_refunded(invoice, refunded + amount, entitlements, now)
     return _result("refunded")
+
+
+def _close_if_refunded(invoice: Mapping, refunded: int, entitlements, now: datetime) -> None:
+    # The refund and the closed rights share one transaction. If closing fails, Frappe rolls both back.
+    if refunded >= invoice["total_cents"]:
+        entitlements.close_for_invoice(invoice["name"], now)
 
 
 def reconcile_payment(invoice: Mapping, payment: Mapping) -> dict:
@@ -783,6 +797,21 @@ class FrappeEntitlements:
             if row.addon not in latest or datetime.fromisoformat(row.period_end) > datetime.fromisoformat(latest[row.addon].period_end):
                 latest[row.addon] = row
         return {addon for addon, row in latest.items() if row.cancel_at}
+
+    def close_for_invoice(self, invoice: str, now: datetime) -> list:
+        """End the add-ons a fully refunded invoice opened. The right ends at the refund moment.
+
+        The period end moves to the refund moment. A refund is not the owner's cancellation, so cancel_at stays.
+        """
+        f = self._frappe
+        end = _moment_text(now)
+        closed = []
+        for name in sorted(f.get_all(ADDON_DOCTYPE, filters={"invoice": invoice}, pluck="name")):
+            current = f.db.get_value(ADDON_DOCTYPE, name, "period_end", for_update=True)
+            if current and datetime.fromisoformat(current) > now:
+                f.db.set_value(ADDON_DOCTYPE, name, "period_end", end)
+                closed.append(name)
+        return closed
 
     def ensure(self, invoice: Mapping) -> list:
         f = self._frappe
