@@ -162,3 +162,43 @@ test('ID-P246 örnek kayıt yokken boş durum metnini gösterir', async () => {
   assert.deepEqual(page.log, [])
   page.page.auth.close()
 })
+
+test('ID-P246 süresi dolmuş dönüşü yerel istek numarasıyla bir kez kaydeder', async () => {
+  const expired = provider => {
+    provider.onAuthError()
+    throw new Error(MARK)
+  }
+  for (const separator of ['#', '?']) {
+    const storage = store()
+    const page = tab(origin + '/' + separator + 'state=deneme&code=' + MARK, storage, expired)
+    await page.page.ready
+    assert.equal(page.page.auth.state.status, 'expired')
+    assert.equal(page.log.length, 1)
+    assert.equal(page.log[0].code, 'session_expired')
+    assert.match(page.log[0].transactionId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+    const rows = JSON.parse(storage.getItem(AUDIT_KEY))
+    assert.equal(rows.length, 1)
+    assert.equal(rows[0].transactionId, page.log[0].transactionId)
+    assert.ok(text(page.audit).includes(page.log[0].transactionId))
+    assertClean(page, storage)
+    page.page.auth.close()
+    const reload = tab(origin + '/', storage, expired)
+    await reload.page.ready
+    assert.deepEqual(reload.log, [])
+    assert.equal(reload.audit.children.length, 1)
+    reload.page.auth.close()
+  }
+})
+
+test('ID-P246 hata dönüşünde kimlik yoksa uygulama bir numara üretir', async () => {
+  const storage = store()
+  const page = tab(origin + '/#state=deneme&error=server_error', storage, () => Promise.reject({
+    error: 'server_error', error_description: MARK,
+  }))
+  await page.page.ready
+  assert.equal(page.log.length, 1)
+  assert.equal(page.log[0].code, 'server_error')
+  assert.match(page.log[0].transactionId, /^[0-9a-f-]{36}$/)
+  assertClean(page, storage)
+  page.page.auth.close()
+})

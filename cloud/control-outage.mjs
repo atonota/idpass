@@ -3,6 +3,8 @@
 // answer is cached for a short, bounded time. Keycloak still checks every session, also
 // during the outage. A removed application is remembered, so an old setting or a lagging
 // panel copy cannot bring the permission back. The cache keeps no tokens, codes or secrets.
+import {PersistentSettingsStore} from './control-outage-store.mjs'
+export {PersistentSettingsStore}
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 const TOKEN = /^[\x21-\x7e]{1,16384}$/
@@ -155,25 +157,39 @@ export class ControlOutageLogin {
   #panel
   #keycloak
   #store
+  #ownedStore = null
   #now
   #maxAge
   #audience
   #pending = new Map()
 
   // maxAge: the longest time in milliseconds a verified panel answer may be used.
-  constructor({panel, keycloak, audience, store = new MemorySettingsStore(), now = () => Date.now(), maxAge = 15 * 60_000}) {
+  constructor({panel, keycloak, audience, store, storePath, now = () => Date.now(), maxAge = 15 * 60_000}) {
     if (typeof panel?.application !== 'function') throw new TypeError('Eksik panel bağlantısı')
     if (typeof keycloak?.inspect !== 'function' || typeof keycloak?.issuer !== 'string') throw new TypeError('Eksik Keycloak bağlantısı')
     if (typeof audience !== 'string' || !audience.trim()) throw new TypeError('Eksik hizmet kimliği')
-    if (!['get', 'compareAndSet'].every(key => typeof store?.[key] === 'function')) throw new TypeError('Geçersiz saklama alanı')
     if (typeof now !== 'function') throw new TypeError('Geçersiz saat')
     if (!Number.isFinite(maxAge) || maxAge <= 0) throw new TypeError('Geçersiz önbellek süresi')
+    if (store !== undefined && storePath !== undefined) throw new TypeError('Geçersiz saklama alanı')
+    const owned = storePath !== undefined ? new PersistentSettingsStore(storePath) : null
+    const backing = owned ?? (store === undefined ? new MemorySettingsStore() : store)
+    if (!['get', 'compareAndSet'].every(key => typeof backing?.[key] === 'function')) throw new TypeError('Geçersiz saklama alanı')
     this.#panel = panel
     this.#keycloak = keycloak
-    this.#store = store
+    this.#store = backing
+    this.#ownedStore = owned
     this.#now = now
     this.#maxAge = maxAge
     this.#audience = audience
+  }
+
+  close() {
+    this.#ownedStore?.close()
+    this.#ownedStore = null
+  }
+
+  [Symbol.dispose]() {
+    this.close()
   }
 
   async login({organization, clientId, accessToken} = {}) {

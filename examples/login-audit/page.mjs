@@ -76,9 +76,25 @@ export function mountAudit(Keycloak, {
     render()
   }
 
+  // keycloak-js removes callback parameters during init. Keep only a boolean, never the URL.
+  const returning = (() => {
+    const url = new URL(window.location.href)
+    return [url.searchParams, new URLSearchParams(url.hash.slice(1))].some(params =>
+      Boolean(params.get('state') && (params.get('code') || params.get('error'))))
+  })()
+  let recorded = false
+  function loginRecord(entry) {
+    recorded = true
+    if (returning && !REQUEST_ID.test(entry.transactionId ?? '')) {
+      record({code: entry.code, transactionId: globalThis.crypto.randomUUID()})
+    } else {
+      record(entry)
+    }
+  }
+
   const adapter = new Keycloak(config)
   const auth = fromFrappe(adapter, boot, {
-    returnTo: window.location.origin + '/', errorLog: record, sessionLog: record,
+    returnTo: window.location.origin + '/', errorLog: loginRecord, sessionLog: loginRecord,
   })
 
   const button = document.createElement('button')
@@ -92,6 +108,10 @@ export function mountAudit(Keycloak, {
   render()
 
   const ready = auth.start().catch(() => {}).then(() => {
+    // A rejected code exchange can yield an expired session without an error hook payload.
+    if (returning && !recorded && auth.state.status === 'expired' && auth.state.reason === 'session-expired') {
+      loginRecord({code: 'session_expired'})
+    }
     signIn.hidden = auth.state.authenticated
   })
   return {auth, ready, record}
