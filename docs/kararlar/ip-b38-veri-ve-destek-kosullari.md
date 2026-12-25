@@ -97,7 +97,7 @@ Ajan Cloudflare sözleşmesinin sonunu tam okuyamadı. O bölümdeki bilgiler do
 
 Bu denetim üç çelişki buldu:
 
-1. Sitenin veri işleme sayfası ihlali 24 saat içinde bildirmeyi söz verir. İki şirket kesin süre vermez. Bu söz şu an iki şirketin sözleşmesine dayanmaz.
+1. Sitenin veri işleme sayfası ihlali 24 saat içinde bildirmeyi söz veriyordu. İki şirket kesin süre vermez. Kullanıcı sözün "gecikmeden" olmasına karar verdi. Site bu değişikliği atonota/idpass.dev#10 ile alır.
 2. Site yeni alt veri işleyeni 30 gün önceden duyurmayı söz verir. Resend kendi alt şirketlerini yalnız 14 gün önceden bildirir.
 3. Site listede "Resend" adını yazar. Sözleşmedeki şirket adı "Plus Five Five, Inc." olur.
 
