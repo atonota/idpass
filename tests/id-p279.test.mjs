@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import {InstallTrial, LocalInstall, formatReport} from '../install-trial.mjs'
 import {DockerRuntime} from '../trial-runtime.mjs'
 
-const STEPS = ['servers', 'client', 'register', 'verify-email', 'unlinked-return', 'return']
+const STEPS = ['servers', 'client', 'register', 'verify-email', 'unlinked-return', 'return', 'panel']
 
 test('ID-P279-A yeni kurulumda tek kullanımlık müşteri kayıt olur ve Frappe\'ye döner', {timeout: 20 * 60_000}, async t => {
   if (process.env.IDPASS_P279_SERVERS !== '1') {
