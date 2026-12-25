@@ -72,6 +72,42 @@ Resend ve Cloudflare kişisel veriye dokunur. Örneğin Resend alıcının e-pos
 
 Karar şudur. Gerçek liste bu tablodaki gibidir. Site aynı listeyi gösterir. Site yalnız barındırma şirketinin adını yazmaz. Sitenin bir kuralı altyapı şirketlerinin adını yasaklar. Site bu satırda "Almanya'daki veri merkezi işletmecisi (AB)" yazar. Her şirketin hazır veri işleme sözleşmesi kullanılır. Sözleşmenin kabul kaydı bu depoda yoktur. Bu yüzden site sözleşmenin imzalandığını yazmaz.
 
+### Sözleşmelerin açık koşulları
+
+Bir ajan iki şirketin açık sözleşme sayfalarını 25 Aralık 2026 Cuma günü okudu. Ajan şirket hesaplarına girmedi.
+
+| Konu | Resend | Cloudflare |
+| --- | --- | --- |
+| Sözleşme şirketi | Plus Five Five, Inc., ABD | Cloudflare, Inc., ABD |
+| Sözleşmenin sürümü | 31 Aralık 2025 tarihli | 6.4 sürümü, 3 Nisan 2026 tarihli |
+| Sözleşme nasıl başlar? | Kullanım koşulları kabul edilince başlar. Ücretsiz planda da geçerlidir. | Kullanım koşulları kabul edilince başlar. |
+| AB verisinin aktarımı | AB standart sözleşme maddeleri. Şirket AB ile ABD veri çerçevesine kayıtlıdır. | AB standart sözleşme maddeleri. Şirket AB ile ABD veri çerçevesine kayıtlıdır. |
+| İhlal bildirimi | Gecikmeden bildirir. Kesin süre yazmaz. | Gecikmeden bildirir. Kesin süre yazmaz. |
+| Yeni alt şirket | 14 gün önceden bildirir. | 30 gün önceden duyurur. İtiraz süresi 10 gündür. |
+| Hesap kapanınca | Veriyi 90 gün içinde siler. | Okunan bölümde süre yoktu. |
+
+Kaynaklar şu sayfalardır:
+
+- `https://resend.com/legal/dpa`
+- `https://resend.com/legal/subprocessors`
+- `https://www.cloudflare.com/cloudflare-customer-dpa/`
+- `https://www.cloudflare.com/terms/`
+
+Ajan Cloudflare sözleşmesinin sonunu tam okuyamadı. O bölümdeki bilgiler doğrulanmadı. Cloudflare'in yeni kullanım koşulları 15 Ocak 2027 Cuma günü yürürlüğe girecek. Ajan yeni koşulları okumadı.
+
+Bu denetim üç çelişki buldu:
+
+1. Sitenin veri işleme sayfası ihlali 24 saat içinde bildirmeyi söz verir. İki şirket kesin süre vermez. Bu söz şu an iki şirketin sözleşmesine dayanmaz.
+2. Site yeni alt veri işleyeni 30 gün önceden duyurmayı söz verir. Resend kendi alt şirketlerini yalnız 14 gün önceden bildirir.
+3. Site listede "Resend" adını yazar. Sözleşmedeki şirket adı "Plus Five Five, Inc." olur.
+
+Cloudflare yalnız DNS kayıtlarını tutar. DNS kayıtları kişisel veri taşımaz. Bu yüzden Cloudflare'in listede kalması ayrıca karar ister.
+
+Hesap sahibi iki bilgiyi kendi hesabından denetlemeli:
+
+1. Hesap hangi şirket adına açıldı?
+2. Hesapta hangi koşul sürümü kabul edildi?
+
 ## 5. Destek
 
 - Teknik sorular `atonota/idpass` deposunda konu olarak açılır. Konu herkese açıktır.
