@@ -2,7 +2,7 @@
 
 Bu belge IP-U01 görevinin karar iskeletidir. Belgeyi bir ajan hazırladı.
 
-Bu belge bir taslaktır. Fiyat alanları bilerek boş bırakıldı. Ürün sahibi doldurur. Taslak fiyatla tahsilat yapılamaz.
+Ürün sahibi fiyatları 25 Aralık 2026 Cuma günü onayladı. Onaylanan fiyatlar sitedeki ve koddaki değerlerdir. Satış ülkeleri, teklif süresi, iade koşulu ve yürürlük tarihi henüz karara bağlanmadı. Vergi ve iade kararını finans sorumlusu verir.
 
 ## Bu belge neyi çözer?
 
@@ -10,8 +10,8 @@ Site, teklif ve sözleşme aynı fiyat sürümünü taşımalı. Bu belge ürün
 
 ## Bugünkü durum
 
-- Site fiyatları ABD doları olarak gösterir. Site "KDV dahil değildir" yazar. Ürün sayfası bu fiyatları taslak sayar.
-- Kod aynı değerleri taşır. Kod `cloud/quote.mjs` dosyasındadır. Dosyanın ilk satırı fiyatları "onaylı" diye anar. Bu onayın kaydı bulunamadı.
+- Site fiyatları ABD doları olarak gösterir. Site "KDV dahil değildir" yazar.
+- Kod aynı değerleri taşır. Kod `cloud/quote.mjs` dosyasındadır. Dosyanın ilk satırı fiyatları "onaylı" diye anar. Onayın kaydı bu belgenin onay tablosudur.
 - Site ile kodda bugün şu değerler durur:
 
 | Kalem | Sitedeki ve koddaki değer |
@@ -21,7 +21,7 @@ Site, teklif ve sözleşme aynı fiyat sürümünü taşımalı. Bu belge ürün
 | Marka ekranı | 19 ABD doları |
 | Her kurumsal bağlantı | 49 ABD doları |
 
-Bu değerler karar değildir. Ürün sahibi onaylamazsa site ve kod birlikte değişir.
+Ürün sahibi bu değerleri 25 Aralık 2026 Cuma günü onayladı. Fiyat değişirse site ve kod birlikte değişir.
 
 ## Kodun koyduğu kurallar
 
@@ -33,18 +33,18 @@ Bu değerler karar değildir. Ürün sahibi onaylamazsa site ve kod birlikte de�
 
 | Alan | Karar | Not |
 | --- | --- | --- |
-| Fiyat sürümünün adı | | Örneğin "2027-01". Site, teklif ve sözleşme bu adı taşır. |
+| Fiyat sürümünün adı | 2026-12 | Site, teklif ve sözleşme bu adı taşır. |
 | Satış ülkeleri | | |
-| Para birimi | | |
-| Ücretsiz hesap sınırı | | |
-| Sınırın üstündeki her 1.000 hesabın fiyatı | | |
-| Marka ekranı fiyatı | | |
-| Her kurumsal bağlantının fiyatı | | |
-| Vergi gösterimi | | Örneğin "KDV hariç" ya da "KDV dahil" |
-| Fatura dönemi | | Örneğin aylık |
+| Para birimi | ABD doları | Site ve kod bugün bu para birimini kullanır. |
+| Ücretsiz hesap sınırı | 10.000 hesap | |
+| Sınırın üstündeki her 1.000 hesabın fiyatı | 2 ABD doları | |
+| Marka ekranı fiyatı | 19 ABD doları | |
+| Her kurumsal bağlantının fiyatı | 49 ABD doları | |
+| Vergi gösterimi | KDV hariç | Site bugün "KDV dahil değildir" yazar. Finans sorumlusu denetler. |
+| Fatura dönemi | Aylık | Site aylık tutar hesaplar. |
 | Teklifin geçerlilik süresi | | |
 | İade koşulu | | |
-| Ödeme sağlayıcısı | | |
+| Ödeme sağlayıcısı | Stripe | Kod Stripe ile çalışır. Deneme hesabı açıldı. |
 | Yürürlük tarihi | | |
 
 ## Onaydan sonra kim ne yapar?
@@ -60,5 +60,5 @@ Sözleşme metni ve vergi kuralı hukuki konudur. Bu belge hukuki görüş verme
 
 | Karar | Onaylayan rol | Tarih | Fiyat sürümü |
 | --- | --- | --- | --- |
-| Fiyatlar | Ürün sahibi | | |
+| Fiyatlar | Ürün sahibi | 25 Aralık 2026 Cuma | 2026-12 |
 | Vergi ve iade | Finans sorumlusu | | |
