@@ -1,0 +1,77 @@
+# IP-F06 kararı: canlıya hazırlık
+
+Bu belge IP-F06 görevinin karar belgesidir. Plane'deki görev ID-P352'dir. Belgeyi bir ajan 25 Aralık 2026 Cuma günü hazırladı.
+
+Kararı ürün sahibi ve DevOps sorumlusu birlikte verir. Ajan kararı vermez. Ajan yalnız kanıtları ve açık konuları toplar.
+
+## Kural
+
+Görevin kuralı şudur: Eksik kanıt, başarısız sonuç ya da açık hata varsa "hazır" denmez.
+
+Bu belge kanıtları son sürümle karşılaştırır. Son sürüm 0.1.0'dır. Sürüm 25 Aralık 2026 Cuma günü yayımlandı: https://github.com/atonota/idpass/releases/tag/v0.1.0
+
+## Ajanın önerisi
+
+Ajanın önerisi şudur: **Bugün hazır değil.**
+
+Neden? Kanıtların çoğu deneme ortamında ve 0.1.0 sürümüyle alındı. Canlı sunucu ise eski bir sürümle çalışıyor. Ayrıca müşteri paneli ve ücretli ödeme canlıda yok. "Mutlaka kapanmalı" bölümündeki yedi konu kapanınca öneri "hazır" olur.
+
+## Kanıt özeti
+
+Yayına hazırlık listesinde 140 madde var. 139 madde 25 Aralık 2026 Cuma günü tamamlandı. Kalan tek madde bu karardır.
+
+| Konu | Kanıt | Nerede alındı | Sonuç |
+| --- | --- | --- | --- |
+| Kod görevleri | 114 kod görevi ana dalda | GitHub CI | Geçti |
+| Sürüm | v0.1.0 iki kez üretildi, iki özet aynı. İndirilen özet de aynı. | Mac ve b3d | Geçti |
+| Sürüm adayı kurulumu (IP-B58) | Frappe 16.56.0, idpass_cloud 0.1.0 ve Keycloak 26.8.2 birlikte kuruldu. Kayıt, e-posta onayı, Frappe oturumu ve panel çalıştı. Yedi adımın yedisi geçti. | b3d, yalıtılmış Docker ağı | Geçti |
+| Yük (IP-S01) | Saniyede 10 giriş 10 dakika sürdü, hata yok. 50 eşzamanlı giriş, saniyede 124 giriş, hata yok. | b3d deneme ortamı | Geçti |
+| Kurtarma (IP-S01) | Veritabanı geri yüklemesi 3,1 saniye sürdü. 52 hesabın 52'si geldi. | b3d deneme ortamı | Geçti |
+| Yedek (IP-B62) | Ürün sahibine göre yedek Press tarafında kurulu. | Ajan görmedi | Ajan doğrulamadı |
+| Arıza uyarısı (IP-B37) | Hata oranı ve erişim uyarısı nöbetçi adresine ulaştı ve kapandı. | b3d deneme ortamı | Geçti |
+| Olay provası (IP-B63) | E-posta arızası ve şüpheli dışa aktarım prova edildi. | b3d deneme ortamı | Geçti |
+| Ücretli yol (IP-F04) | Teklif, onay, Stripe deneme ödemesi, fatura ve iptal 20 adımın 20'sini geçti. | Mac, Stripe deneme modu | Geçti |
+| Ödeme dökümü, belge, iade (IP-U07, IP-U09, IP-U12) | Tek tahsilat, belge yetkisi ve tek iade doğrulandı. | Mac, Stripe deneme modu | Gerçek parayla denenmedi |
+| Gerçek telefonlar (IP-F02, IP-F03, IP-F05) | Ekip iPhone ve Android'de denedi. İki site hatası bulundu ve düzeltildi. | Gerçek cihaz | Geçti |
+| Kararlar (IP-S01, IP-E11, IP-B38, IP-B63, IP-U01) | Değerler belgelere yazıldı. Bazı değerleri D-10 gereği ajan seçti. | Belge | PR'lar birleşmeyi bekliyor |
+
+## Mutlaka kapanmalı
+
+Bu konular kapanmadan "hazır" denmemeli.
+
+1. **Canlı sunucu eski sürümde.** Canlı imaj `idpass-pass:10eef6d-eposta-dil` imajıdır. Bu imaj 0.1.0 değildir. Bütün sürüm kanıtları 0.1.0 ile alındı. 0.1.0 canlıya kurulmalı. Ana dal yönetim ekranı için `IDPASS_ADMIN_NETWORKS` ayarını ister. Bu ayar önce Tailscale ağına göre yazılmalı. Sorumlu: DevOps sorumlusu.
+2. **Müşteri paneli canlıda yok.** Frappe paneli yalnız denemelerde kuruldu. Müşteri canlıda teklif alamaz ve ödeme yapamaz. Panel için bir adres ve bir kurulum gerekir. Sorumlu: DevOps sorumlusu.
+3. **Canlı ödeme kapalı.** Kod canlı Stripe anahtarını ayrı bir onay olmadan reddeder. Canlı anahtar, webhook adresi ve webhook sırrı sunucuya girilmeli. Sorumlu: ürün sahibi ve DevOps sorumlusu.
+4. **Site kararlarla çelişiyor.** Güven merkezi aylık çalışma oranını %99,9 ve %99,95 diye yazar. IP-S01 kararı %99,5 der. Üç sayfa "ISO/IEC 27001 (Demo)" yazar. IP-E11 kararı sertifika sözü vermez. Sayfalar kurumsal yönetim, veri işleme sözleşmesi ve güven merkezidir. Site kararlarla aynı olmalı. Sorumlu: ürün sahibi.
+5. **Karar PR'ları birleşmedi.** IP-S01 (#385), IP-E11 (#386), IP-B38 (#387), IP-B63 (#388), IP-U01 (#392) ve ücretli yol (#391) açık. ProPR bunları sırayla birleştirir.
+6. **Gerçek nöbetçi kanalı yok.** Deneme ortamında uyarı deneme posta kutusuna gider. Canlı uyarı gece de görülen bir kanala gitmeli. Örneğin telefon bildirimi olabilir. Sorumlu: DevOps sorumlusu.
+7. **E-posta sınırı.** Resend'in ücretsiz planı günde 100 e-posta gönderir. Her kayıt bir e-posta ister. Televizyon reklamından sonra bu sınır ilk saatte dolabilir. Plan yükseltilmeli. Sorumlu: ürün sahibi.
+
+## Bilinçli kabul edilebilecek riskler
+
+Bu konular "hazır" kararını tek başına engellemez. Ama karar verenler bunları bilerek kabul etmeli.
+
+- **Tek sunucu.** Giriş servisi tek bir Keycloak kopyasıdır. Sunucu düşerse kimse giremez. IP-S01 bu yüzden %99,5 çalışma oranı seçti.
+- **Yedeği ajan görmedi.** Yedeğin Press tarafında olduğunu ürün sahibi söyledi. Bir geri yükleme denemesi canlı yedekle yapılmalı.
+- **Ödeme, belge ve iade gerçek parayla denenmedi.** İlk gerçek satış yakından izlenmeli.
+- **Tam iade hakkı kapatmıyor.** Tam iadeden sonra ek hizmet hakkı bugün açık kalır. Bu kuralı ürün sahibi belirler.
+- **Bir yönetim isteği 401 verdi.** Olay provasında bir istemcinin yönetim isteği reddedildi. Nedeni incelenmedi. Kullanıcıyı etkilemez ama yönetim otomasyonunu etkileyebilir.
+- **Barındırma şirketinin adı sitede yok.** Sitenin bir kuralı bu adı yasaklar. Alt veri işleyen listesi bu yüzden "Almanya'daki veri merkezi işletmecisi" yazar.
+
+## Geri dönüş kanıtı
+
+- **Giriş sunucusu:** Eski imaj sunucuda durur. `IDPASS_REV` değeri eskiye çevrilip yalnız Keycloak yeniden açılır. Adımlar metaops deposunda `sunucu/idpass-pass/README.md` dosyasındadır.
+- **Veritabanı:** Geri yükleme deneme ortamında 3,1 saniye sürdü. Canlı yedekle denenmedi.
+- **Site:** Her yayın bir commit'tir. Eski commit yeniden yayımlanabilir.
+- **Paket:** Müşteri paketi `npm uninstall @atonota/idpass` ile kaldırır.
+
+## Karar kaydı
+
+Bu tabloyu ürün sahibi ve DevOps sorumlusu doldurur.
+
+| Karar | Seçenek | Karar veren | Tarih | Not |
+| --- | --- | --- | --- | --- |
+| Canlıya hazır mı? | Hazır ya da hazır değil | Ürün sahibi | | |
+| Canlıya hazır mı? | Hazır ya da hazır değil | DevOps sorumlusu | | |
+| Kabul edilen riskler | Yukarıdaki liste | Ürün sahibi | | |
+| Canlıya çıkış tarihi | | Ürün sahibi | | |
