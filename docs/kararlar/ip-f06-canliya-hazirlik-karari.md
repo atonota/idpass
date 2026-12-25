@@ -14,7 +14,7 @@ Bu belge kanıtları son sürümle karşılaştırır. Son sürüm 0.1.0'dır. S
 
 Ajanın önerisi şudur: **Bugün hazır değil.**
 
-Neden? Kanıtların çoğu deneme ortamında ve 0.1.0 sürümüyle alındı. Canlı sunucu ise eski bir sürümle çalışıyor. Ayrıca müşteri paneli ve ücretli ödeme canlıda yok. "Mutlaka kapanmalı" bölümündeki yedi konu kapanınca öneri "hazır" olur.
+Neden? Kanıtların çoğu deneme ortamında ve 0.1.0 sürümüyle alındı. Canlı sunucu ise eski bir sürümle çalışıyor. Ayrıca müşteri paneli ve ücretli ödeme canlıda yok. "Mutlaka kapanmalı" bölümünde yedi konu vardı. Biri kapandı. Kalan altı konu kapanınca öneri "hazır" olur.
 
 ## Kanıt özeti
 
@@ -42,7 +42,7 @@ Bu konular kapanmadan "hazır" denmemeli.
 1. **Canlı sunucu eski sürümde.** Canlı imaj `idpass-pass:10eef6d-eposta-dil` imajıdır. Bu imaj 0.1.0 değildir. Bütün sürüm kanıtları 0.1.0 ile alındı. 0.1.0 canlıya kurulmalı. Ana dal yönetim ekranı için `IDPASS_ADMIN_NETWORKS` ayarını ister. Bu ayar önce Tailscale ağına göre yazılmalı. Sorumlu: DevOps sorumlusu.
 2. **Müşteri paneli canlıda yok.** Frappe paneli yalnız denemelerde kuruldu. Müşteri canlıda teklif alamaz ve ödeme yapamaz. Panel için bir adres ve bir kurulum gerekir. Sorumlu: DevOps sorumlusu.
 3. **Canlı ödeme kapalı.** Kod canlı Stripe anahtarını ayrı bir onay olmadan reddeder. Canlı anahtar, webhook adresi ve webhook sırrı sunucuya girilmeli. Sorumlu: ürün sahibi ve DevOps sorumlusu.
-4. **Site kararlarla çelişiyor.** Güven merkezi aylık çalışma oranını %99,9 ve %99,95 diye yazar. IP-S01 kararı %99,5 der. Üç sayfa "ISO/IEC 27001 (Demo)" yazar. IP-E11 kararı sertifika sözü vermez. Sayfalar kurumsal yönetim, veri işleme sözleşmesi ve güven merkezidir. Site kararlarla aynı olmalı. Sorumlu: ürün sahibi.
+4. **Site kararlarla çelişiyordu. Bu konu kapandı.** Güven merkezi artık IP-S01 hedeflerini yazar: en az %99,5 çalışma oranı, en çok 4 saat kurtarma, en çok 24 saat veri kaybı. Sertifika, dış denetim raporu, yanıt süresi ve gece gündüz telefon sözleri kalktı. Değişiklik https://github.com/atonota/idpass.dev/pull/8 ile 25 Aralık 2026 Cuma günü yayına girdi. Canlı sitede denetlendi.
 5. **Karar PR'ları birleşmedi.** IP-S01 (#385), IP-E11 (#386), IP-B38 (#387), IP-B63 (#388), IP-U01 (#392) ve ücretli yol (#391) açık. ProPR bunları sırayla birleştirir.
 6. **Gerçek nöbetçi kanalı yok.** Deneme ortamında uyarı deneme posta kutusuna gider. Canlı uyarı gece de görülen bir kanala gitmeli. Örneğin telefon bildirimi olabilir. Sorumlu: DevOps sorumlusu.
 7. **E-posta sınırı.** Resend'in ücretsiz planı günde 100 e-posta gönderir. Her kayıt bir e-posta ister. Televizyon reklamından sonra bu sınır ilk saatte dolabilir. Plan yükseltilmeli. Sorumlu: ürün sahibi.
