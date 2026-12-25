@@ -162,7 +162,29 @@
 <div class="${properties.kcLogin!}">
   <div class="${properties.kcLoginContainer!}">
     <main class="${properties.kcLoginMain!}">
-      <#-- ATONOTA 2: marka kartın en üstündedir. Bütün içerik tek main bölgesindedir (AJA-1125).
+        <#-- ATONOTA 3: the language choice opens the card. At the bottom it sat under the iPhone Safari bar and a tap did not reach it. -->
+        <#if realm.internationalizationEnabled && locale.supported?size gt 1>
+        <nav class="at-locale" aria-label="${msg("atLocaleLabel")}">
+          <ul class="at-locale__list" role="list">
+            <#-- Önce seçili dil, sonra öteki diller ada göre sıralı yazılır. -->
+            <#list locale.supported?sort_by("label") as l>
+              <#if l.languageTag == locale.currentLanguageTag>
+              <li>
+                <a id="at-locale-${l.languageTag}" class="at-locale__link" href="${l.url}" lang="${l.languageTag}" hreflang="${l.languageTag}" data-at-standalone aria-current="true">${l.label}</a>
+              </li>
+              </#if>
+            </#list>
+            <#list locale.supported?sort_by("label") as l>
+              <#if l.languageTag != locale.currentLanguageTag>
+              <li>
+                <a id="at-locale-${l.languageTag}" class="at-locale__link" href="${l.url}" lang="${l.languageTag}" hreflang="${l.languageTag}" data-at-standalone>${l.label}</a>
+              </li>
+              </#if>
+            </#list>
+          </ul>
+        </nav>
+        </#if>
+      <#-- ATONOTA 2: marka, dil seçiminden hemen sonra gelir. Bütün içerik tek main bölgesindedir (AJA-1125).
            İşaret, marka adının ilk harfidir. Ad ve harf realm'in görünen adından gelir, şablona yazılmaz. -->
       <#assign atBrandName = (realm.displayName!"")?trim>
       <#if !atBrandName?has_content><#assign atBrandName = realm.name></#if>
@@ -269,28 +291,6 @@
             <@loginFooter.content/>
         </div>
 
-        <#-- ATONOTA 3 -->
-        <#if realm.internationalizationEnabled && locale.supported?size gt 1>
-        <nav class="at-locale" aria-label="${msg("atLocaleLabel")}">
-          <ul class="at-locale__list" role="list">
-            <#-- Önce seçili dil, sonra öteki diller ada göre sıralı yazılır. -->
-            <#list locale.supported?sort_by("label") as l>
-              <#if l.languageTag == locale.currentLanguageTag>
-              <li>
-                <a id="at-locale-${l.languageTag}" class="at-locale__link" href="${l.url}" lang="${l.languageTag}" hreflang="${l.languageTag}" data-at-standalone aria-current="true">${l.label}</a>
-              </li>
-              </#if>
-            </#list>
-            <#list locale.supported?sort_by("label") as l>
-              <#if l.languageTag != locale.currentLanguageTag>
-              <li>
-                <a id="at-locale-${l.languageTag}" class="at-locale__link" href="${l.url}" lang="${l.languageTag}" hreflang="${l.languageTag}" data-at-standalone>${l.label}</a>
-              </li>
-              </#if>
-            </#list>
-          </ul>
-        </nav>
-        </#if>
     </main>
   </div>
 </div>

@@ -355,6 +355,12 @@ class TestElement extends EventTargetNode {
     return child
   }
 
+  prepend(child) {
+    this.appendChild(child)
+    this.children.unshift(this.children.pop())
+    return child
+  }
+
   focus() {
     if (this.disabled || this.type === 'hidden') return
     if (this.closest('[hidden]')) return
@@ -723,7 +729,8 @@ function buildLoginDocument({
     localeLink.textContent = tag === 'tr' ? 'Türkçe' : 'English'
     localeNav.appendChild(localeLink)
   }
-  main.appendChild(localeNav)
+  // template.ftl opens the card with the language choice, before the title.
+  main.prepend(localeNav)
 
   // Wire passwordVisibility.js and data-once-link behavior from template.ftl, plus all scripts in theme.properties.
   for (const toggleButton of doc.querySelectorAll('[data-password-toggle]')) {
@@ -1181,7 +1188,7 @@ test('ID-62-A yalnız klavyeli giriş ile tüm denetimlere doğal sırayla ulaş
   assert.equal(browser.document.documentElement.getAttribute('data-at-focus'), null)
   assert.equal(browser.activeId, 'username', 'initial focus must start on the first input')
 
-  // Expected natural top-to-bottom control sequence across the entire login card.
+  // Expected Tab cycle from the first input. The language links open the card, so Tab reaches them after the last control and before the first input again.
   const expectedSequence = [
     'username',
     'password',
