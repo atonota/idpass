@@ -38,6 +38,7 @@ export {
 // Keycloak's required action that registers a passkey. The private key stays on the user's device.
 const PASSKEY_TYPE = 'webauthn-passwordless'
 const PASSKEY_ACTION = 'webauthn-register-passwordless'
+const PASSKEY_ID = /^[A-Za-z0-9_-]{1,64}$/
 // Keycloak sets the wait after failed sign-ins. The adapter passes it as error.retryAfter
 // (seconds) or as a Retry-After header. The text never names the account or the provider error.
 const MAX_WAIT_SECONDS = 86_400
@@ -3509,7 +3510,7 @@ export class Idpass {
   // Nothing is deleted before that new sign-in. The last sign-in method is never offered for removal.
   removePasskey(credentialId) {
     if (!this.state.authenticated) return Promise.reject(new Error('Giriş gerekli'))
-    if (typeof credentialId !== 'string' || !/^[A-Za-z0-9-]{1,64}$/.test(credentialId)) {
+    if (typeof credentialId !== 'string' || !PASSKEY_ID.test(credentialId)) {
       return Promise.reject(new TypeError('Geçersiz geçiş anahtarı'))
     }
     if (!this.#storage) return Promise.reject(new Error('Saklama alanı bulunamadı'))
@@ -3558,7 +3559,7 @@ export class Idpass {
         Number.isFinite(removal.prior) && authTime > removal.prior && Number.isFinite(authTime) && authTime <= now && authTime >= removal.since && now - authTime <= Idpass.#reauthWindow
     }
     if (!identity || identity.issuer !== removal.issuer || identity.subject !== removal.subject || !fresh()) return 'kept'
-    if (!/^[A-Za-z0-9-]{1,64}$/.test(removal.credentialId)) return 'kept'
+    if (!PASSKEY_ID.test(removal.credentialId)) return 'kept'
     const ticket = this.ticket()
     let result = 'kept'
     if (removal.awaitingProvider === true) {
@@ -3651,10 +3652,12 @@ export class Idpass {
     })
   }
 
-  // The account's passkeys as Keycloak lists them: device label and creation time only.
+  // The account's passkeys as Keycloak lists them: identifier, device label and creation time only.
   async listPasskeys() {
     if (!this.state.authenticated) throw new Error('Giriş gerekli')
     const ticket = this.ticket()
+    await this.#client.updateToken?.(30)
+    if (!this.isCurrent(ticket)) throw new Error('Oturum değişti')
     const body = await this.#otpAccount('GET', '?type=' + PASSKEY_TYPE + '&user-credentials=true')
     if (!this.isCurrent(ticket)) throw new Error('Oturum değişti')
     const keys = []
@@ -3662,9 +3665,10 @@ export class Idpass {
       if (group?.type !== PASSKEY_TYPE) continue
       for (const meta of Array.isArray(group.userCredentialMetadatas) ? group.userCredentialMetadatas : []) {
         const credential = meta?.credential
+        const id = typeof credential?.id === 'string' && PASSKEY_ID.test(credential.id) ? credential.id : ''
         const label = typeof credential?.userLabel === 'string' ? credential.userLabel.trim().slice(0, 100) : ''
-        if (!label) continue
-        keys.push(Object.freeze({label, created: Number.isFinite(credential.createdDate) ? credential.createdDate : 0}))
+        if (!id || !label) continue
+        keys.push(Object.freeze({id, label, created: Number.isFinite(credential.createdDate) ? credential.createdDate : 0}))
       }
     }
     return Object.freeze(keys.sort((a, b) => a.created - b.created))
