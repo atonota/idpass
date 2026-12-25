@@ -37,6 +37,7 @@
       <dt>{{ _("Ödenen dönemin sonu") }}</dt>
       <dd>{{ payment.period_text | e }}</dd>
     </dl>
+    <p><a href="/idpass-invoice?invoice={{ payment.invoice | urlencode }}">{{ _("Satış belgesini aç") }}</a></p>
     {% else %}
       {% if payment.notice == "cancelled" %}
       <p role="status">{{ _("Ödeme yapılmadı. İsterseniz yeniden deneyin.") }}</p>

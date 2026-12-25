@@ -20,7 +20,10 @@
   "payment_key",
   "paid_at",
   "period_end",
-  "opened_by"
+  "opened_by",
+  "payment_intent",
+  "refunded_cents",
+  "price_version"
  ],
  "fields": [
   {
@@ -156,6 +159,32 @@
    "reqd": 1,
    "read_only": 1,
    "description": "Owner who started the payment."
+  },
+  {
+   "fieldname": "payment_intent",
+   "label": "Payment Intent",
+   "fieldtype": "Data",
+   "length": 255,
+   "unique": 1,
+   "read_only": 1,
+   "description": "Stripe payment of this invoice. Refunds and reconciliation find the invoice by it."
+  },
+  {
+   "fieldname": "refunded_cents",
+   "label": "Refunded Cents",
+   "fieldtype": "Long Int",
+   "default": "0",
+   "non_negative": 1,
+   "read_only": 1,
+   "description": "Sum of the succeeded Stripe refunds in cents. Never more than the total."
+  },
+  {
+   "fieldname": "price_version",
+   "label": "Price Version",
+   "fieldtype": "Data",
+   "length": 32,
+   "read_only": 1,
+   "description": "Approved price list of the quote, for example 2026-12. Prices exclude VAT."
   }
  ],
  "permissions": [

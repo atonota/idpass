@@ -53,3 +53,28 @@ En yalın ve en güvenli yol şudur: Aynı kurallar panelin içinde Python ile u
 - Webhook ucu her adresten dakikada en çok 300 istek kabul eder.
 - Stripe'ın otomatik para birimi çevirmesi kapalıdır. Müşteri onaylı fiyatı ABD doları olarak öder. Deneme hesabında bu çevirme açıktı ve sayfa Türk lirası gösterdi.
 - Kart bilgisi panele hiç gelmez. Kartı Stripe'ın kendi sayfası alır.
+
+## Ödeme dökümü, satış belgesi ve iade
+
+Proje sahibi 25 Aralık 2026 Cuma günü üç görevin Stripe deneme modunda denenmesine karar verdi. Görevler IP-U07, IP-U09 ve IP-U12'dir.
+
+### Ödeme dökümü (IP-U07)
+
+- Ödenen fatura Stripe'ın ödeme kimliğini saklar. Kimlik `pi_` ile başlar.
+- Sistem yöneticisi `idpass_cloud.payments.reconcile` ucunu çağırır. Uç faturayı Stripe'taki tahsilatla ve bakiye kaydıyla karşılaştırır.
+- Tutar, para birimi ya da iade tutmazsa uç farkları listeler.
+
+### Satış belgesi (IP-U09)
+
+- Ödenen her fatura `/idpass-invoice` sayfasında satış belgesi olarak açılır.
+- Belge alıcıyı, kalemleri, toplamı ve fiyat sürümünü gösterir. Fiyat sürümü 2026-12'dir.
+- Belge "Tutarlara KDV dahil değildir." yazar. Belge e-fatura yerine geçmez. Vergi kararını finans sorumlusu verir.
+- Belgeyi yalnız aynı kurumun fatura yetkisi olan üyesi açar. Başka kurumun üyesi aynı reddi alır. Olmayan ya da ödenmemiş belge de aynı reddi alır.
+
+### İade (IP-U12)
+
+- Stripe'ın başarılı iade bildirimi bir iade kaydı açar. Kayıt Stripe'ın iade kimliğiyle adlanır.
+- Aynı iadenin ikinci bildirimi yeni kayıt açmaz. Bakiye ikinci kez düşmez.
+- İadelerin toplamı ödenen tutarı geçemez. Geçen iade hata kaydına yazılır.
+- İade müşterinin satış belgesinde "Hareketler" bölümünde görünür.
+- Tam iade ek hizmet hakkını bugün kapatmaz. Bu kural ürün sahibinin kararını bekler.

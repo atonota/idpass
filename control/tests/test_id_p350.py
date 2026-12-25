@@ -108,6 +108,15 @@ class Invoices:
         row = self.rows.get(name)
         return dict(row) if row else None
 
+    def find_by_payment_intent(self, payment_intent, *, for_update=False):
+        for row in self.rows.values():
+            if row.get("payment_intent") == payment_intent:
+                return dict(row)
+        return None
+
+    def set_refunded(self, name, cents):
+        self.rows[name]["refunded_cents"] = cents
+
     def lock_organization(self, organization):
         self.locks.append(organization)
 
@@ -121,12 +130,13 @@ class Invoices:
         row.update(checkout_session=session_id, checkout_url=url, checkout_expires_at=expires_at)
         return True
 
-    def mark_paid(self, name, payment_key, paid_at, period_end):
+    def mark_paid(self, name, payment_key, paid_at, period_end, payment_intent=None):
         row = self.rows[name]
         self.marks.append(name)
         if row["status"] != "Open":
             return False
-        row.update(status="Paid", payment_key=payment_key, paid_at=paid_at, period_end=period_end)
+        row.update(status="Paid", payment_key=payment_key, paid_at=paid_at, period_end=period_end,
+                   payment_intent=payment_intent)
         return True
 
 
@@ -176,7 +186,8 @@ class Stripe:
     def __call__(self, request, timeout):
         self.calls.append({"url": request.full_url, "method": request.get_method(), "timeout": timeout,
                            "headers": dict(request.header_items()),
-                           "form": urllib.parse.parse_qsl(request.data.decode(), keep_blank_values=True)})
+                           "form": urllib.parse.parse_qsl(request.data.decode(), keep_blank_values=True)
+                           if request.data else []})
         if self.fail:
             raise OSError("network down")
         return Response(self.status, self.answer)
@@ -215,10 +226,10 @@ def event(invoice, *, kind="checkout.session.completed", livemode=False, amount=
                        "data": {"object": session}}).encode()
 
 
-def deliver(raw, invoices, entitlements, *, header=None, at=NOW, log=None):
+def deliver(raw, invoices, entitlements, *, header=None, at=NOW, log=None, refunds=None):
     return payments.apply_stripe_event(raw, header if header is not None else stripe_header(raw, at=at),
                                        secret=HOOK_SECRET, invoices=invoices, entitlements=entitlements,
-                                       clock=lambda: at, log=log)
+                                       clock=lambda: at, log=log, refunds=refunds)
 
 
 def paid_invoice():

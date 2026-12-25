@@ -44,6 +44,9 @@ else:
     from .records import BACKEND_ERRORS
 
 INVOICE_DOCTYPE = "Idpass Invoice"
+REFUND_DOCTYPE = "Idpass Refund"
+# The approved price list (docs/kararlar/ip-u01-satis-kosullari.md). Prices exclude VAT.
+PRICE_VERSION = "2026-12"
 ADDON_DOCTYPE = "Idpass Addon Subscription"
 SECRET_KEY_SETTING = "idpass_stripe_secret_key"
 WEBHOOK_SECRET_SETTING = "idpass_stripe_webhook_secret"
@@ -51,20 +54,27 @@ PLAN = "monthly"
 OPEN, PAID = "Open", "Paid"
 ALLOWED_FIELDS = frozenset({"organization", "quote_id"})
 PAID_EVENTS = frozenset({"checkout.session.completed", "checkout.session.async_payment_succeeded"})
+REFUND_EVENTS = frozenset({"refund.created", "refund.updated"})
 ADDONS = (("branding", "branding_cents"), ("connections", "connection_cents"))
 TEST_KEY = re.compile(r"^sk_test_[A-Za-z0-9]+$")
 WEBHOOK_SECRET = re.compile(r"^whsec_[A-Za-z0-9_]+$")
 TEST_SESSION = re.compile(r"^cs_test_[A-Za-z0-9_]{1,200}$")
+# Stripe test-mode payment, charge and refund ids carry no "test" mark. Live events are refused before.
+PAYMENT_INTENT = re.compile(r"^pi_[A-Za-z0-9_]{1,200}$")
+CHARGE = re.compile(r"^ch_[A-Za-z0-9_]{1,200}$")
+REFUND = re.compile(r"^re_[A-Za-z0-9_]{1,200}$")
 SEGMENT = re.compile(r"^[A-Za-z0-9._~-]{1,255}$")
 SIGNATURE_TOLERANCE = 300
 # Stripe keeps a Checkout page open for 30 minutes at least and 24 hours at most.
 CHECKOUT_MIN = timedelta(minutes=31)
 CHECKOUT_MAX = timedelta(hours=24)
-LOGGED = frozenset({"unknown-invoice", "session-mismatch", "amount-mismatch", "period-overlap"})
+LOGGED = frozenset({"unknown-invoice", "session-mismatch", "amount-mismatch", "period-overlap",
+                    "unknown-payment", "refund-mismatch", "refund-too-large"})
 MAX_BODY_BYTES = 64 * 1024
 INVOICE_FIELDS = ("name", "organization", "quote_id", "currency", "usage_cents", "branding_cents",
                   "connection_cents", "total_cents", "status", "checkout_session", "checkout_url",
-                  "checkout_expires_at", "payment_key", "paid_at", "period_end", "opened_by")
+                  "checkout_expires_at", "payment_key", "paid_at", "period_end", "opened_by",
+                  "payment_intent", "refunded_cents", "price_version")
 CENT_FIELDS = ("usage_cents", "branding_cents", "connection_cents", "total_cents")
 
 
@@ -90,6 +100,9 @@ class NotApproved(PaymentError):
 
 class CheckoutUnavailable(PaymentError):
     pass
+
+
+LINE_KINDS = (("usage", "usage_cents"), ("branding", "branding_cents"), ("connections", "connection_cents"))
 
 
 def invoice_name(organization: str, quote_id: str) -> str:
@@ -170,23 +183,11 @@ class StripeTestCheckout:
                 raise CheckoutUnavailable("Teklif doğrulanamadı")
             fields.append(("expires_at", str(expires_at)))
         form = urllib.parse.urlencode(fields).encode("ascii")
-        request = urllib.request.Request(
+        session = self._call(urllib.request.Request(
             "https://api.stripe.com/v1/checkout/sessions", data=form, method="POST",
             headers={"Authorization": f"Bearer {self._key}", "Content-Type": "application/x-www-form-urlencoded",
                      "Idempotency-Key": _segment(idempotency_key, "Teklif doğrulanamadı")},
-        )
-        try:
-            response = self._open(request, timeout=self._timeout)
-            status = getattr(response, "status", None)
-            body = response.read(MAX_BODY_BYTES)
-        except Exception:  # noqa: BLE001 - any transport failure is the same answer for the customer
-            raise CheckoutUnavailable("Ödeme sağlayıcısı yanıt vermedi") from None
-        if status != 200:
-            raise CheckoutUnavailable("Ödeme sağlayıcısı yanıt vermedi")
-        try:
-            session = json.loads(body)
-        except ValueError:
-            raise bad from None
+        ))
         if not isinstance(session, Mapping) or not isinstance(session.get("id"), str):
             raise bad
         if not TEST_SESSION.fullmatch(session["id"]) or session.get("livemode") is not False:
@@ -198,6 +199,33 @@ class StripeTestCheckout:
         if isinstance(expires, bool) or not isinstance(expires, int) or expires <= 0:
             raise bad
         return {"id": session["id"], "url": url, "expires_at": _moment_text(datetime.fromtimestamp(expires, UTC))}
+
+    def _call(self, request):
+        try:
+            response = self._open(request, timeout=self._timeout)
+            status = getattr(response, "status", None)
+            body = response.read(MAX_BODY_BYTES)
+        except Exception:  # noqa: BLE001 - any transport failure is the same answer for the customer
+            raise CheckoutUnavailable("Ödeme sağlayıcısı yanıt vermedi") from None
+        if status != 200:
+            raise CheckoutUnavailable("Ödeme sağlayıcısı yanıt vermedi")
+        try:
+            return json.loads(body)
+        except ValueError:
+            raise CheckoutUnavailable("Ödeme oturumu doğrulanamadı") from None
+
+    def payment_view(self, payment_intent: str) -> dict:
+        """Stripe's payment with its charge and balance transaction. Only reads. Test mode only."""
+        if not isinstance(payment_intent, str) or not PAYMENT_INTENT.fullmatch(payment_intent):
+            raise CheckoutUnavailable("Ödeme kimliği geçersiz")
+        query = urllib.parse.urlencode({"expand[]": "latest_charge.balance_transaction"})
+        answer = self._call(urllib.request.Request(
+            f"https://api.stripe.com/v1/payment_intents/{payment_intent}?{query}", method="GET",
+            headers={"Authorization": f"Bearer {self._key}"},
+        ))
+        if not isinstance(answer, Mapping) or answer.get("livemode") is not False:
+            raise CheckoutUnavailable("Ödeme kaydı doğrulanamadı")
+        return dict(answer)
 
 
 def _organization(body: Mapping, session, access) -> tuple[str, str]:
@@ -248,6 +276,12 @@ def _clean_invoice(row: object) -> dict:
             raise CheckoutUnavailable("Fatura kaydı doğrulanamadı")
     if clean["status"] not in (OPEN, PAID):
         raise CheckoutUnavailable("Fatura kaydı doğrulanamadı")
+    refunded = clean["refunded_cents"] or 0
+    if isinstance(refunded, str) and refunded.isdigit():
+        refunded = int(refunded)
+    if isinstance(refunded, bool) or not isinstance(refunded, int) or not 0 <= refunded <= clean["total_cents"]:
+        raise CheckoutUnavailable("Fatura kaydı doğrulanamadı")
+    clean["refunded_cents"] = refunded
     return clean
 
 
@@ -340,7 +374,8 @@ def start_checkout(body: object, *, session, access, quotes, verifier, consents,
         "usage_cents": quote["lines"]["usage"], "branding_cents": quote["lines"]["branding"],
         "connection_cents": quote["lines"]["connections"], "total_cents": quote["total"], "status": OPEN,
         "checkout_session": None, "checkout_url": None, "checkout_expires_at": None, "payment_key": None,
-        "paid_at": None, "period_end": None, "opened_by": user,
+        "paid_at": None, "period_end": None, "opened_by": user, "payment_intent": None, "refunded_cents": 0,
+        "price_version": PRICE_VERSION,
     }
     try:
         opened = invoices.open_once(dict(row))
@@ -398,7 +433,7 @@ def _result(status: str, reason: str | None = None) -> dict:
 
 
 def apply_stripe_event(raw: bytes, signature: str, *, secret: str, invoices, entitlements,
-                       clock=lambda: datetime.now(UTC), log=None) -> dict:
+                       clock=lambda: datetime.now(UTC), log=None, refunds=None) -> dict:
     """Keep one Stripe payment result as one paid invoice and one add-on right.
 
     invoices.read(name, for_update=True) -> row | None   holds the invoice row until the request ends
@@ -431,6 +466,8 @@ def apply_stripe_event(raw: bytes, signature: str, *, secret: str, invoices, ent
     # Live events need a separate approval. They never reach an invoice here.
     if event.get("livemode") is not False:
         return _result("rejected", "live-event")
+    if event["type"] in REFUND_EVENTS:
+        return _apply_refund(event, invoices=invoices, refunds=refunds, now=now, log=log)
     if event["type"] not in PAID_EVENTS:
         return _result("ignored")
     data = event.get("data")
@@ -443,9 +480,10 @@ def apply_stripe_event(raw: bytes, signature: str, *, secret: str, invoices, ent
         return _result("ignored")
     name, session_id = session.get("client_reference_id"), session.get("id")
     amount, currency = session.get("amount_total"), session.get("currency")
+    intent = session.get("payment_intent")
     if not isinstance(name, str) or not SEGMENT.fullmatch(name) or not isinstance(session_id, str) \
             or not TEST_SESSION.fullmatch(session_id) or isinstance(amount, bool) or not isinstance(amount, int) \
-            or not isinstance(currency, str):
+            or not isinstance(currency, str) or not isinstance(intent, str) or not PAYMENT_INTENT.fullmatch(intent):
         return _result("rejected", "bad-event")
 
     details = {"event": event.get("id"), "session": session_id, "invoice": name, "amount": amount}
@@ -461,7 +499,8 @@ def apply_stripe_event(raw: bytes, signature: str, *, secret: str, invoices, ent
 
     changed = False
     if invoice["status"] == OPEN:
-        changed = invoices.mark_paid(name, session_id, _moment_text(now), _moment_text(add_month(now))) is True
+        changed = invoices.mark_paid(name, session_id, _moment_text(now), _moment_text(add_month(now)),
+                                     payment_intent=intent) is True
     saved = _clean_invoice(invoices.read(name, for_update=True))
     if saved["status"] != PAID or saved["payment_key"] != session_id:
         return _result("kept", "not-open")
@@ -478,12 +517,145 @@ def apply_stripe_event(raw: bytes, signature: str, *, secret: str, invoices, ent
     return _result("paid" if changed else "duplicate")
 
 
+def _apply_refund(event: Mapping, *, invoices, refunds, now: datetime, log) -> dict:
+    """Keep one succeeded Stripe refund once and lower the paid balance once.
+
+    invoices.find_by_payment_intent(payment_intent, for_update=True) -> row | None
+    invoices.set_refunded(name, cents)
+    refunds.record_once(row) -> {"created": bool, "refund": row}
+    refunds.for_invoice(name) -> [row]
+    """
+    if refunds is None:
+        raise RuntimeError("refund store")
+    data = event.get("data")
+    refund = data.get("object") if isinstance(data, Mapping) else None
+    if not isinstance(refund, Mapping):
+        return _result("rejected", "bad-event")
+    refund_id, amount, currency = refund.get("id"), refund.get("amount"), refund.get("currency")
+    intent, charge = refund.get("payment_intent"), refund.get("charge")
+    if not isinstance(refund_id, str) or not REFUND.fullmatch(refund_id) or isinstance(amount, bool) \
+            or not isinstance(amount, int) or amount <= 0 or not isinstance(currency, str) \
+            or not isinstance(intent, str) or not PAYMENT_INTENT.fullmatch(intent) \
+            or (charge is not None and (not isinstance(charge, str) or not CHARGE.fullmatch(charge))):
+        return _result("rejected", "bad-event")
+    if refund.get("status") != "succeeded":
+        return _result("ignored")
+    details = {"event": event.get("id"), "refund": refund_id, "payment_intent": intent, "amount": amount}
+
+    def kept(reason):
+        if log is not None:
+            log(reason, details)
+        return _result("kept", reason)
+
+    found = invoices.find_by_payment_intent(intent, for_update=True)
+    if found is None:
+        return kept("unknown-payment")
+    invoice = _clean_invoice(found)
+    if invoice["status"] != PAID or invoice["currency"] != currency.upper():
+        return kept("refund-mismatch")
+    saved = [row for row in refunds.for_invoice(invoice["name"])]
+    if any(row["name"] == refund_id for row in saved):
+        return _result("duplicate")
+    if sum(row["amount_cents"] for row in saved) + amount > invoice["total_cents"]:
+        return kept("refund-too-large")
+    result = refunds.record_once({
+        "name": refund_id, "invoice": invoice["name"], "organization": invoice["organization"],
+        "amount_cents": amount, "currency": invoice["currency"], "payment_intent": intent, "charge": charge,
+        "refunded_at": _moment_text(now),
+    })
+    if not isinstance(result, Mapping) or result.get("created") is not True:
+        return _result("duplicate")
+    invoices.set_refunded(invoice["name"], sum(row["amount_cents"] for row in refunds.for_invoice(invoice["name"])))
+    return _result("refunded")
+
+
+def reconcile_payment(invoice: Mapping, payment: Mapping) -> dict:
+    """Compare the panel's paid invoice with Stripe's payment, charge and balance transaction."""
+    row = _clean_invoice(invoice)
+    problems = []
+    charge = payment.get("latest_charge") if isinstance(payment, Mapping) else None
+    charge = charge if isinstance(charge, Mapping) else {}
+    balance = charge.get("balance_transaction")
+    balance = balance if isinstance(balance, Mapping) else {}
+    currency = row["currency"].lower()
+    if row["status"] != PAID:
+        problems.append("invoice-not-paid")
+    if payment.get("id") != row["payment_intent"]:
+        problems.append("payment-intent")
+    if payment.get("status") != "succeeded" or payment.get("amount_received") != row["total_cents"] \
+            or payment.get("currency") != currency:
+        problems.append("payment")
+    if charge.get("paid") is not True or charge.get("amount") != row["total_cents"] or charge.get("currency") != currency:
+        problems.append("charge")
+    if balance.get("type") != "charge" or balance.get("amount") != row["total_cents"] or balance.get("currency") != currency:
+        problems.append("balance-transaction")
+    if charge.get("amount_refunded", 0) != row["refunded_cents"]:
+        problems.append("refunded")
+    return {"status": "mismatch" if problems else "match", "invoice": row["name"],
+            "payment_intent": payment.get("id"), "charge": charge.get("id"), "balance_transaction": balance.get("id"),
+            "amount": row["total_cents"], "currency": row["currency"], "refunded": row["refunded_cents"],
+            "problems": problems}
+
+
+def sales_document(body: object, *, session, access, invoices, organizations, refunds) -> dict:
+    """The sales record of one paid invoice, for a billing member of its own organization only.
+
+    A missing, unpaid or foreign invoice gets the same answer, so nobody learns another invoice exists.
+    """
+    if not isinstance(body, Mapping) or set(body) != {"invoice"}:
+        raise InvalidRequest("İstek geçersiz")
+    name = body["invoice"]
+    denied = PermissionDenied("Bu belgeyi açamazsınız.")
+    if not isinstance(name, str) or not re.fullmatch(r"[0-9a-f]{64}", name):
+        raise denied
+    try:
+        user = session.current_user()
+    except BACKEND_ERRORS:
+        raise NotSignedIn("Oturum doğrulanamadı") from None
+    if not isinstance(user, str) or user.strip() in ("", "Guest"):
+        raise NotSignedIn("Oturum açmanız gerekiyor")
+    try:
+        found = invoices.read(name)
+    except BACKEND_ERRORS:
+        raise denied from None
+    if found is None:
+        raise denied
+    invoice = _clean_invoice(found)
+    try:
+        allowed = invoice["organization"] in access.member_organizations(user) \
+            and access.can_view_billing(user, invoice["organization"]) is True
+    except BACKEND_ERRORS:
+        allowed = False
+    if not allowed or invoice["status"] != PAID:
+        raise denied
+    movements = [{"kind": "payment", "amount": _plan.money(invoice["total_cents"]), "at": invoice["paid_at"]}]
+    for row in sorted(refunds.for_invoice(name), key=lambda item: (item["refunded_at"], item["name"])):
+        movements.append({"kind": "refund", "amount": _plan.money(row["amount_cents"]), "at": row["refunded_at"],
+                          "refund": row["name"]})
+    return {
+        "number": "IDP-" + name[:12].upper(),
+        "invoice": name,
+        "buyer": {"organization": invoice["organization"], "name": organizations.display_name(invoice["organization"])},
+        "lines": [{"kind": kind, "amount": _plan.money(invoice[field])} for kind, field in LINE_KINDS],
+        "total": _plan.money(invoice["total_cents"]),
+        "currency": invoice["currency"],
+        "tax": "vat-excluded",
+        "price_version": invoice["price_version"] or PRICE_VERSION,
+        "quote_id": invoice["quote_id"],
+        "paid_at": invoice["paid_at"],
+        "period_end": invoice["period_end"],
+        "refunded": _plan.money(invoice["refunded_cents"]),
+        "balance": _plan.money(invoice["total_cents"] - invoice["refunded_cents"]),
+        "movements": movements,
+    }
+
+
 def handle_webhook(raw: bytes, signature: str, *, secret: str, invoices, entitlements,
-                   clock=lambda: datetime.now(UTC), log=None) -> tuple[int, dict]:
+                   clock=lambda: datetime.now(UTC), log=None, refunds=None) -> tuple[int, dict]:
     """HTTP answer for Stripe: 400 for an untrusted call, 503 to ask for a retry, otherwise 200."""
     try:
         result = apply_stripe_event(raw, signature, secret=secret, invoices=invoices, entitlements=entitlements,
-                                    clock=clock, log=log)
+                                    clock=clock, log=log, refunds=refunds)
     except (PaymentError, *BACKEND_ERRORS):
         return 503, _result("retry")
     return (400 if result["status"] == "rejected" else 200), result
@@ -570,14 +742,22 @@ class FrappeInvoices:
         })
         return True
 
-    def mark_paid(self, name, payment_key, paid_at, period_end) -> bool:
+    def mark_paid(self, name, payment_key, paid_at, period_end, payment_intent=None) -> bool:
         row = self.read(name, for_update=True)
         if not row or row["status"] != OPEN:
             return False
         self._frappe.db.set_value(INVOICE_DOCTYPE, name, {
             "status": PAID, "payment_key": payment_key, "paid_at": paid_at, "period_end": period_end,
+            "payment_intent": payment_intent,
         })
         return True
+
+    def find_by_payment_intent(self, payment_intent: str, *, for_update: bool = False):
+        name = self._frappe.db.get_value(INVOICE_DOCTYPE, {"payment_intent": payment_intent}, "name")
+        return self.read(name, for_update=for_update) if name else None
+
+    def set_refunded(self, name: str, cents: int) -> None:
+        self._frappe.db.set_value(INVOICE_DOCTYPE, name, "refunded_cents", cents)
 
 
 
@@ -622,6 +802,40 @@ class FrappeEntitlements:
                 continue
             created.append(key)
         return created
+
+
+REFUND_FIELDS = ("name", "invoice", "organization", "amount_cents", "currency", "payment_intent", "charge",
+                 "refunded_at")
+
+
+class FrappeRefunds:
+    """Refund rows are named by Stripe's refund id. The primary key keeps one row per refund."""
+
+    def __init__(self, frappe_module=None):
+        self._frappe = _require_frappe(frappe_module)
+
+    def for_invoice(self, invoice: str) -> list:
+        rows = self._frappe.get_all(REFUND_DOCTYPE, filters={"invoice": invoice}, fields=list(REFUND_FIELDS),
+                                    limit_page_length=0)
+        return [dict(row) for row in rows]
+
+    def record_once(self, row: dict) -> dict:
+        f = self._frappe
+        doc = f.get_doc({"doctype": REFUND_DOCTYPE, **{k: v for k, v in row.items() if k != "name" and v is not None}})
+        doc.name = row["name"]
+        try:
+            doc.insert(ignore_permissions=True)
+        except f.DuplicateEntryError:
+            return {"created": False, "refund": row}
+        return {"created": True, "refund": row}
+
+
+class FrappeOrganizations:
+    def __init__(self, frappe_module=None):
+        self._frappe = _require_frappe(frappe_module)
+
+    def display_name(self, organization: str) -> str:
+        return self._frappe.db.get_value(_plan.ORGANIZATION_DOCTYPE, organization, "organization_name") or organization
 
 
 def _setting(f, key: str, pattern) -> str:
@@ -691,8 +905,24 @@ def stripe_webhook(**_parsed):
         code, body = 503, _result("retry")
     else:
         code, body = handle_webhook(raw, f.get_request_header("Stripe-Signature") or "", secret=secret,
-                                    invoices=FrappeInvoices(f), entitlements=FrappeEntitlements(f), log=_log(f))
+                                    invoices=FrappeInvoices(f), entitlements=FrappeEntitlements(f), log=_log(f),
+                                    refunds=FrappeRefunds(f))
     if code != 200:
         f.db.rollback()
     f.local.response["http_status_code"] = code
     return body
+
+
+@_post
+def reconcile(invoice=None, **_ignored):
+    """Frappe endpoint: idpass_cloud.payments.reconcile. A System Manager compares one invoice with Stripe."""
+    f = _require_frappe(None)
+    if "System Manager" not in f.get_roles():
+        f.throw("Bu işlem için yetkiniz yok", f.PermissionError)
+    row = FrappeInvoices(f).read(invoice) if isinstance(invoice, str) and re.fullmatch(r"[0-9a-f]{64}", invoice) else None
+    if row is None or not row.get("payment_intent"):
+        f.throw("Ödenmiş fatura bulunamadı", f.ValidationError)
+    try:
+        return reconcile_payment(row, provider_from_frappe(f).payment_view(row["payment_intent"]))
+    except PaymentError as error:
+        f.throw(str(error), f.ValidationError)
