@@ -30,7 +30,18 @@ jobs:
       - uses: dart-lang/setup-dart@cee4e449d4fea02e63936d7de06aebedcd436e91 # v1
         with:
           sdk: '3.14.5'
+      # Cache dependencies only. The Spring integration test installs the SDK afresh.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            ${{ runner.temp }}/trial-m2/repository
+            !${{ runner.temp }}/trial-m2/repository/dev/idpass
+            !**/*.lastUpdated
+          key: maven-${{ runner.os }}-${{ runner.arch }}-v1-${{ hashFiles('tests/id-193.test.mjs', 'tests/id-199.test.mjs', 'tests/id-p319.test.mjs') }}
       - run: node --test tests/*.test.mjs
+        env:
+          IDPASS_P319_M2_VOLUME: ${{ runner.temp }}/trial-m2
       - run: npm ci --ignore-scripts
         working-directory: providers/trial
       - run: npm test
