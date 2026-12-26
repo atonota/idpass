@@ -14,6 +14,12 @@ const MAX_ENTRIES = 100
 const MAX_DURATION_SECONDS = 31_536_000
 const MAX_COUNT = 1_000
 const MAX_QUICK_LOGIN_MS = 600_000
+// Login records are kept for 25 months (decision of 26 December 2026). 5651 sayılı kanun asks for
+// the IP address and time of each login. 762 days cover the longest 25 calendar months.
+export const LOGIN_EVENTS_EXPIRATION_SECONDS = 65_836_800
+// Only these Keycloak accounts may read stored login events. They are service accounts of idpass jobs.
+export const LOGIN_EVENT_READERS = Object.freeze(['service-account-idpass-alerts', 'service-account-idpass-config-admin'])
+const EVENT_READ_ROLES = new Set(['view-events', 'manage-events', 'realm-admin'])
 const CONTROL = /[\u0000-\u001f\u007f]/
 const ALIAS = /^[a-z0-9][a-z0-9_-]{0,63}$/i
 const ORGANIZATION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
@@ -147,6 +153,10 @@ const COUNT_RULE = intRange(1, MAX_COUNT, 'Geçersiz sınır değeri')
 const ZEROABLE_COUNT_RULE = intRange(0, MAX_COUNT, 'Geçersiz sınır değeri')
 const QUICK_LOGIN_RULE = intRange(0, MAX_QUICK_LOGIN_MS, 'Geçersiz bekleme süresi')
 const BOOL_RULE = boolRule()
+// History shows any earlier value, for example the old 7 days. A change may only set the 25-month value.
+const EVENTS_EXPIRATION_VIEW_RULE = intRange(1, 10 * MAX_DURATION_SECONDS, 'Geçersiz giriş kaydı süresi')
+const EVENTS_EXPIRATION_WRITE_RULE = intRange(LOGIN_EVENTS_EXPIRATION_SECONDS, LOGIN_EVENTS_EXPIRATION_SECONDS,
+  'Giriş kayıtları 25 ay saklanmalı')
 
 const REALM_DURATION_KEYS = [
   'ssoSessionIdleTimeout',
@@ -164,7 +174,6 @@ const REALM_DURATION_KEYS = [
   'accessCodeLifespanLogin',
   'actionTokenGeneratedByUserLifespan',
   'actionTokenGeneratedByAdminLifespan',
-  'eventsExpiration',
   'waitIncrementSeconds',
   'maxFailureWaitSeconds',
   'maxDeltaTimeSeconds',
@@ -193,6 +202,7 @@ const REALM_BOOL_KEYS = [
 const SAFE_REALM_RULES = new Map([
   ...REALM_DURATION_KEYS.map(key => [key, DURATION_RULE]),
   ...REALM_BOOL_KEYS.map(key => [key, BOOL_RULE]),
+  ['eventsExpiration', EVENTS_EXPIRATION_VIEW_RULE],
   ['failureFactor', COUNT_RULE],
   ['maxTemporaryLockouts', ZEROABLE_COUNT_RULE],
   ['quickLoginCheckMilliSeconds', QUICK_LOGIN_RULE],
@@ -212,8 +222,69 @@ const WRITABLE_REALM_RULES = new Map(
     .filter(([key]) => !PROTECTED_REALM_KEYS.has(key))
     .map(([key, rule]) => key === 'sslRequired'
       ? [key, enumRule(['all', 'external'], 'Geçersiz TLS kuralı')]
-      : [key, rule]),
+      : key === 'eventsExpiration' ? [key, EVENTS_EXPIRATION_WRITE_RULE] : [key, rule]),
 )
+
+const roleNames = value => Array.isArray(value) ? value.filter(item => typeof item === 'string') : []
+
+// Checks a Keycloak realm (the realm file or the live realm) for the login record rules.
+// Login events stay 25 months with IP address and time. Admin events never stay longer.
+// Event details stay out of admin events, and only the listed service accounts read events.
+// Keycloak itself never writes the password, the code or a token into a login event.
+export class LoginEventRetentionAudit {
+  static problems(realm) {
+    if (!isPlainObject(realm)) return ['Geçersiz kimlik alanı yapılandırması']
+    const problems = []
+    if (realm.eventsEnabled !== true) problems.push('Giriş kayıtları kapalı')
+    const expiration = realm.eventsExpiration
+    if (!Number.isInteger(expiration) || expiration < LOGIN_EVENTS_EXPIRATION_SECONDS) {
+      problems.push('Giriş kayıtları 25 aydan kısa saklanıyor')
+    } else if (expiration > LOGIN_EVENTS_EXPIRATION_SECONDS) {
+      problems.push('Giriş kayıtları 25 aydan uzun saklanıyor')
+    }
+    const types = roleNames(realm.enabledEventTypes)
+    for (const type of ['LOGIN', 'LOGIN_ERROR']) {
+      if (!types.includes(type)) problems.push(`${type} olayı kaydedilmiyor`)
+    }
+    // Keycloak keeps admin events forever when this realm attribute is missing.
+    const admin = Number(realm.attributes?.adminEventsExpiration)
+    if (realm.adminEventsEnabled === true &&
+        (!Number.isInteger(admin) || admin < 1 || admin > LOGIN_EVENTS_EXPIRATION_SECONDS)) {
+      problems.push('Yönetim olaylarının süresi giriş kayıtlarının süresini aşıyor')
+    }
+    if (realm.adminEventsDetailsEnabled !== false) problems.push('Yönetim olayları ham ayrıntı saklıyor')
+    problems.push(...LoginEventRetentionAudit.#readerProblems(realm))
+    return problems
+  }
+
+  static #readerProblems(realm) {
+    const problems = []
+    const grants = roles => roleNames(roles).some(role => EVENT_READ_ROLES.has(role))
+    for (const user of Array.isArray(realm.users) ? realm.users : []) {
+      if (!grants(user?.clientRoles?.['realm-management'])) continue
+      if (typeof user.serviceAccountClientId !== 'string' || !LOGIN_EVENT_READERS.includes(user.username)) {
+        problems.push(`Yetkisiz hesap giriş kayıtlarını okuyabilir: ${String(user?.username).slice(0, 64)}`)
+      }
+    }
+    for (const role of Array.isArray(realm.roles?.realm) ? realm.roles.realm : []) {
+      if (grants(role?.composites?.client?.['realm-management'])) {
+        problems.push(`Yetkisiz rol giriş kayıtlarını okuyabilir: ${String(role.name).slice(0, 64)}`)
+      }
+    }
+    for (const group of Array.isArray(realm.groups) ? realm.groups : []) {
+      if (grants(group?.clientRoles?.['realm-management'])) {
+        problems.push(`Yetkisiz grup giriş kayıtlarını okuyabilir: ${String(group.name).slice(0, 64)}`)
+      }
+    }
+    return problems
+  }
+
+  static check(realm) {
+    const problems = LoginEventRetentionAudit.problems(realm)
+    if (problems.length) throw new TypeError(problems.join('. '))
+    return true
+  }
+}
 
 const SAFE_PROVIDER_TOP_RULES = new Map([
   ['enabled', BOOL_RULE],
@@ -1151,4 +1222,24 @@ export class IdentityConfigPanel {
       }
     })
   }
+}
+
+// Command line check of a realm file, for example before a release:
+//   node config-audit.mjs keycloak.json
+// The command prints each problem and exits with code 1 when a login record rule is broken.
+// Browsers have no process object, so the check below never runs there.
+const commandFile = globalThis.process?.argv?.[1]
+if (commandFile && import.meta.url.startsWith('file:') && (await import('node:path')).resolve(commandFile) ===
+    (await import('node:url')).fileURLToPath(import.meta.url)) {
+  const {readFileSync} = await import('node:fs')
+  const file = process.argv[2] ?? new URL('./keycloak.json', import.meta.url)
+  let problems
+  try {
+    problems = LoginEventRetentionAudit.problems(JSON.parse(readFileSync(file, 'utf8')))
+  } catch {
+    problems = ['Realm dosyası okunamadı']
+  }
+  for (const problem of problems) console.error(problem)
+  if (problems.length) process.exitCode = 1
+  else console.log('Giriş kayıtları 25 ay saklanıyor.')
 }

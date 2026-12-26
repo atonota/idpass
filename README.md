@@ -730,7 +730,8 @@ await notifier.drain(source)
 ```
 ## Yeni cihaz girişi uyarısı
 
-Keycloak her girişi `LOGIN` olayı olarak kaydeder. Olaylar 7 gün saklanır.
+Keycloak her girişi `LOGIN` olayı olarak kaydeder. Olaylar 25 ay saklanır.
+Olay kaydında IP adresi ve zaman bulunur. Kayıtta parola, kod ve belirteç bulunmaz.
 Keycloak oturum yenilemesini `REFRESH_TOKEN` olayı olarak kaydeder.
 `@atonota/idpass/alerts` modülü bu olayları sunucuda okur. Modül tarayıcıda çalışmaz.
 Modül tarayıcı bilgisini ve IP adresini birleştirir. Sonra bu değerden bir özet üretir.
@@ -1094,6 +1095,32 @@ const handler = identityConfigHandler(manager)
 - Oturum süreleri (`ssoSessionIdleTimeout` gibi) ve diğer açık ayarlar için önceki (`previous`) ve yeni (`next`) değerler izlenebilir biçimde özetlenir.
 - Sağlayıcı sırları (`config.clientSecret`, `config.signingCertificate` gibi) değiştiğinde değişiklik olayı kaydedilir ancak eski ve yeni gizli değerler `[redacted]` olarak maskelenir; gizli değerler geçmişe, yanıta veya ekran durumuna girmez.
 - `keycloak.json` içinde `adminEventsEnabled` açık, ham gösterimleri tutan `adminEventsDetailsEnabled` ise kapalıdır.
+
+### Giriş kayıtlarının saklama süresi
+
+Giriş kayıtları 25 ay saklanır. Proje sahibi bu kararı 26 Aralık 2026 Cumartesi günü verdi.
+`eventsExpiration` değeri 65836800 saniyedir. Bu süre 762 gündür ve en uzun 25 takvim ayını kapsar.
+Yönetim olaylarının süresi `attributes.adminEventsExpiration` ayarındadır. Bu süre giriş kayıtlarının süresini aşamaz.
+Ayar ekranı yalnız 65836800 değerini kabul eder. Başka değer `400` yanıtı alır.
+
+Realm dosyasını şu komutla denetleyin:
+
+```sh
+node config-audit.mjs keycloak.json
+```
+
+Kural bozulursa komut her sorunu yazar ve 1 koduyla çıkar.
+Aynı denetim kodda `LoginEventRetentionAudit.check(realm)` ile çalışır.
+Komut şu durumlarda hata verir:
+
+1. Giriş kayıtları kapalıysa.
+2. Süre 25 aydan kısa ya da uzunsa.
+3. `LOGIN` ya da `LOGIN_ERROR` olayı kaydedilmiyorsa.
+4. Yönetim olaylarının süresi yoksa ya da daha uzunsa.
+5. Yönetim olayları ham ayrıntı saklıyorsa.
+6. Listede olmayan bir hesap, rol ya da grup kayıtları okuyabiliyorsa.
+
+Kayıtları yalnız `service-account-idpass-alerts` ve `service-account-idpass-config-admin` hesapları okur.
 
 ## Tanınan cihazı unutma
 
