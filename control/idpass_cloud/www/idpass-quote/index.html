@@ -42,7 +42,7 @@
       {% if payment.notice == "cancelled" %}
       <p role="status">{{ _("Ödeme yapılmadı. İsterseniz yeniden deneyin.") }}</p>
       {% elif payment.notice == "done" %}
-      <p role="status">{{ _("Ödeme onayı bekleniyor. Stripe ödemeyi bildirince bu sayfa güncellenir.") }}</p>
+      <p role="status">{{ _("Ödeme onayı bekleniyor. Ödeme sağlayıcısı ödemeyi bildirince bu sayfa güncellenir.") }}</p>
       {% endif %}
 
       {% if payment.status == "approve" %}
@@ -56,7 +56,7 @@
       </form>
       {% elif payment.status == "pay" or payment.status == "waiting" %}
       <p>{{ _("Teklifi onayladınız.") }}</p>
-      <p>{{ _("Kart bilgisini Stripe'ın güvenli ödeme sayfası alır.") }}</p>
+      <p>{{ _("Kart bilgisini ödeme sağlayıcısının güvenli sayfası alır.") }}</p>
       <form method="post" action="/api/method/idpass_cloud.payments.start" data-step="pay">
         <input type="hidden" name="csrf_token" value="{{ payment.csrf | e }}">
         <input type="hidden" name="organization" value="{{ quote.organization | e }}">

@@ -1,0 +1,19 @@
+{% extends "templates/web.html" %}
+
+{% block title %}{{ _("Ödeme") }}{% endblock %}
+
+{% block page_content %}
+<main class="idpass-pay"
+      data-environment="{{ paddle.environment | e }}"
+      data-token="{{ paddle.token | e }}"
+      data-transaction="{{ paddle.transaction | e }}"
+      data-success="{{ paddle.success_url | e }}"
+      data-cancel="{{ paddle.cancel_url | e }}">
+  <h1>{{ _("Ödeme") }}</h1>
+  <p role="status">{{ _("Paddle'ın güvenli ödeme formu açılıyor.") }}</p>
+  <p>{{ _("Kart bilgisini Paddle alır. Vergiyi Paddle hesaplar ve öder.") }}</p>
+  <p class="ip-alert" role="alert" hidden>{{ _("Ödeme formu açılamadı. Sayfayı yenileyin.") }}</p>
+  <p><a href="{{ paddle.cancel_url | e }}">{{ _("Teklif sayfasına dön") }}</a></p>
+</main>
+<script src="https://cdn.paddle.com/paddle/v2/paddle.js"></script>
+{% endblock %}

@@ -1,0 +1,19 @@
+{
+  "event_id": "evt_01jfp356sandbox00000000002",
+  "event_type": "adjustment.updated",
+  "occurred_at": "2026-12-25T11:00:00.000000Z",
+  "notification_id": "ntf_01jfp356sandbox00000000002",
+  "data": {
+    "id": "adj_01jfp356sandbox00000000001",
+    "action": "refund",
+    "type": "full",
+    "transaction_id": "txn_01jfp356sandbox00000000001",
+    "customer_id": "ctm_01jfp356sandbox00000000001",
+    "reason": "Müşteri iade istedi",
+    "currency_code": "USD",
+    "status": "approved",
+    "totals": {"subtotal": "7200", "tax": "1440", "total": "8640", "fee": "0", "earnings": "0", "currency_code": "USD"},
+    "created_at": "2026-12-25T10:59:00.000000Z",
+    "updated_at": "2026-12-25T11:00:00.000000Z"
+  }
+}

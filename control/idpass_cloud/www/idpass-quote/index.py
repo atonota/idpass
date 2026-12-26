@@ -5,8 +5,9 @@ plan.monthly_quote(), which checks the session, the billing permission, the sign
 total. Only the three signed lines are shown. An unsigned extra item never reaches the page.
 
 ID-P350: the page also offers the next step of the paid path to the organization owner. First the
-owner approves the quote (overage_consent.accept). Then the owner opens the Stripe test payment
-page (payments.start). After Stripe reports the payment, the page shows the paid invoice.
+owner approves the quote (overage_consent.accept). Then the owner opens the test payment page of
+the configured provider (payments.start). ID-P356: the provider is Stripe or Paddle. After the provider
+reports the payment, the page shows the paid invoice.
 GET never writes. Both buttons post to endpoints that check everything again on the server.
 """
 
