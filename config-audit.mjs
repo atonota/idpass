@@ -1227,12 +1227,14 @@ export class IdentityConfigPanel {
 // Command line check of a realm file, for example before a release:
 //   node config-audit.mjs keycloak.json
 // The command prints each problem and exits with code 1 when a login record rule is broken.
-// Browsers have no process object, so the check below never runs there.
-const commandFile = globalThis.process?.argv?.[1]
-if (commandFile && import.meta.url.startsWith('file:') && (await import('node:path')).resolve(commandFile) ===
-    (await import('node:url')).fileURLToPath(import.meta.url)) {
-  const {readFileSync} = await import('node:fs')
-  const file = process.argv[2] ?? new URL('./keycloak.json', import.meta.url)
+// Browsers and extension workers have no process object and refuse top-level await,
+// so the check uses only synchronous Node built-ins and never runs there.
+const nodeProcess = globalThis.process
+if (typeof nodeProcess?.argv?.[1] === 'string' && typeof nodeProcess.getBuiltinModule === 'function' &&
+    typeof import.meta.filename === 'string' &&
+    nodeProcess.getBuiltinModule('node:path').resolve(nodeProcess.argv[1]) === import.meta.filename) {
+  const {readFileSync} = nodeProcess.getBuiltinModule('node:fs')
+  const file = nodeProcess.argv[2] ?? new URL('./keycloak.json', import.meta.url)
   let problems
   try {
     problems = LoginEventRetentionAudit.problems(JSON.parse(readFileSync(file, 'utf8')))
@@ -1240,6 +1242,6 @@ if (commandFile && import.meta.url.startsWith('file:') && (await import('node:pa
     problems = ['Realm dosyası okunamadı']
   }
   for (const problem of problems) console.error(problem)
-  if (problems.length) process.exitCode = 1
+  if (problems.length) nodeProcess.exitCode = 1
   else console.log('Giriş kayıtları 25 ay saklanıyor.')
 }

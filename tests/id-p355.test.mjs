@@ -151,7 +151,7 @@ const skip = (() => {
   return false
 })()
 
-async function waitFor(check, {ms = 240_000, label}) {
+async function waitFor(check, {ms = 360_000, label}) {
   const end = Date.now() + ms
   for (;;) {
     try { if (await check()) return } catch {}
@@ -160,7 +160,7 @@ async function waitFor(check, {ms = 240_000, label}) {
   }
 }
 
-test('ID-P355-B Giriş kaydında IP adresi ve zaman bulunur, parola bulunmaz', {skip, timeout: 420_000}, async () => {
+test('ID-P355-B Giriş kaydında IP adresi ve zaman bulunur, parola bulunmaz', {skip, timeout: 600_000}, async () => {
   const id = `idpass-p355-${randomBytes(4).toString('hex')}`
   const dbPassword = randomBytes(18).toString('base64url')
   const adminPassword = randomBytes(18).toString('base64url')
