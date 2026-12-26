@@ -285,6 +285,22 @@ def _clean_invoice(row: object) -> dict:
     return clean
 
 
+def fully_refunded(row: Mapping) -> bool:
+    """A paid invoice whose refunds reach its total. It no longer pays for its month."""
+    return row["status"] == PAID and row["total_cents"] > 0 and row["refunded_cents"] >= row["total_cents"]
+
+
+def _covers_month(row: Mapping) -> bool:
+    return row["status"] == PAID and bool(row["paid_at"]) and bool(row["period_end"]) and not fully_refunded(row)
+
+
+def _close_refunded(rows, entitlements, now: datetime) -> None:
+    # A full refund kept before the close rule left its add-ons open. They end before a new period opens.
+    for row in rows:
+        if fully_refunded(row):
+            entitlements.close_for_invoice(row["name"], now)
+
+
 def start_checkout(body: object, *, session, access, quotes, verifier, consents, invoices, entitlements,
                    provider, clock=lambda: datetime.now(UTC)) -> dict:
     """Open the Stripe page for the owner's approved quote. A repeat returns the same page.
@@ -334,6 +350,9 @@ def start_checkout(body: object, *, session, access, quotes, verifier, consents,
         invoice_found = invoices.read(name)
     except BACKEND_ERRORS:
         raise CheckoutUnavailable("Fatura kaydı okunamadı") from None
+    if invoice_found is not None and fully_refunded(_clean_invoice(invoice_found)):
+        # One quote opens one invoice. A new payment needs a new quote and so a new invoice.
+        raise CheckoutUnavailable("Bu teklifin ödemesi iade edildi. Güncel teklif isteyin.")
     if invoice_found is not None and _clean_invoice(invoice_found)["status"] == PAID:
         return {"status": "paid", "organization": organization, "quote_id": quote_id}
 
@@ -350,12 +369,13 @@ def start_checkout(body: object, *, session, access, quotes, verifier, consents,
         raise CheckoutUnavailable("Ödenecek tutar yok.")
     try:
         others = [_clean_invoice(row) for row in invoices.for_organization(organization) if row.get("name") != name]
+        _close_refunded(others, entitlements, now)
         busy = entitlements.active_period(organization, now) is True
         cancelled = set(entitlements.cancelled_addons(organization))
     except BACKEND_ERRORS:
         raise CheckoutUnavailable("Abonelik kaydı okunamadı") from None
-    paid_period = any(row["status"] == PAID and row["period_end"] and datetime.fromisoformat(row["period_end"]) > now
-                      for row in others)
+    # A fully refunded invoice pays for nothing. Its month is free for a new payment.
+    paid_period = any(_covers_month(row) and datetime.fromisoformat(row["period_end"]) > now for row in others)
     if paid_period or (busy and invoice_found is None):
         raise CheckoutUnavailable("Bu dönemin ödemesi alındı. Yeni ödeme dönem bitince başlar.")
     if any(row["status"] == OPEN and row["checkout_expires_at"] and datetime.fromisoformat(row["checkout_expires_at"]) > now
@@ -504,15 +524,21 @@ def apply_stripe_event(raw: bytes, signature: str, *, secret: str, invoices, ent
     saved = _clean_invoice(invoices.read(name, for_update=True))
     if saved["status"] != PAID or saved["payment_key"] != session_id:
         return _result("kept", "not-open")
+    if fully_refunded(saved):
+        # A redelivered notice of a returned payment opens no right.
+        return _result("duplicate")
     paid_at = datetime.fromisoformat(saved["paid_at"])
-    overlap = [row["name"] for row in map(_clean_invoice, invoices.for_organization(saved["organization"]))
-               if row["name"] != name and row["status"] == PAID and row["paid_at"] and row["period_end"]
+    others = [row for row in map(_clean_invoice, invoices.for_organization(saved["organization"]))
+              if row["name"] != name]
+    overlap = [row["name"] for row in others
+               if _covers_month(row)
                and datetime.fromisoformat(row["paid_at"]) <= paid_at < datetime.fromisoformat(row["period_end"])]
     if overlap:
         # Money was taken for a month that another invoice already paid. The payment is kept for a refund.
         if log is not None:
             log("period-overlap", {**details, "paid_by": overlap})
         return _result("paid", "period-overlap")
+    _close_refunded(others, entitlements, now)
     entitlements.ensure(saved)
     return _result("paid" if changed else "duplicate")
 
@@ -657,7 +683,8 @@ def sales_document(body: object, *, session, access, invoices, organizations, re
         "price_version": invoice["price_version"] or PRICE_VERSION,
         "quote_id": invoice["quote_id"],
         "paid_at": invoice["paid_at"],
-        "period_end": invoice["period_end"],
+        # A fully refunded invoice pays for no period.
+        "period_end": None if fully_refunded(invoice) else invoice["period_end"],
         "refunded": _plan.money(invoice["refunded_cents"]),
         "balance": _plan.money(invoice["total_cents"] - invoice["refunded_cents"]),
         "movements": movements,
@@ -676,9 +703,11 @@ def handle_webhook(raw: bytes, signature: str, *, secret: str, invoices, entitle
 
 
 def payment_state(quote: Mapping, *, user: str, is_owner: bool, consent, invoice, now: datetime) -> dict:
-    """What the quote page offers: approve, pay, waiting, expired, paid or owner-only."""
+    """What the quote page offers: approve, pay, waiting, expired, paid, refunded or owner-only."""
     if invoice is not None:
         row = _clean_invoice(invoice)
+        if fully_refunded(row):
+            return {"status": "refunded", "invoice": row["name"]}
         if row["status"] == PAID:
             return {"status": "paid", "invoice": row["name"], "total": _plan.money(row["total_cents"]),
                     "currency": row["currency"], "paid_at": row["paid_at"], "period_end": row["period_end"]}
