@@ -88,3 +88,18 @@ Proje sahibi 25 Aralık 2026 Cuma günü üç görevin Stripe deneme modunda den
 - Sistem iade toplamını kilitli fatura satırından okur. Böylece aynı anda gelen iki kısmi iade toplamı eksik görmez.
 - Stripe bir iadeyi sonradan başarısız sayabilir. Bu durumda ek hizmetler kapalı kalır. Bu kural da ürün sahibinin kararını bekler.
 - İade bildirimi ödeme bildiriminden önce gelebilir. Bu durumda iade hata kaydına yazılır ve haklar sonra açılır. Bu sıra da ayrı bir iş olarak çözülmeli.
+
+## Paddle ile ödeme (ID-P356)
+
+Stripe Türkiye'deki şirketlere canlı hesap açmıyor. Bu yüzden 26 Aralık 2026 Cumartesi günü Paddle seçildi. Paddle kayıtlı satıcıdır ve satış vergisini kendisi öder.
+
+- `PaddleTestCheckout` sınıfı `StripeTestCheckout` sınıfıyla aynı arayüzü taşır. Sınıf yalnız Paddle deneme anahtarını kabul eder.
+- Sunucu ayarı `idpass_payment_provider` sağlayıcıyı seçer. Değer `stripe` ya da `paddle` olur. Ayar yoksa panel Stripe kullanır.
+- Teklif fiyatı vergisiz kalır. Paddle alıcının vergisini fiyatın üstüne ekler.
+- Panel Paddle bildirimini `Paddle-Signature` imzasıyla denetler. İmzası tutmayan bildirim reddedilir.
+- Aynı ödeme bildirimi ikinci tahsilat yazmaz. Aynı iade bildirimi ikinci iade kaydı açmaz.
+- Paddle iadesi onaylanınca kayda geçer. Tam iade ek hizmetleri kapatır. Kısmi iade ek hizmetleri açık bırakır.
+- Kart bilgisini Paddle'ın formu alır. Form panelin `/idpass-pay` sayfasında açılır.
+- Paddle ödeme sayfasını kendisi kapatmaz. Bu yüzden panel sayfanın süresini kendisi tutar. Süre bitince `/idpass-pay` sayfası açılmaz.
+- Süre bittikten sonra alınan ödeme ek hizmet açmaz. Panel bu ödemeyi hata kaydına yazar. Para bu kayda göre iade edilir.
+- Paddle'da tekrar anahtarı yoktur. Fatura satırı ve kurum kilidi tek işlem açılmasını sağlar. Kayıt yazılamazsa yeniden denemede ikinci bir işlem açılabilir. Ödenmeyen işlem para almaz. Bu işlemin bildirimi gelirse hata kaydına yazılır.

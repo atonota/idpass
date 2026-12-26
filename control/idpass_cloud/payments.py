@@ -14,8 +14,13 @@ checked with Stripe's published method on the untouched body bytes.
 A cancelled add-on ends at the end of the paid period (www/idpass-cancel). The next invoice carries
 no charge for it. Card data never reaches this module. Stripe's hosted page collects it.
 
-Standalone use: start_checkout() and apply_stripe_event() take injected objects.
-Production use: the start() and stripe_webhook() endpoints wire Frappe and site_config.
+ID-P356: Stripe opens no live account for a Turkish company. Paddle is the merchant of record and
+pays the sales tax itself. PaddleTestCheckout has the same interface as StripeTestCheckout and talks to
+the Paddle sandbox only. site_config "idpass_payment_provider" chooses "stripe" (default) or "paddle".
+apply_paddle_event() checks Paddle's signature and keeps the payment and the refund with the same rules.
+
+Standalone use: start_checkout(), apply_stripe_event() and apply_paddle_event() take injected objects.
+Production use: the start(), stripe_webhook() and paddle_webhook() endpoints wire Frappe and site_config.
 """
 
 from __future__ import annotations
@@ -65,10 +70,25 @@ CHARGE = re.compile(r"^ch_[A-Za-z0-9_]{1,200}$")
 REFUND = re.compile(r"^re_[A-Za-z0-9_]{1,200}$")
 SEGMENT = re.compile(r"^[A-Za-z0-9._~-]{1,255}$")
 SIGNATURE_TOLERANCE = 300
+PROVIDER_SETTING = "idpass_payment_provider"
+PROVIDERS = frozenset({"stripe", "paddle"})
+PADDLE_KEY_SETTING = "idpass_paddle_api_key"
+PADDLE_WEBHOOK_SECRET_SETTING = "idpass_paddle_webhook_secret"
+PADDLE_CLIENT_TOKEN_SETTING = "idpass_paddle_client_token"
+PADDLE_SANDBOX_API = "https://sandbox-api.paddle.com"
+# Paddle marks sandbox keys and client tokens. A live key or token is refused.
+PADDLE_SANDBOX_KEY = re.compile(r"^pdl_sdbx_apikey_[A-Za-z0-9_]{10,200}$")
+PADDLE_CLIENT_TOKEN = re.compile(r"^test_[A-Za-z0-9]{10,100}$")
+PADDLE_WEBHOOK_SECRET = re.compile(r"^pdl_ntfset_[A-Za-z0-9_]{10,200}$")
+PADDLE_TRANSACTION = re.compile(r"^txn_[a-z0-9]{26}$")
+PADDLE_ADJUSTMENT = re.compile(r"^adj_[a-z0-9]{26}$")
+PADDLE_PAID_EVENTS = frozenset({"transaction.paid", "transaction.completed"})
+PADDLE_PAID_STATUSES = frozenset({"paid", "completed"})
+PADDLE_REFUND_EVENTS = frozenset({"adjustment.created", "adjustment.updated"})
 # Stripe keeps a Checkout page open for 30 minutes at least and 24 hours at most.
 CHECKOUT_MIN = timedelta(minutes=31)
 CHECKOUT_MAX = timedelta(hours=24)
-LOGGED = frozenset({"unknown-invoice", "session-mismatch", "amount-mismatch", "period-overlap",
+LOGGED = frozenset({"unknown-invoice", "session-mismatch", "amount-mismatch", "period-overlap", "late-payment",
                     "unknown-payment", "refund-mismatch", "refund-too-large"})
 MAX_BODY_BYTES = 64 * 1024
 INVOICE_FIELDS = ("name", "organization", "quote_id", "currency", "usage_cents", "branding_cents",
@@ -228,6 +248,95 @@ class StripeTestCheckout:
         return dict(answer)
 
 
+def _cents(value: object) -> int | None:
+    """Paddle sends amounts as strings of whole minor units, for example "7200"."""
+    if isinstance(value, str) and re.fullmatch(r"0|[1-9][0-9]{0,14}", value):
+        return int(value)
+    return None
+
+
+class PaddleTestCheckout:
+    """Paddle Billing adapter for the sandbox. The same interface as StripeTestCheckout.
+
+    Paddle is the merchant of record. The approved price excludes tax, so the price uses tax_mode
+    "external" and Paddle adds the buyer's sales tax on top. Paddle keeps and pays that tax.
+    Paddle has no idempotency key. One invoice row and its organization lock keep one transaction.
+    checkout_url is the panel's own payment page. Paddle.js opens the card form on that page.
+    """
+
+    mode = "test"
+    name = "paddle"
+
+    def __init__(self, *, api_key: str, checkout_url: str, opener=None, timeout: int = 20,
+                 clock=lambda: datetime.now(UTC)):
+        if not isinstance(api_key, str) or not PADDLE_SANDBOX_KEY.fullmatch(api_key):
+            raise TypeError("Yalnız Paddle deneme anahtarı kabul edilir")
+        page = _https(checkout_url)
+        if not page or urllib.parse.urlsplit(page).query or urllib.parse.urlsplit(page).fragment:
+            raise TypeError("Geçersiz ödeme sayfası adresi")
+        self._key = api_key
+        self._page = page
+        self._open = opener or urllib.request.build_opener(_NoRedirect).open
+        self._timeout = timeout
+        self._clock = clock
+
+    def create_session(self, *, order_id: str, plan: str, amount: int, currency: str, idempotency_key: str,
+                       expires_at: int | None = None) -> dict:
+        bad = CheckoutUnavailable("Ödeme oturumu doğrulanamadı")
+        order_id = _segment(order_id, "Teklif doğrulanamadı")
+        title = f"idpass {_segment(plan, 'Teklif doğrulanamadı')}"
+        _segment(idempotency_key, "Teklif doğrulanamadı")
+        if isinstance(amount, bool) or not isinstance(amount, int) or amount <= 0 \
+                or not isinstance(currency, str) or not re.fullmatch(r"[A-Z]{3}", currency):
+            raise CheckoutUnavailable("Teklif doğrulanamadı")
+        if expires_at is None:
+            expires_at = int((self._clock() + CHECKOUT_MAX).timestamp())
+        if isinstance(expires_at, bool) or not isinstance(expires_at, int) or expires_at <= 0:
+            raise CheckoutUnavailable("Teklif doğrulanamadı")
+        body = {
+            "items": [{"quantity": 1, "price": {
+                "description": title, "name": title, "tax_mode": "external",
+                "unit_price": {"amount": str(amount), "currency_code": currency},
+                "product": {"name": title, "tax_category": "standard"},
+            }}],
+            "currency_code": currency,
+            "collection_mode": "automatic",
+            "custom_data": {"idpass_invoice": order_id},
+            "checkout": {"url": self._page},
+        }
+        answer = self._call(urllib.request.Request(
+            f"{PADDLE_SANDBOX_API}/transactions", data=json.dumps(body, separators=(",", ":")).encode(),
+            method="POST", headers={"Authorization": f"Bearer {self._key}", "Content-Type": "application/json"},
+        ))
+        data = answer.get("data") if isinstance(answer, Mapping) else None
+        if not isinstance(data, Mapping) or not isinstance(data.get("id"), str) \
+                or not PADDLE_TRANSACTION.fullmatch(data["id"]) or data.get("status") not in ("ready", "draft"):
+            raise bad
+        custom = data.get("custom_data")
+        if not isinstance(custom, Mapping) or custom.get("idpass_invoice") != order_id:
+            raise bad
+        checkout = data.get("checkout")
+        url = _https(checkout.get("url")) if isinstance(checkout, Mapping) else None
+        # Paddle adds the transaction to the page address: <page>?_ptxn=txn_...
+        if not url or url != f"{self._page}?_ptxn={data['id']}":
+            raise bad
+        return {"id": data["id"], "url": url, "expires_at": _moment_text(datetime.fromtimestamp(expires_at, UTC))}
+
+    def _call(self, request):
+        try:
+            response = self._open(request, timeout=self._timeout)
+            status = getattr(response, "status", None)
+            body = response.read(MAX_BODY_BYTES)
+        except Exception:  # noqa: BLE001 - any transport failure is the same answer for the customer
+            raise CheckoutUnavailable("Ödeme sağlayıcısı yanıt vermedi") from None
+        if status not in (200, 201):
+            raise CheckoutUnavailable("Ödeme sağlayıcısı yanıt vermedi")
+        try:
+            return json.loads(body)
+        except ValueError:
+            raise CheckoutUnavailable("Ödeme oturumu doğrulanamadı") from None
+
+
 def _organization(body: Mapping, session, access) -> tuple[str, str]:
     try:
         user = session.current_user()
@@ -293,7 +402,7 @@ def start_checkout(body: object, *, session, access, quotes, verifier, consents,
     invoices.open_once(row) -> {"created": bool, "invoice": row}
     invoices.save_session(name, session_id, url, expires_at) -> bool
     entitlements.active_period(organization, now) -> bool
-    provider: StripeTestCheckout
+    provider: StripeTestCheckout or PaddleTestCheckout
     """
     if getattr(provider, "mode", None) != "test" or not callable(getattr(provider, "create_session", None)):
         raise TypeError("Yalnız test ödeme sağlayıcısı kullanılabilir")
@@ -445,11 +554,6 @@ def apply_stripe_event(raw: bytes, signature: str, *, secret: str, invoices, ent
     The payment mark and the rights share one transaction. If a right fails, the caller answers 503,
     Frappe rolls both back and Stripe sends the notice again.
     """
-    def kept(reason, details):
-        if log is not None:
-            log(reason, details)
-        return _result("kept", reason)
-
     if not isinstance(raw, bytes) or not raw or len(raw) > MAX_BODY_BYTES:
         return _result("rejected", "bad-request")
     now = clock()
@@ -487,6 +591,22 @@ def apply_stripe_event(raw: bytes, signature: str, *, secret: str, invoices, ent
         return _result("rejected", "bad-event")
 
     details = {"event": event.get("id"), "session": session_id, "invoice": name, "amount": amount}
+    return _keep_payment(name, session_id, amount, currency, intent, details, invoices=invoices,
+                         entitlements=entitlements, now=now, log=log)
+
+
+def _keep_payment(name: str, session_id: str, amount: int, currency: str, intent: str, details: dict, *,
+                  invoices, entitlements, now: datetime, log, paid_moment: datetime | None = None) -> dict:
+    """One verified payment of any provider becomes one paid invoice and one add-on right.
+
+    paid_moment is when the provider took the money. Stripe closes its page itself, so Stripe sends none.
+    A payment after the panel closed the page is kept for a refund and opens no right.
+    """
+    def kept(reason, details):
+        if log is not None:
+            log(reason, details)
+        return _result("kept", reason)
+
     # A locked read waits for another copy of this notice, then sees what that copy wrote.
     found = invoices.read(name, for_update=True)
     if found is None:
@@ -496,6 +616,10 @@ def apply_stripe_event(raw: bytes, signature: str, *, secret: str, invoices, ent
         return kept("session-mismatch", details)
     if invoice["total_cents"] != amount or invoice["currency"] != currency.upper():
         return kept("amount-mismatch", details)
+    closes = invoice["checkout_expires_at"]
+    if paid_moment is not None and invoice["status"] == OPEN and \
+            (not isinstance(closes, str) or paid_moment > datetime.fromisoformat(closes)):
+        return kept("late-payment", {**details, "paid_at": _moment_text(paid_moment)})
 
     changed = False
     if invoice["status"] == OPEN:
@@ -545,7 +669,13 @@ def _apply_refund(event: Mapping, *, invoices, entitlements, refunds, now: datet
     if refund.get("status") != "succeeded":
         return _result("ignored")
     details = {"event": event.get("id"), "refund": refund_id, "payment_intent": intent, "amount": amount}
+    return _keep_refund(refund_id, amount, currency, intent, charge, details, invoices=invoices,
+                        entitlements=entitlements, refunds=refunds, now=now, log=log)
 
+
+def _keep_refund(refund_id: str, amount: int, currency: str, intent: str, charge, details: dict, *,
+                 invoices, entitlements, refunds, now: datetime, log) -> dict:
+    """One verified refund of any provider is kept once and lowers the paid balance once."""
     def kept(reason):
         if log is not None:
             log(reason, details)
@@ -581,6 +711,106 @@ def _close_if_refunded(invoice: Mapping, refunded: int, entitlements, now: datet
     # The refund and the closed rights share one transaction. If closing fails, Frappe rolls both back.
     if refunded >= invoice["total_cents"]:
         entitlements.close_for_invoice(invoice["name"], now)
+
+
+def verify_paddle_signature(raw: bytes, header: str, secret: str, now_seconds: int,
+                            tolerance: int = SIGNATURE_TOLERANCE) -> bool:
+    """Paddle's published check: HMAC-SHA256 of "<ts>:<raw body>" with the notification secret.
+
+    The Paddle-Signature header reads "ts=<seconds>;h1=<hex>". A secret rotation sends two h1 values.
+    """
+    if not isinstance(raw, bytes) or not isinstance(header, str) or not isinstance(secret, str):
+        return False
+    stamp, signatures = None, []
+    for item in header.split(";"):
+        key, _, value = item.strip().partition("=")
+        if key == "ts" and re.fullmatch(r"[0-9]{1,12}", value):
+            stamp = int(value)
+        elif key == "h1" and re.fullmatch(r"[0-9a-f]{64}", value):
+            signatures.append(value)
+    if stamp is None or not signatures or abs(now_seconds - stamp) > tolerance:
+        return False
+    expected = hmac.new(secret.encode("utf-8"), f"{stamp}:".encode("ascii") + raw, hashlib.sha256).hexdigest()
+    return any(hmac.compare_digest(expected, given) for given in signatures)
+
+
+def apply_paddle_event(raw: bytes, signature: str, *, secret: str, invoices, entitlements,
+                       clock=lambda: datetime.now(UTC), log=None, refunds=None) -> dict:
+    """Keep one Paddle payment as one paid invoice and one add-on right. Keep one Paddle refund once.
+
+    The same stores as apply_stripe_event(). The transaction id is the session id and the payment id.
+    The approved price excludes tax. Paddle adds the tax, so the amount check uses the subtotal
+    after discount. The tax belongs to Paddle as the merchant of record.
+    Only transactions this panel created match an invoice. A transaction of another Paddle account or
+    environment finds no invoice with its id and is logged. Live and sandbox secrets look the same, so
+    this match, not the secret, keeps live money away from sandbox invoices.
+    Paddle has no page expiry. A payment after the panel's checkout_expires_at opens no right and is logged.
+    """
+    if not isinstance(raw, bytes) or not raw or len(raw) > MAX_BODY_BYTES:
+        return _result("rejected", "bad-request")
+    now = clock()
+    if not isinstance(now, datetime) or now.tzinfo is None:
+        raise RuntimeError("clock")
+    if not verify_paddle_signature(raw, signature or "", secret, int(now.timestamp())):
+        return _result("rejected", "bad-signature")
+    try:
+        event = json.loads(raw)
+    except ValueError:
+        return _result("rejected", "bad-event")
+    if not isinstance(event, Mapping) or not isinstance(event.get("event_type"), str):
+        return _result("rejected", "bad-event")
+    kind = event["event_type"]
+    if kind not in PADDLE_PAID_EVENTS and kind not in PADDLE_REFUND_EVENTS:
+        return _result("ignored")
+    data = event.get("data")
+    if not isinstance(data, Mapping):
+        return _result("rejected", "bad-event")
+    if kind in PADDLE_REFUND_EVENTS:
+        return _apply_paddle_refund(event, data, invoices=invoices, entitlements=entitlements, refunds=refunds,
+                                    now=now, log=log)
+    if data.get("status") not in PADDLE_PAID_STATUSES:
+        return _result("ignored")
+    transaction, currency = data.get("id"), data.get("currency_code")
+    custom = data.get("custom_data")
+    name = custom.get("idpass_invoice") if isinstance(custom, Mapping) else None
+    details_block = data.get("details")
+    totals = details_block.get("totals") if isinstance(details_block, Mapping) else None
+    subtotal = _cents(totals.get("subtotal")) if isinstance(totals, Mapping) else None
+    discount = _cents(totals.get("discount", "0")) if isinstance(totals, Mapping) else None
+    if not isinstance(transaction, str) or not PADDLE_TRANSACTION.fullmatch(transaction) \
+            or not isinstance(name, str) or not SEGMENT.fullmatch(name) or not isinstance(currency, str) \
+            or subtotal is None or discount is None or discount > subtotal:
+        return _result("rejected", "bad-event")
+    try:
+        # Paddle keeps occurred_at on every retry of the same notice. It is the moment of the payment.
+        occurred = datetime.fromisoformat(event.get("occurred_at"))
+    except (TypeError, ValueError):
+        return _result("rejected", "bad-event")
+    if occurred.tzinfo is None:
+        return _result("rejected", "bad-event")
+    details = {"event": event.get("event_id"), "session": transaction, "invoice": name, "amount": subtotal - discount}
+    return _keep_payment(name, transaction, subtotal - discount, currency, transaction, details, invoices=invoices,
+                         entitlements=entitlements, now=now, log=log, paid_moment=occurred)
+
+
+def _apply_paddle_refund(event: Mapping, data: Mapping, *, invoices, entitlements, refunds, now: datetime,
+                         log) -> dict:
+    """A Paddle refund is an adjustment with action "refund". Paddle approves it before money moves."""
+    if refunds is None:
+        raise RuntimeError("refund store")
+    # Credits, chargebacks and refunds that wait for approval move no money back here. Paddle gets 200.
+    if data.get("action") != "refund" or data.get("status") != "approved":
+        return _result("ignored")
+    refund_id, transaction, currency = data.get("id"), data.get("transaction_id"), data.get("currency_code")
+    totals = data.get("totals")
+    amount = _cents(totals.get("subtotal")) if isinstance(totals, Mapping) else None
+    if not isinstance(refund_id, str) or not PADDLE_ADJUSTMENT.fullmatch(refund_id) \
+            or not isinstance(transaction, str) or not PADDLE_TRANSACTION.fullmatch(transaction) \
+            or not isinstance(currency, str) or not amount:
+        return _result("rejected", "bad-event")
+    details = {"event": event.get("event_id"), "refund": refund_id, "payment_intent": transaction, "amount": amount}
+    return _keep_refund(refund_id, amount, currency, transaction, None, details, invoices=invoices,
+                        entitlements=entitlements, refunds=refunds, now=now, log=log)
 
 
 def reconcile_payment(invoice: Mapping, payment: Mapping) -> dict:
@@ -669,6 +899,62 @@ def handle_webhook(raw: bytes, signature: str, *, secret: str, invoices, entitle
     """HTTP answer for Stripe: 400 for an untrusted call, 503 to ask for a retry, otherwise 200."""
     try:
         result = apply_stripe_event(raw, signature, secret=secret, invoices=invoices, entitlements=entitlements,
+                                    clock=clock, log=log, refunds=refunds)
+    except (PaymentError, *BACKEND_ERRORS):
+        return 503, _result("retry")
+    return (400 if result["status"] == "rejected" else 200), result
+
+
+def paddle_checkout_page(body: object, *, session, access, invoices, client_token: str, success_url: str,
+                         cancel_url: str, clock=lambda: datetime.now(UTC)) -> dict:
+    """What /idpass-pay needs to open Paddle's card form for one open invoice.
+
+    Only the owner of the invoice's organization gets it. A missing, paid or foreign transaction gets
+    the same refusal, so nobody learns another transaction exists. The client token is Paddle's public
+    sandbox token. It cannot take money or read data.
+    """
+    if not isinstance(body, Mapping) or set(body) - {"_ptxn"}:
+        raise InvalidRequest("İstek geçersiz")
+    denied = PermissionDenied("Bu ödeme sayfasını açamazsınız.")
+    transaction = body.get("_ptxn")
+    if not isinstance(transaction, str) or not PADDLE_TRANSACTION.fullmatch(transaction):
+        raise denied
+    if not isinstance(client_token, str) or not PADDLE_CLIENT_TOKEN.fullmatch(client_token):
+        raise CheckoutUnavailable("Ödeme ayarı eksik")
+    success, cancel = _https(success_url), _https(cancel_url)
+    if not success or not cancel:
+        raise CheckoutUnavailable("Ödeme ayarı eksik")
+    try:
+        user = session.current_user()
+    except BACKEND_ERRORS:
+        raise NotSignedIn("Oturum doğrulanamadı") from None
+    if not isinstance(user, str) or user.strip() in ("", "Guest"):
+        raise NotSignedIn("Oturum açmanız gerekiyor")
+    try:
+        found = invoices.find_by_checkout_session(transaction)
+    except BACKEND_ERRORS:
+        raise denied from None
+    if found is None:
+        raise denied
+    invoice = _clean_invoice(found)
+    try:
+        owner = access.is_owner(user, invoice["organization"]) is True
+    except BACKEND_ERRORS:
+        owner = False
+    if not owner or invoice["status"] != OPEN or invoice["checkout_session"] != transaction:
+        raise denied
+    closes = invoice["checkout_expires_at"]
+    if not isinstance(closes, str) or datetime.fromisoformat(closes) <= clock():
+        raise CheckoutUnavailable("Ödeme sayfasının süresi doldu. Güncel teklif isteyin.")
+    return {"environment": "sandbox", "token": client_token, "transaction": transaction,
+            "success_url": success, "cancel_url": cancel}
+
+
+def handle_paddle_webhook(raw: bytes, signature: str, *, secret: str, invoices, entitlements,
+                          clock=lambda: datetime.now(UTC), log=None, refunds=None) -> tuple[int, dict]:
+    """HTTP answer for Paddle: 400 for an untrusted call, 503 to ask for a retry, otherwise 200."""
+    try:
+        result = apply_paddle_event(raw, signature, secret=secret, invoices=invoices, entitlements=entitlements,
                                     clock=clock, log=log, refunds=refunds)
     except (PaymentError, *BACKEND_ERRORS):
         return 503, _result("retry")
@@ -765,6 +1051,10 @@ class FrappeInvoices:
             "payment_intent": payment_intent,
         })
         return True
+
+    def find_by_checkout_session(self, session_id: str):
+        name = self._frappe.db.get_value(INVOICE_DOCTYPE, {"checkout_session": session_id}, "name")
+        return self.read(name) if name else None
 
     def find_by_payment_intent(self, payment_intent: str, *, for_update: bool = False):
         name = self._frappe.db.get_value(INVOICE_DOCTYPE, {"payment_intent": payment_intent}, "name")
@@ -874,11 +1164,29 @@ def _setting(f, key: str, pattern) -> str:
     return value
 
 
-def provider_from_frappe(frappe_module=None) -> StripeTestCheckout:
+def provider_setting(frappe_module=None) -> str:
+    """The configured payment provider. Without a setting the panel keeps Stripe."""
+    f = _require_frappe(frappe_module)
+    value = f.conf.get(PROVIDER_SETTING) or "stripe"
+    if value not in PROVIDERS:
+        raise CheckoutUnavailable("Ödeme ayarı eksik")
+    return value
+
+
+def stripe_from_frappe(frappe_module=None) -> StripeTestCheckout:
     f = _require_frappe(frappe_module)
     base = f.utils.get_url("/idpass-quote")
     return StripeTestCheckout(secret_key=_setting(f, SECRET_KEY_SETTING, TEST_KEY),
                               success_url=f"{base}?payment=done", cancel_url=f"{base}?payment=cancelled")
+
+
+def provider_from_frappe(frappe_module=None):
+    """StripeTestCheckout or PaddleTestCheckout, chosen by site_config idpass_payment_provider."""
+    f = _require_frappe(frappe_module)
+    if provider_setting(f) == "paddle":
+        return PaddleTestCheckout(api_key=_setting(f, PADDLE_KEY_SETTING, PADDLE_SANDBOX_KEY),
+                                  checkout_url=f.utils.get_url("/idpass-pay"))
+    return stripe_from_frappe(f)
 
 
 def _post(fn=None, *, allow_guest=False, per_minute=None):
@@ -913,10 +1221,10 @@ def start(**body):
         f.throw("Ödeme başlatılamadı", f.ValidationError)
 
 
-def _log(f):
+def _log(f, provider="Stripe"):
     def log(reason, details):
         # Kept for a refund or a manual match. No card data is in the details.
-        f.log_error(title=f"idpass Stripe {reason}", message=json.dumps(details, sort_keys=True))
+        f.log_error(title=f"idpass {provider} {reason}", message=json.dumps(details, sort_keys=True))
 
     return log
 
@@ -942,6 +1250,26 @@ def stripe_webhook(**_parsed):
     return body
 
 
+# Paddle sends from a few published addresses. The same per-address limit as Stripe.
+@_post(allow_guest=True, per_minute=300)
+def paddle_webhook(**_parsed):
+    """Frappe endpoint: idpass_cloud.payments.paddle_webhook. Paddle calls it without a session."""
+    f = _require_frappe(None)
+    raw = f.request.get_data(cache=True)
+    try:
+        secret = _setting(f, PADDLE_WEBHOOK_SECRET_SETTING, PADDLE_WEBHOOK_SECRET)
+    except CheckoutUnavailable:
+        code, body = 503, _result("retry")
+    else:
+        code, body = handle_paddle_webhook(raw, f.get_request_header("Paddle-Signature") or "", secret=secret,
+                                           invoices=FrappeInvoices(f), entitlements=FrappeEntitlements(f),
+                                           log=_log(f, "Paddle"), refunds=FrappeRefunds(f))
+    if code != 200:
+        f.db.rollback()
+    f.local.response["http_status_code"] = code
+    return body
+
+
 @_post
 def reconcile(invoice=None, **_ignored):
     """Frappe endpoint: idpass_cloud.payments.reconcile. A System Manager compares one invoice with Stripe."""
@@ -951,7 +1279,10 @@ def reconcile(invoice=None, **_ignored):
     row = FrappeInvoices(f).read(invoice) if isinstance(invoice, str) and re.fullmatch(r"[0-9a-f]{64}", invoice) else None
     if row is None or not row.get("payment_intent"):
         f.throw("Ödenmiş fatura bulunamadı", f.ValidationError)
+    if not PAYMENT_INTENT.fullmatch(row["payment_intent"]):
+        # Paddle sends its own payout report. This comparison reads Stripe's records only.
+        f.throw("Bu fatura Stripe ile ödenmedi", f.ValidationError)
     try:
-        return reconcile_payment(row, provider_from_frappe(f).payment_view(row["payment_intent"]))
+        return reconcile_payment(row, stripe_from_frappe(f).payment_view(row["payment_intent"]))
     except PaymentError as error:
         f.throw(str(error), f.ValidationError)

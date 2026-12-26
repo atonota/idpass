@@ -10,14 +10,24 @@
   for (const event of ['pointerdown', 'touchstart']) {
     document.addEventListener(event, () => { root.dataset.keyboard = 'off' }, {passive: true})
   }
-  // The server answers each step. Only a Stripe test page or a reload follows it.
+  // The server answers each step. Only a Stripe test page, the panel's Paddle page or a reload follows it.
+  const paddlePage = url => {
+    try {
+      const target = new URL(url)
+      return target.origin === window.location.origin && target.pathname === '/idpass-pay' &&
+        /^_ptxn=txn_[a-z0-9]{26}$/.test(target.search.slice(1))
+    } catch {
+      return false
+    }
+  }
   const next = {
     approve: (message, data) => ['recorded', 'already-recorded'].includes(message?.status) &&
       ['organization', 'quote_id', 'total'].every(key => message[key] === data.get(key)) && (() => window.location.reload()),
     pay: (message, data) => message?.quote_id === data.get('quote_id') && (
       message.status === 'paid' ? () => window.location.reload()
         : ['created', 'existing'].includes(message.status) && typeof message.url === 'string' &&
-          message.url.startsWith('https://checkout.stripe.com/') && (() => window.location.assign(message.url))),
+          (message.url.startsWith('https://checkout.stripe.com/') || paddlePage(message.url)) &&
+          (() => window.location.assign(message.url))),
   }
   for (const form of forms) {
     const button = form.querySelector('button')

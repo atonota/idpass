@@ -1,0 +1,22 @@
+{
+  "event_id": "evt_01jfp356sandbox00000000001",
+  "event_type": "transaction.completed",
+  "occurred_at": "2026-12-25T09:05:00.000000Z",
+  "notification_id": "ntf_01jfp356sandbox00000000001",
+  "data": {
+    "id": "txn_01jfp356sandbox00000000001",
+    "status": "completed",
+    "customer_id": "ctm_01jfp356sandbox00000000001",
+    "currency_code": "USD",
+    "origin": "api",
+    "collection_mode": "automatic",
+    "custom_data": {"idpass_invoice": "REPLACED-BY-TEST"},
+    "details": {
+      "totals": {"subtotal": "7200", "discount": "0", "tax": "1440", "total": "8640", "grand_total": "8640", "currency_code": "USD"}
+    },
+    "payments": [
+      {"payment_attempt_id": "5a5d1b1e-0000-4000-8000-000000000356", "status": "captured", "amount": "8640"}
+    ],
+    "checkout": {"url": "https://site.idpass.test/idpass-pay?_ptxn=txn_01jfp356sandbox00000000001"}
+  }
+}

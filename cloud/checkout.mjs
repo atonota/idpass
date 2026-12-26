@@ -3,7 +3,8 @@
 // The order id is claimed once in the database before the provider call, so one order opens one session.
 // The provider also gets an idempotency key from the order id. A retry after a failure returns the same session there.
 // Card data is never taken here. The provider's hosted page collects it.
-// A test provider is the default. A live provider runs only with liveApproved: true and StripeLiveCheckout.
+// A test provider is the default. A live provider runs only with liveApproved: true and StripeLiveCheckout
+// or PaddleLiveCheckout. ID-P356: Paddle is the merchant of record and pays the sales tax itself.
 
 import {createHmac, randomUUID, timingSafeEqual} from 'node:crypto'
 
@@ -288,9 +289,102 @@ export class StripeLiveCheckout extends StripeCheckout {
   }
 }
 
+const PADDLE_TRANSACTION = /^txn_[a-z0-9]{26}$/
+const PADDLE_HOSTS = {test: 'https://sandbox-api.paddle.com', live: 'https://api.paddle.com'}
+
+// One Paddle Billing transaction with a non-catalog price. The same interface as StripeCheckout.
+// The offer excludes tax. tax_mode "external" lets Paddle add the buyer's tax and pay it as merchant of record.
+// Paddle has no idempotency key. SqlCheckouts claims the order once, so one order makes one transaction.
+// checkoutUrl is the seller's page with Paddle.js. Paddle answers with <checkoutUrl>?_ptxn=<transaction>.
+class PaddleCheckout {
+  #apiKey
+  #checkoutUrl
+  #fetch
+  #host
+
+  constructor({apiKey, checkoutUrl, fetch: request = globalThis.fetch}, {keyPattern, keyMessage, host}) {
+    if (typeof apiKey !== 'string' || !keyPattern.test(apiKey)) throw new TypeError(keyMessage)
+    const page = httpsUrl(checkoutUrl)
+    if (!page || new URL(page).search || new URL(page).hash) throw new TypeError('Geçersiz ödeme sayfası adresi')
+    if (typeof request !== 'function') throw new TypeError('Geçersiz istemci')
+    this.#apiKey = apiKey
+    this.#checkoutUrl = page
+    this.#fetch = request
+    this.#host = host
+  }
+
+  // idempotencyKey and expiresAt keep the StripeCheckout interface. Paddle takes neither.
+  async createSession({orderId, plan, amount, currency, idempotencyKey} = {}) {
+    const order = segment(orderId, BAD_OFFER)
+    const title = `idpass ${segment(plan, BAD_OFFER)}`
+    segment(idempotencyKey, BAD_OFFER, 255)
+    if (!Number.isSafeInteger(amount) || amount <= 0 || typeof currency !== 'string' || !CURRENCY.test(currency)) throw new Error(BAD_OFFER)
+    const body = {
+      items: [{quantity: 1, price: {
+        description: title, name: title, tax_mode: 'external',
+        unit_price: {amount: String(amount), currency_code: currency},
+        product: {name: title, tax_category: 'standard'},
+      }}],
+      currency_code: currency,
+      collection_mode: 'automatic',
+      custom_data: {idpass_invoice: order},
+      checkout: {url: this.#checkoutUrl},
+    }
+    let response
+    try {
+      response = await this.#fetch(`${this.#host}/transactions`, {
+        method: 'POST',
+        headers: {Authorization: `Bearer ${this.#apiKey}`, 'Content-Type': 'application/json'},
+        body: JSON.stringify(body),
+        redirect: 'error',
+        signal: AbortSignal.timeout(30_000),
+      })
+    } catch {
+      throw new Error(NO_PROVIDER)
+    }
+    if (response?.status !== 200 && response?.status !== 201) throw new Error(NO_PROVIDER)
+    let answer
+    try {
+      answer = await response.json()
+    } catch {
+      throw new Error(BAD_SESSION)
+    }
+    const data = answer?.data
+    if (typeof data?.id !== 'string' || !PADDLE_TRANSACTION.test(data.id)) throw new Error(BAD_SESSION)
+    if (data.custom_data?.idpass_invoice !== order) throw new Error(BAD_SESSION)
+    const url = httpsUrl(data.checkout?.url)
+    if (url !== `${this.#checkoutUrl}?_ptxn=${data.id}`) throw new Error(BAD_SESSION)
+    return Object.freeze({id: data.id, url})
+  }
+}
+
+// Paddle sandbox adapter. apiKey comes from the server's secret store and must start with pdl_sdbx_apikey_.
+export class PaddleSandboxCheckout extends PaddleCheckout {
+  constructor(options = {}) {
+    super(options, {keyPattern: /^pdl_sdbx_apikey_[A-Za-z0-9_]{10,200}$/, keyMessage: 'Yalnız test anahtarı kabul edilir', host: PADDLE_HOSTS.test})
+  }
+
+  get mode() {
+    return 'test'
+  }
+}
+
+// Paddle live adapter for the approved account. apiKey must start with pdl_live_apikey_.
+// CheckoutSessions uses it only with liveApproved: true.
+export class PaddleLiveCheckout extends PaddleCheckout {
+  constructor(options = {}) {
+    super(options, {keyPattern: /^pdl_live_apikey_[A-Za-z0-9_]{10,200}$/, keyMessage: 'Yalnız canlı anahtar kabul edilir', host: PADDLE_HOSTS.live})
+  }
+
+  get mode() {
+    return 'live'
+  }
+}
+
 // secret is the offer signing key from the server's secret store, at least 32 bytes.
-// provider is StripeTestCheckout: mode 'test' and createSession({orderId, plan, amount, currency, idempotencyKey}).
-// liveApproved: true is the approved live setup. Then provider must be StripeLiveCheckout, and a test provider is refused.
+// provider is StripeTestCheckout or PaddleSandboxCheckout: mode 'test' and createSession({orderId, plan, amount, currency, idempotencyKey}).
+// liveApproved: true is the approved live setup. Then provider must be StripeLiveCheckout or PaddleLiveCheckout.
+// A test provider is refused.
 // store is SqlCheckouts in production: claim(row), save({orderId, leaseId, sessionId, url}) and release({orderId, leaseId}).
 // now() is the server clock in UTC epoch milliseconds.
 export class CheckoutSessions {
@@ -305,7 +399,7 @@ export class CheckoutSessions {
     if (!provider || typeof provider.createSession !== 'function') throw new TypeError('Geçersiz ödeme sağlayıcısı')
     if (liveApproved === true) {
       if (provider.mode === 'test') throw new TypeError('Test ve canlı ödeme ayarları karışık')
-      if (!(provider instanceof StripeLiveCheckout)) throw new TypeError('Geçersiz ödeme sağlayıcısı')
+      if (!(provider instanceof StripeLiveCheckout) && !(provider instanceof PaddleLiveCheckout)) throw new TypeError('Geçersiz ödeme sağlayıcısı')
     } else if (provider.mode !== 'test') {
       throw new TypeError('Yalnız test ödeme sağlayıcısı kullanılabilir')
     }

@@ -31,6 +31,7 @@ Yayına hazırlık listesinde 140 madde var. 139 madde 25 Aralık 2026 Cuma gün
 | Arıza uyarısı (IP-B37) | Hata oranı ve erişim uyarısı nöbetçi adresine ulaştı ve kapandı. | b3d deneme ortamı | Geçti |
 | Olay provası (IP-B63) | E-posta arızası ve şüpheli dışa aktarım prova edildi. | b3d deneme ortamı | Geçti |
 | Ücretli yol (IP-F04) | Teklif, onay, Stripe deneme ödemesi, fatura ve iptal 20 adımın 20'sini geçti. | Mac, Stripe deneme modu | Geçti |
+| Paddle ile ücretli yol (ID-P356) | Teklif, onay, ödeme, fatura, iade ve iptal 20 adımın 20'sini geçti. Sahte imzalı bildirim reddedildi. | Testler, Paddle deneme yanıtlarının sahte kopyasıyla | Gerçek Paddle hesabıyla denenmedi |
 | Ödeme dökümü, belge, iade (IP-U07, IP-U09, IP-U12) | Tek tahsilat, belge yetkisi ve tek iade doğrulandı. | Mac, Stripe deneme modu | Gerçek parayla denenmedi |
 | Gerçek telefonlar (IP-F02, IP-F03, IP-F05) | Ekip iPhone ve Android'de denedi. İki site hatası bulundu ve düzeltildi. | Gerçek cihaz | Geçti |
 | Kararlar (IP-S01, IP-E11, IP-B38, IP-B63, IP-U01) | Değerler belgelere yazıldı. Bazı değerleri D-10 gereği ajan seçti. | Belge | PR'lar birleşmeyi bekliyor |
@@ -41,7 +42,7 @@ Bu konular kapanmadan "hazır" denmemeli.
 
 1. **Canlı sunucu eski sürümde.** Canlı imaj `idpass-pass:10eef6d-eposta-dil` imajıdır. Bu imaj 0.1.0 değildir. Bütün sürüm kanıtları 0.1.0 ile alındı. 0.1.0 canlıya kurulmalı. Ana dal yönetim ekranı için `IDPASS_ADMIN_NETWORKS` ayarını ister. Bu ayar önce Tailscale ağına göre yazılmalı. Sorumlu: DevOps sorumlusu.
 2. **Müşteri paneli canlıda yok.** Frappe paneli yalnız denemelerde kuruldu. Müşteri canlıda teklif alamaz ve ödeme yapamaz. Panel için bir adres ve bir kurulum gerekir. Sorumlu: DevOps sorumlusu.
-3. **Canlı ödeme kapalı.** Kod canlı Stripe anahtarını ayrı bir onay olmadan reddeder. Canlı anahtar, webhook adresi ve webhook sırrı sunucuya girilmeli. Sorumlu: ürün sahibi ve DevOps sorumlusu.
+3. **Canlı ödeme kapalı.** Stripe Türkiye'deki şirketlere canlı hesap açmıyor. Bu yüzden canlı ödemeyi Paddle alacak. Paddle kayıtlı satıcıdır. Yani satışı müşteriye Paddle yapar. Paddle satış vergisini kendisi hesaplar ve öder. Panel bugün yalnız Paddle deneme anahtarını kabul eder. Canlı Paddle anahtarı ayrı bir onay ve kod değişikliği ister. Stripe kodu silinmedi. Sorumlu: ürün sahibi ve DevOps sorumlusu.
 4. **Site kararlarla çelişiyordu. Bu konu kapandı.** Güven merkezi artık IP-S01 hedeflerini yazar: en az %99,5 çalışma oranı, en çok 4 saat kurtarma, en çok 24 saat veri kaybı. Sertifika, dış denetim raporu, yanıt süresi ve gece gündüz telefon sözleri kalktı. Değişiklik https://github.com/atonota/idpass.dev/pull/8 ile 25 Aralık 2026 Cuma günü yayına girdi. Canlı sitede denetlendi.
 5. **Karar PR'ları birleşti. Bu konu kapandı.** IP-S01 (#385), IP-E11 (#386), IP-B38 (#387), IP-B63 (#388), IP-U01 (#392) ve ücretli yol (#391) 26 Aralık 2026 Cumartesi günü ana dalda.
 6. **Gerçek nöbetçi kanalı yok.** Deneme ortamında uyarı deneme posta kutusuna gider. Canlı uyarı gece de görülen bir kanala gitmeli. Örneğin telefon bildirimi olabilir. Sorumlu: DevOps sorumlusu.
@@ -54,6 +55,7 @@ Bu konular "hazır" kararını tek başına engellemez. Ama karar verenler bunla
 - **Tek sunucu.** Giriş servisi tek bir Keycloak kopyasıdır. Sunucu düşerse kimse giremez. IP-S01 bu yüzden %99,5 çalışma oranı seçti.
 - **Yedeği ajan görmedi.** Yedeğin Press tarafında olduğunu ürün sahibi söyledi. Bir geri yükleme denemesi canlı yedekle yapılmalı.
 - **Ödeme, belge ve iade gerçek parayla denenmedi.** İlk gerçek satış yakından izlenmeli.
+- **Paddle ödeme dökümü yok.** Sistem yöneticisinin ödeme dökümü ucu yalnız Stripe kayıtlarını okur. Paddle ödemesi için Paddle'ın kendi raporu kullanılır.
 - **Tam iade hakkı kapatmıyor.** Tam iadeden sonra ek hizmet hakkı bugün açık kalır. Bu kuralı ürün sahibi belirler.
 - **Bir yönetim isteği 401 verdi.** Olay provasında bir istemcinin yönetim isteği reddedildi. Nedeni incelenmedi. Kullanıcıyı etkilemez ama yönetim otomasyonunu etkileyebilir.
 - **Barındırma şirketinin adı sitede yok.** Sitenin bir kuralı bu adı yasaklar. Alt veri işleyen listesi bu yüzden "Almanya'daki veri merkezi işletmecisi" yazar.
@@ -82,8 +84,13 @@ Bu tabloyu ürün sahibi ve DevOps sorumlusu doldurur.
 
 1. DevOps sorumlusu 0.1.0 sürümünü canlı sunucuya kurar. Önce `IDPASS_ADMIN_NETWORKS` ayarını Tailscale ağına göre yazar. Bu adım 1. konuyu kapatır.
 2. DevOps sorumlusu müşteri panelini canlıda kurar. Panelin adresini de açar. Bu adım 2. konuyu kapatır.
-3. Ürün sahibi canlı Stripe anahtarını ve webhook sırrını DevOps sorumlusuna güvenli yoldan verir. DevOps sorumlusu bu değerleri sunucuya girer. Bu adım 3. konuyu kapatır.
-4. DevOps sorumlusu canlı uyarıları gece de görülen bir kanala bağlar. Bu adım 6. konuyu kapatır.
-5. Ürün sahibi Resend planını yükseltir. Bu adım 7. konuyu kapatır.
-6. DevOps sorumlusu karar kaydındaki kendi satırını doldurur.
+3. Ürün sahibi Paddle'da canlı satıcı hesabı açar. Paddle panelin alan adını onaylamalıdır.
+4. Ürün sahibi canlı Paddle anahtarını kabul eden kod değişikliğini ayrıca onaylar. Geliştirici bu değişikliği ayrı bir işte yapar.
+5. Ürün sahibi üç değeri DevOps sorumlusuna güvenli yoldan verir. Bunlar API anahtarı, istemci anahtarı ve bildirim sırrıdır.
+6. DevOps sorumlusu bu değerleri sunucu ayarına girer. Ayar adları `idpass_paddle_api_key`, `idpass_paddle_client_token` ve `idpass_paddle_webhook_secret` olur.
+7. DevOps sorumlusu `idpass_payment_provider` ayarını `paddle` yapar. Bu ayar yoksa panel Stripe kullanır.
+8. DevOps sorumlusu Paddle'da bildirim adresini yazar. Adres `/api/method/idpass_cloud.payments.paddle_webhook` yoludur. Paddle'ın ödeme sayfası adresi `/idpass-pay` olur. 3. adımdan 8. adıma kadar olan işler 3. konuyu kapatır.
+9. DevOps sorumlusu canlı uyarıları gece de görülen bir kanala bağlar. Bu adım 6. konuyu kapatır.
+10. Ürün sahibi Resend planını yükseltir. Bu adım 7. konuyu kapatır.
+11. DevOps sorumlusu karar kaydındaki kendi satırını doldurur.
 

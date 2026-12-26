@@ -1,6 +1,9 @@
 // Applies a payment result from the payment provider to one invoice, at most once.
-// The provider's own library checks the signature of the raw notification. Nothing here checks a signature itself.
+// Stripe's own library checks the signature of a Stripe notification.
+// ID-P356: paddleEventVerifier checks Paddle's signature with Paddle's published HMAC method.
 // No card data is read or kept. Nothing here takes a payment.
+
+import {createHmac, timingSafeEqual} from 'node:crypto'
 
 export const PAYMENT_SUCCEEDED = 'payment.succeeded'
 
@@ -140,6 +143,61 @@ export function stripeEventVerifier({stripe, endpointSecret, orders} = {}) {
       type: PAYMENT_SUCCEEDED, account: order.account, invoice: order.invoice,
       amount: session.amount_total, currency: session.currency.toUpperCase(),
     }
+  }
+}
+
+const PADDLE_PAID = new Set(['transaction.paid', 'transaction.completed'])
+const PADDLE_TRANSACTION = /^txn_[a-z0-9]{26}$/
+const CENTS = /^(0|[1-9][0-9]{0,14})$/
+
+// Paddle's check: HMAC-SHA256 of "<ts>:<raw body>" with the notification secret.
+// The Paddle-Signature header reads "ts=<seconds>;h1=<hex>". A secret rotation sends two h1 values.
+export function verifyPaddleSignature({rawBody, signature, secret, nowSeconds, tolerance = 300}) {
+  if (!(rawBody instanceof Uint8Array) || typeof signature !== 'string' || typeof secret !== 'string') return false
+  let stamp = null
+  const given = []
+  for (const item of signature.split(';')) {
+    const [name, value = ''] = item.trim().split('=', 2)
+    if (name === 'ts' && /^[0-9]{1,12}$/.test(value)) stamp = Number(value)
+    else if (name === 'h1' && /^[0-9a-f]{64}$/.test(value)) given.push(Buffer.from(value, 'hex'))
+  }
+  if (stamp === null || !given.length || Math.abs(nowSeconds - stamp) > tolerance) return false
+  const expected = createHmac('sha256', secret).update(`${stamp}:`).update(rawBody).digest()
+  return given.some(value => timingSafeEqual(value, expected))
+}
+
+// verifyEvent for PaymentResults that checks a Paddle notification.
+// webhookSecret is the notification destination's pdl_ntfset_ secret from the server's secret store.
+// orders is the server's trusted order store: read(orderId) resolves to null or {orderId, account, invoice, sessionId}.
+// The order id comes from custom_data.idpass_invoice, which PaddleCheckout sends to Paddle.
+// sessionId is the transaction id saved for the order. Another transaction of the same order is not this payment.
+// The amount is the subtotal after discount. Paddle adds the tax and pays it as merchant of record.
+export function paddleEventVerifier({webhookSecret, orders, now = () => Date.now()} = {}) {
+  if (typeof webhookSecret !== 'string' || !/^pdl_ntfset_[A-Za-z0-9_]{10,200}$/.test(webhookSecret)) throw new TypeError('Geçersiz bildirim anahtarı')
+  if (!orders || typeof orders.read !== 'function') throw new TypeError('Geçersiz sipariş kaydı')
+  if (typeof now !== 'function') throw new TypeError('Geçersiz saat')
+  return async ({rawBody, signature}) => {
+    if (!verifyPaddleSignature({rawBody, signature, secret: webhookSecret, nowSeconds: Math.floor(now() / 1000)})) {
+      throw new Error('Bildirim imzası geçersiz')
+    }
+    let event
+    try {
+      event = JSON.parse(Buffer.from(rawBody).toString('utf8'))
+    } catch {
+      return null
+    }
+    if (!PADDLE_PAID.has(event?.event_type)) return {type: event?.event_type}
+    const data = event.data
+    if (data?.status !== 'paid' && data?.status !== 'completed') return {type: 'transaction.unpaid'}
+    const orderId = data.custom_data?.idpass_invoice
+    const totals = data.details?.totals
+    const discount = totals?.discount ?? '0'
+    if (!PADDLE_TRANSACTION.test(data.id ?? '') || !isId(orderId) || typeof data.currency_code !== 'string' ||
+        !CENTS.test(totals?.subtotal ?? '') || !CENTS.test(discount)) return null
+    const amount = Number(totals.subtotal) - Number(discount)
+    const order = await orders.read(orderId)
+    if (!order || order.orderId !== orderId || order.sessionId !== data.id) return null
+    return {type: PAYMENT_SUCCEEDED, account: order.account, invoice: order.invoice, amount, currency: data.currency_code}
   }
 }
 

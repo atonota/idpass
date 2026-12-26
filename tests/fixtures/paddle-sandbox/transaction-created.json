@@ -1,0 +1,29 @@
+{
+  "data": {
+    "id": "txn_01jfp356sandbox00000000001",
+    "status": "ready",
+    "customer_id": null,
+    "currency_code": "USD",
+    "origin": "api",
+    "collection_mode": "automatic",
+    "custom_data": {"idpass_invoice": "REPLACED-BY-TEST"},
+    "items": [
+      {
+        "quantity": 1,
+        "price": {
+          "id": "pri_01jfp356sandbox00000000001",
+          "name": "idpass monthly",
+          "tax_mode": "external",
+          "unit_price": {"amount": "7200", "currency_code": "USD"}
+        }
+      }
+    ],
+    "details": {
+      "totals": {"subtotal": "7200", "discount": "0", "tax": "0", "total": "7200", "currency_code": "USD"}
+    },
+    "checkout": {"url": "https://site.idpass.test/idpass-pay?_ptxn=txn_01jfp356sandbox00000000001"},
+    "created_at": "2026-12-25T09:00:00.000000Z",
+    "updated_at": "2026-12-25T09:00:00.000000Z"
+  },
+  "meta": {"request_id": "6a4c5e3d-0000-4000-8000-000000000356"}
+}
