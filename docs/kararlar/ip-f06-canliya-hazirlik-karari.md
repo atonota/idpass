@@ -43,7 +43,7 @@ Bu konular kapanmadan "hazır" denmemeli.
 2. **Müşteri paneli canlıda yok.** Frappe paneli yalnız denemelerde kuruldu. Müşteri canlıda teklif alamaz ve ödeme yapamaz. Panel için bir adres ve bir kurulum gerekir. Sorumlu: DevOps sorumlusu.
 3. **Canlı ödeme kapalı.** Kod canlı Stripe anahtarını ayrı bir onay olmadan reddeder. Canlı anahtar, webhook adresi ve webhook sırrı sunucuya girilmeli. Sorumlu: ürün sahibi ve DevOps sorumlusu.
 4. **Site kararlarla çelişiyordu. Bu konu kapandı.** Güven merkezi artık IP-S01 hedeflerini yazar: en az %99,5 çalışma oranı, en çok 4 saat kurtarma, en çok 24 saat veri kaybı. Sertifika, dış denetim raporu, yanıt süresi ve gece gündüz telefon sözleri kalktı. Değişiklik https://github.com/atonota/idpass.dev/pull/8 ile 25 Aralık 2026 Cuma günü yayına girdi. Canlı sitede denetlendi.
-5. **Karar PR'ları birleşmedi.** IP-S01 (#385), IP-E11 (#386), IP-B38 (#387), IP-B63 (#388), IP-U01 (#392) ve ücretli yol (#391) açık. ProPR bunları sırayla birleştirir.
+5. **Karar PR'ları birleşti. Bu konu kapandı.** IP-S01 (#385), IP-E11 (#386), IP-B38 (#387), IP-B63 (#388), IP-U01 (#392) ve ücretli yol (#391) 26 Aralık 2026 Cumartesi günü ana dalda.
 6. **Gerçek nöbetçi kanalı yok.** Deneme ortamında uyarı deneme posta kutusuna gider. Canlı uyarı gece de görülen bir kanala gitmeli. Örneğin telefon bildirimi olabilir. Sorumlu: DevOps sorumlusu.
 7. **E-posta sınırı.** Resend'in ücretsiz planı günde 100 e-posta gönderir. Her kayıt bir e-posta ister. Televizyon reklamından sonra bu sınır ilk saatte dolabilir. Plan yükseltilmeli. Sorumlu: ürün sahibi.
 
@@ -71,7 +71,19 @@ Bu tabloyu ürün sahibi ve DevOps sorumlusu doldurur.
 
 | Karar | Seçenek | Karar veren | Tarih | Not |
 | --- | --- | --- | --- | --- |
-| Canlıya hazır mı? | Hazır ya da hazır değil | Ürün sahibi | | |
+| Canlıya hazır mı? | Hazır | Ürün sahibi | 26 Aralık 2026 Cumartesi | Ürün sahibi "idpass canlıya çıkacak mı?" sorusuna "Evet." dedi. |
 | Canlıya hazır mı? | Hazır ya da hazır değil | DevOps sorumlusu | | |
 | Kabul edilen riskler | Yukarıdaki liste | Ürün sahibi | | |
 | Canlıya çıkış tarihi | | Ürün sahibi | | |
+
+## Ürün sahibinin kararından sonra kalan adımlar
+
+Ürün sahibi 26 Aralık 2026 Cumartesi günü canlıya çıkışı onayladı. DevOps sorumlusunun satırı henüz boş. Canlıya çıkıştan önce şu adımlar yapılır:
+
+1. DevOps sorumlusu 0.1.0 sürümünü canlı sunucuya kurar. Önce `IDPASS_ADMIN_NETWORKS` ayarını Tailscale ağına göre yazar. Bu adım 1. konuyu kapatır.
+2. DevOps sorumlusu müşteri panelini canlıda kurar. Panelin adresini de açar. Bu adım 2. konuyu kapatır.
+3. Ürün sahibi canlı Stripe anahtarını ve webhook sırrını DevOps sorumlusuna güvenli yoldan verir. DevOps sorumlusu bu değerleri sunucuya girer. Bu adım 3. konuyu kapatır.
+4. DevOps sorumlusu canlı uyarıları gece de görülen bir kanala bağlar. Bu adım 6. konuyu kapatır.
+5. Ürün sahibi Resend planını yükseltir. Bu adım 7. konuyu kapatır.
+6. DevOps sorumlusu karar kaydındaki kendi satırını doldurur.
+
