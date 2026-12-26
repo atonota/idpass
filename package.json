@@ -8,6 +8,7 @@
     "trial:cluster": "node cluster.mjs",
     "trial:failover": "node failover.mjs",
     "trial:restore": "node restore.mjs",
+    "trial:pitr": "node point-in-time.mjs trial",
     "trial:upgrade": "node upgrade.mjs"
   },
   "peerDependencies": {
@@ -33,6 +34,7 @@
     "./cluster": "./cluster.mjs",
     "./failover": "./failover.mjs",
     "./restore": "./restore.mjs",
+    "./point-in-time": "./point-in-time.mjs",
     "./upgrade": "./upgrade.mjs",
     "./timings": "./timings.mjs",
     "./metrics": "./metrics.mjs",
@@ -98,6 +100,7 @@
     "phone.mjs",
     "refresh-rate.mjs",
     "registration.mjs",
+    "point-in-time.mjs",
     "restore.mjs",
     "retention.mjs",
     "second-factor.mjs",

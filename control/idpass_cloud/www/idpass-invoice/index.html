@@ -1,0 +1,54 @@
+{% extends "templates/web.html" %}
+
+{% block title %}{{ _("Satış belgesi") }}{% endblock %}
+
+{% block page_content %}
+{% set labels = {"usage": _("Kullanıcı ücreti"), "branding": _("Marka"), "connections": _("Kurumsal bağlantı")} %}
+<main class="idpass-invoice">
+  <h1>{{ _("Satış belgesi") }}</h1>
+  <p>{{ _("Belge numarası") }}: {{ doc.number | e }}</p>
+
+  <section aria-labelledby="ii-buyer">
+    <h2 id="ii-buyer">{{ _("Alıcı") }}</h2>
+    <p>{{ doc.buyer.name | e }}</p>
+    <p>{{ _("Kurum numarası") }}: {{ doc.buyer.organization | e }}</p>
+  </section>
+
+  <section aria-labelledby="ii-lines">
+    <h2 id="ii-lines">{{ _("Kalemler") }}</h2>
+    <dl>
+      {% for line in doc.lines %}
+      <dt>{{ labels[line.kind] }}</dt>
+      <dd>{{ line.amount | e }} {{ doc.currency | e }}</dd>
+      {% endfor %}
+      <dt>{{ _("Toplam") }}</dt>
+      <dd><strong>{{ doc.total | e }} {{ doc.currency | e }}</strong></dd>
+    </dl>
+    {% if doc.tax == "vat-excluded" %}
+    <p>{{ _("Tutarlara KDV dahil değildir.") }}</p>
+    {% endif %}
+    <p>{{ _("Fiyat sürümü") }}: {{ doc.price_version | e }}</p>
+    <p>{{ _("Teklif numarası") }}: {{ doc.quote_id | e }}</p>
+    {% if doc.period_text %}
+    <p>{{ _("Ödenen dönemin sonu") }}: {{ doc.period_text | e }}</p>
+    {% endif %}
+  </section>
+
+  <section aria-labelledby="ii-moves">
+    <h2 id="ii-moves">{{ _("Hareketler") }}</h2>
+    <ol>
+      {% for move in doc.movements %}
+      <li>
+        {% if move.kind == "payment" %}{{ _("Ödeme") }}{% else %}{{ _("İade") }}{% endif %}:
+        {{ move.amount | e }} {{ doc.currency | e }}
+        {% if move.at_text %}<span>{{ move.at_text | e }}</span>{% endif %}
+      </li>
+      {% endfor %}
+    </ol>
+    <p>{{ _("İade edilen") }}: {{ doc.refunded | e }} {{ doc.currency | e }}</p>
+    <p>{{ _("Kalan ödeme") }}: {{ doc.balance | e }} {{ doc.currency | e }}</p>
+  </section>
+
+  <p>{{ _("Bu belge e-fatura yerine geçmez.") }}</p>
+</main>
+{% endblock %}

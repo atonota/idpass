@@ -214,7 +214,8 @@ class StripeCheckout {
     this.#livemode = livemode
   }
 
-  async createSession({orderId, plan, amount, currency, idempotencyKey} = {}) {
+  // expiresAt is optional, in epoch seconds. The page then closes no later than the offer.
+  async createSession({orderId, plan, amount, currency, idempotencyKey, expiresAt} = {}) {
     const body = new URLSearchParams({
       mode: 'payment',
       client_reference_id: segment(orderId, BAD_OFFER),
@@ -224,7 +225,13 @@ class StripeCheckout {
       'line_items[0][price_data][currency]': currency.toLowerCase(),
       'line_items[0][price_data][unit_amount]': String(amount),
       'line_items[0][price_data][product_data][name]': `idpass ${segment(plan, BAD_OFFER)}`,
+      // The offer is in one currency. Stripe's adaptive pricing would charge another one.
+      'adaptive_pricing[enabled]': 'false',
     })
+    if (expiresAt !== undefined) {
+      if (!Number.isSafeInteger(expiresAt) || expiresAt <= 0) throw new Error(BAD_OFFER)
+      body.append('expires_at', String(expiresAt))
+    }
     let response
     try {
       response = await this.#fetch('https://api.stripe.com/v1/checkout/sessions', {

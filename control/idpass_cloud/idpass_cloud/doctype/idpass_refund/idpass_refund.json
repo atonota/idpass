@@ -1,0 +1,87 @@
+{
+ "doctype": "DocType",
+ "module": "Idpass Cloud",
+ "name": "Idpass Refund",
+ "engine": "InnoDB",
+ "autoname": "prompt",
+ "description": "One row per succeeded Stripe refund, named by the refund id. Only the payment module writes it.",
+ "field_order": [
+  "invoice",
+  "organization",
+  "amount_cents",
+  "currency",
+  "payment_intent",
+  "charge",
+  "refunded_at"
+ ],
+ "fields": [
+  {
+   "fieldname": "invoice",
+   "label": "Invoice",
+   "fieldtype": "Link",
+   "options": "Idpass Invoice",
+   "reqd": 1,
+   "read_only": 1,
+   "description": "Paid invoice that the refund returns money for."
+  },
+  {
+   "fieldname": "organization",
+   "label": "Organization",
+   "fieldtype": "Link",
+   "options": "Idpass Organization",
+   "reqd": 1,
+   "read_only": 1,
+   "description": "Organization of the invoice."
+  },
+  {
+   "fieldname": "amount_cents",
+   "label": "Amount Cents",
+   "fieldtype": "Long Int",
+   "reqd": 1,
+   "non_negative": 1,
+   "read_only": 1,
+   "description": "Refunded amount in cents."
+  },
+  {
+   "fieldname": "currency",
+   "label": "Currency",
+   "fieldtype": "Data",
+   "length": 3,
+   "reqd": 1,
+   "read_only": 1,
+   "description": "Currency of the refund."
+  },
+  {
+   "fieldname": "payment_intent",
+   "label": "Payment Intent",
+   "fieldtype": "Data",
+   "length": 255,
+   "reqd": 1,
+   "read_only": 1,
+   "description": "Stripe payment that was refunded."
+  },
+  {
+   "fieldname": "charge",
+   "label": "Charge",
+   "fieldtype": "Data",
+   "length": 255,
+   "read_only": 1,
+   "description": "Stripe charge that was refunded."
+  },
+  {
+   "fieldname": "refunded_at",
+   "label": "Refunded At",
+   "fieldtype": "Data",
+   "length": 32,
+   "reqd": 1,
+   "read_only": 1,
+   "description": "Server time of the refund notice, in UTC."
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1
+  }
+ ]
+}
