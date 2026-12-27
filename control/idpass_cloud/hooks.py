@@ -13,3 +13,6 @@ add_to_apps_screen = [
         "has_permission": "idpass_cloud.can_manage",
     }
 ]
+
+# A customer's panel server sends the person's own access token on a short list of endpoints.
+auth_hooks = ["idpass_cloud.panel_access.validate"]

@@ -65,6 +65,10 @@ class SaveFailed(TeamError):
     pass
 
 
+class ReadFailed(TeamError):
+    pass
+
+
 def _fields(body: object, allowed: frozenset) -> Mapping:
     if not isinstance(body, Mapping):
         raise InvalidRequest("İstek geçersiz")
@@ -159,6 +163,39 @@ def invite_developer(body: object, *, session, access, store) -> dict:
         "scope": CONNECTION_SCOPE,
         "status": record["status"],
     }
+
+
+def list_invitations(body: object, *, session, access, store) -> dict:
+    """The organization owner sees who is invited to one application.
+
+    store.invitations_of(client_id, organization) -> list[{client_id, organization, user, status}]
+    """
+    body = _fields(body, frozenset({"client_id"}))
+    client_id = _client_id(body["client_id"])
+    user = _user(session)
+    denied = PermissionDenied("Bu uygulamanın davetlerini göremezsiniz")
+    organization = _organization_of(store, client_id, denied)
+    if not _is_owner(access, user, organization):
+        raise denied
+
+    failed = ReadFailed("Davetler okunamadı")
+    try:
+        rows = store.invitations_of(client_id, organization)
+    except BACKEND_ERRORS:
+        raise failed from None
+    invitations = []
+    for row in rows:
+        # One foreign row means the read is not trusted at all.
+        if (
+            not isinstance(row, Mapping)
+            or row.get("client_id") != client_id
+            or row.get("organization") != organization
+            or not isinstance(row.get("user"), str)
+            or row.get("status") not in (INVITED, ACCEPTED)
+        ):
+            raise failed
+        invitations.append({"email": row["user"], "status": row["status"]})
+    return {"client_id": client_id, "invitations": sorted(invitations, key=lambda i: i["email"])}
 
 
 def accept_invitation(body: object, *, session, store) -> dict:
@@ -337,6 +374,15 @@ class FrappeTeamStore:
             "status": doc.get("status"),
         }
 
+    def invitations_of(self, client_id: str, organization: str) -> list:
+        return list(
+            self._frappe.get_all(
+                DEVELOPER_DOCTYPE,
+                filters={"client_id": client_id, "organization": organization},
+                fields=["client_id", "organization", "user", "status"],
+            )
+        )
+
     def accept_invitation(self, client_id: str, user: str) -> bool:
         f = self._frappe
         account = f.session.user
@@ -429,6 +475,18 @@ def invite(**body):
     """Frappe endpoint: idpass_cloud.team.invite"""
     return _call(
         invite_developer,
+        body,
+        session=FrappeSessionUser(),
+        access=FrappeTeamAccess(),
+        store=FrappeTeamStore(),
+    )
+
+
+@_endpoint(["GET"])
+def invitations(**body):
+    """Frappe endpoint: idpass_cloud.team.invitations"""
+    return _call(
+        list_invitations,
         body,
         session=FrappeSessionUser(),
         access=FrappeTeamAccess(),

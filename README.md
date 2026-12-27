@@ -1426,3 +1426,29 @@ Gönderim başarısız olursa ileti kuyrukta kalır. Aktarıcı 60 saniye sonra 
 Aktarıcı ileti gövdesini, bağlantıyı ve anahtarı kayda yazmaz.
 Keycloak bağlantı açılınca süreyi yine kendisi denetler.
 `MailQueue` iletileri bellekte tutar. Aktarıcı yeniden başlarsa bekleyen iletiler silinir.
+
+## Başka panelden kurum yönetimi
+
+Bir müşteri kendi yönetim panelinden idpass kurumunu yönetebilir. Panelin sunucusu bu sırada kişinin kısa ömürlü erişim belirtecini gönderir. Belirteç tarayıcıya verilmez.
+
+Bu yol başlangıçta kapalıdır. Açmak için idpass sitesinin ayarına şunu ekleyin:
+
+```json
+"idpass_panel_access": {
+  "issuer": "https://<giriş adresi>/realms/<realm>",
+  "audience": "identity-console",
+  "clients": ["<panel sunucusunun Keycloak istemcisi>"]
+}
+```
+
+Üç alan da zorunludur. Ayar eksik ya da bozuksa idpass her belirteci reddeder.
+
+idpass her istekte şunları denetler:
+
+- Belirtecin imzası, süresi, hedefi ve istemcisi doğru olmalıdır.
+- Kişinin idpass hesabı olmalıdır ve hesap açık olmalıdır.
+- Kişi istenen kurumun üyesi olmalıdır. Başka kurumun bilgisi verilmez.
+
+Yol yalnız dokuz işlemde çalışır. Kişi kurumlarını, uygulamalarını, davetlerini ve kullanımını görür. Kurum ve uygulama açar, dönüş adresi ekler, ekip üyesi davet eder. Ödeme, paket, gizli anahtar ve kapatma işlemleri bu yolla yapılamaz. Tam liste `control/idpass_cloud/panel_access.py` dosyasındaki `PATHS` alanındadır.
+
+Hesabı olmayan kişi 403 yanıtı alır. Yanıtta `idpass_error: "account_missing"` yazar. Kişi önce idpass sitesine bir kez girmelidir.

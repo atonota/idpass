@@ -172,6 +172,51 @@ def list_applications(body: object, *, session, access, store) -> dict:
     }
 
 
+def list_organizations(body: object, *, session, access, store) -> dict:
+    """Return the session user's own organizations with their visible names.
+
+    access is the same as in list_applications().
+    store.organizations_of(names: list[str]) -> list[{name, organization_name, owner_user}]
+    """
+    if not isinstance(body, Mapping):
+        raise InvalidRequest("İstek geçersiz")
+    if body:
+        raise InvalidRequest("İstekte izin verilmeyen alan var")
+    try:
+        user = session.current_user()
+    except NotSignedIn:
+        raise
+    except BACKEND_ERRORS:
+        raise NotSignedIn("Oturum doğrulanamadı") from None
+    if not isinstance(user, str) or user.strip() in ("", "Guest"):
+        raise NotSignedIn("Oturum doğrulanamadı")
+
+    failed = ReadFailed("Kurumlar okunamadı")
+    try:
+        allowed = [
+            name
+            for name in sorted(set(access.member_organizations(user)))
+            if access.can_read_organization(user, name) is True
+        ]
+        rows = store.organizations_of(allowed) if allowed else []
+    except BACKEND_ERRORS:
+        raise failed from None
+    found = {}
+    for row in rows:
+        title = row.get("organization_name") if isinstance(row, Mapping) else None
+        # One foreign or broken row means the read is not trusted at all.
+        if not isinstance(title, str) or not title or row.get("name") not in allowed:
+            raise failed
+        found[row["name"]] = {
+            "organization": row["name"],
+            "organization_name": title,
+            "can_manage": row.get("owner_user") == user,
+        }
+    if len(found) != len(allowed):
+        raise failed
+    return {"organizations": sorted(found.values(), key=lambda o: (o["organization_name"], o["organization"]))}
+
+
 def _require_frappe(module):
     module = module if module is not None else _frappe
     if module is None:
@@ -215,22 +260,42 @@ class FrappeApplicationList:
         ))
 
 
+class FrappeOrganizationList:
+    def __init__(self, frappe_module=None):
+        self._frappe = _require_frappe(frappe_module)
+
+    def organizations_of(self, names: list) -> list:
+        return list(self._frappe.get_all(
+            ORGANIZATION_DOCTYPE,
+            filters={"name": ["in", list(names)]},
+            fields=["name", "organization_name", "owner_user"],
+        ))
+
+
 def _get_endpoint(fn):
     if _frappe is None:
         return fn
     return _frappe.whitelist(methods=["GET"])(fn)
 
 
-@_get_endpoint
-def applications(**body):
-    """Frappe endpoint: idpass_cloud.console.applications"""
+def _call(fn, body, store):
     body.pop("cmd", None)
     f = _require_frappe(None)
     try:
-        return list_applications(
-            body, session=FrappeSessionUser(), access=FrappeConsoleAccess(), store=FrappeApplicationList()
-        )
+        return fn(body, session=FrappeSessionUser(), access=FrappeConsoleAccess(), store=store)
     except (NotSignedIn, PermissionDenied) as error:
         f.throw(str(error), f.PermissionError)
     except ConsoleError as error:
         f.throw(str(error), f.ValidationError)
+
+
+@_get_endpoint
+def organizations(**body):
+    """Frappe endpoint: idpass_cloud.console.organizations"""
+    return _call(list_organizations, body, FrappeOrganizationList())
+
+
+@_get_endpoint
+def applications(**body):
+    """Frappe endpoint: idpass_cloud.console.applications"""
+    return _call(list_applications, body, FrappeApplicationList())
