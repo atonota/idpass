@@ -105,6 +105,23 @@ class TokenTest(unittest.TestCase):
         with self.assertRaises(pa.KeysUnavailable):
             subject(token(), fetch=Fetch(OSError("down")))
 
+    def test_a_failed_key_read_is_not_repeated_by_every_request(self):
+        now, calls = [100.0], []
+
+        def down(url):
+            calls.append(url)
+            raise OSError("down")
+
+        keys = pa.KeySet(down, clock=lambda: now[0])
+        for _ in range(5):
+            with self.assertRaises(pa.KeysUnavailable):
+                pa.verified_subject(token(), CONFIG, keys)
+        self.assertEqual(len(calls), 1)
+        now[0] += pa.KEY_RETRY_SECONDS
+        with self.assertRaises(pa.KeysUnavailable):
+            pa.verified_subject(token(), CONFIG, keys)
+        self.assertEqual(len(calls), 2)
+
     def test_unknown_key_ids_do_not_fetch_again_and_again(self):
         fetch = Fetch()
         keys = pa.KeySet(fetch)

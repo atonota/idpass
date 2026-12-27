@@ -85,13 +85,18 @@ def _fetch_json(url: str) -> object:
 
 
 class KeySet:
-    """Signing keys of one issuer. An unknown key id reads the set again at most every 30 seconds."""
+    """Signing keys of one issuer.
+
+    An unknown key id reads the set again at most every 30 seconds. A failed read also waits that long:
+    a request needs no valid token to get here, so it must not hold a worker for the network each time.
+    """
 
     def __init__(self, fetch=_fetch_json, clock=time.monotonic):
         self._fetch = fetch
         self._clock = clock
         self._lock = threading.Lock()
         self._sets: dict = {}
+        self._failed_at: dict = {}
 
     def key(self, issuer: str, kid: object):
         if not isinstance(kid, str) or not kid:
@@ -101,7 +106,15 @@ class KeySet:
             fetched_at, keys = self._sets.get(issuer, (None, {}))
             age = None if fetched_at is None else now - fetched_at
             if age is None or age >= KEY_TTL_SECONDS or (kid not in keys and age >= KEY_RETRY_SECONDS):
-                keys = self._read(issuer)
+                failed_at = self._failed_at.get(issuer)
+                if failed_at is not None and now - failed_at < KEY_RETRY_SECONDS:
+                    raise KeysUnavailable("signing keys unavailable")
+                try:
+                    keys = self._read(issuer)
+                except KeysUnavailable:
+                    self._failed_at[issuer] = self._clock()
+                    raise
+                self._failed_at.pop(issuer, None)
                 self._sets[issuer] = (now, keys)
         if kid not in keys:
             raise TokenRefused("unknown_key")
