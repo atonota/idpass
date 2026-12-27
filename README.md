@@ -1453,9 +1453,14 @@ Yol yalnız dokuz işlemde çalışır. Kişi kurumlarını, uygulamalarını, d
 
 Keycloak kısa süre yanıt vermezse idpass, bildiği anahtarı en çok 1 saat daha kullanır. Anahtarı bilmiyorsa 503 yanıtı verir. Paneliniz bu yanıtta isteği sonra yeniden dener.
 
-İmza anahtarı çalındıysa iki yoldan birini hemen uygulayın:
+İmza anahtarı çalındıysa şu sırayı izleyin:
 
-- idpass süreçlerini yeniden başlatın. Bellekteki anahtarlar silinir.
-- `idpass_panel_access` ayarını silin. Yol tamamen kapanır.
+1. `idpass_panel_access` ayarını silin. Yol hemen kapanır.
+2. Keycloak'ta çalınan anahtarı kapatın ve yeni anahtar açın.
+3. Çalınan anahtarın Keycloak'ın anahtar listesinden çıktığını denetleyin.
+4. idpass süreçlerini yeniden başlatın. Bellekteki eski anahtarlar silinir.
+5. `idpass_panel_access` ayarını geri yazın.
+
+Yalnız yeniden başlatmak yetmez. Anahtar Keycloak'ın listesinde kalırsa idpass onu yeniden okur.
 
 Hesabı olmayan kişi 403 yanıtı alır. Yanıtta `idpass_error: "account_missing"` yazar. Kişi önce idpass sitesine bir kez girmelidir.

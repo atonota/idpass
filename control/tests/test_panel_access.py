@@ -8,6 +8,7 @@ import json
 import pathlib
 import sys
 import time
+import threading
 import types
 import unittest
 
@@ -151,6 +152,30 @@ class TokenTest(unittest.TestCase):
             self.assertEqual(pa.verified_subject(token(), CONFIG, keys), "sub-ada")
             with self.assertRaises(pa.KeysUnavailable):
                 pa.verified_subject(token(kid="new"), CONFIG, keys)
+
+    def test_requests_after_a_long_silence_wait_for_the_running_read(self):
+        now, started, go = [100.0], threading.Event(), threading.Event()
+        fetch = Fetch()
+
+        def slow(url):
+            if fetch.urls:
+                started.set()
+                go.wait(5)
+            return fetch(url)
+
+        keys, results = pa.KeySet(slow, clock=lambda: now[0]), []
+        pa.verified_subject(token(), CONFIG, keys)
+        now[0] += pa.KEY_STALE_SECONDS + 1
+        ask = lambda: results.append(pa.verified_subject(token(), CONFIG, keys))  # noqa: E731
+        first, second = threading.Thread(target=ask), threading.Thread(target=ask)
+        first.start()
+        started.wait(5)
+        second.start()
+        go.set()
+        first.join(5)
+        second.join(5)
+        self.assertEqual(results, ["sub-ada", "sub-ada"])
+        self.assertEqual(len(fetch.urls), 2)
 
     def test_a_withdrawn_key_is_refused_after_the_next_read(self):
         now, rows = [100.0], [None]

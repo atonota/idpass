@@ -60,6 +60,7 @@ KEY_TTL_SECONDS = 600
 KEY_RETRY_SECONDS = 30
 # A short outage of the issuer must not lock out people whose key is already known.
 KEY_STALE_SECONDS = 3600
+KEY_WAIT_SECONDS = 1
 MAX_KEY_BYTES = 256 * 1024
 FETCH_TIMEOUT = 5
 
@@ -112,8 +113,9 @@ class KeySet:
             return keys[kid]
         if age is not None and kid not in keys and age < KEY_RETRY_SECONDS:
             raise TokenRefused("unknown_key")
-        # Nobody waits for the network behind another request, except before the very first read.
-        if not self._lock.acquire(blocking=fetched_at is None):
+        # A known key never waits behind another request's network read. Any other key waits shortly, so a
+        # stranger's key id cannot hold a worker for long.
+        if not self._lock.acquire(timeout=0 if known else KEY_WAIT_SECONDS):
             if known:
                 return keys[kid]
             raise KeysUnavailable("signing keys are being read")
