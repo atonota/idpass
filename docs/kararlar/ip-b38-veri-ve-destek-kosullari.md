@@ -39,9 +39,11 @@ Karar şudur. Veri listesi bu tablodaki gibidir. Listeye yeni veri ancak yeni bi
 
 ## 2. Saklama süreleri
 
+Proje sahibi 26 Aralık 2026 Cumartesi günü giriş olaylarının süresini değiştirdi. Eski süre 7 gündü. Yeni süre 25 aydır. 5651 sayılı kanun giriş kaydında IP adresini ve zamanı ister. Giriş olayı IP adresini ve zamanı tutar. Parola, kod ve belirteç giriş olayına girmez.
+
 | Veri | Süre | Kaynak |
 | --- | --- | --- |
-| Giriş olayları | 7 gün | `keycloak.json` dosyasındaki `eventsExpiration` değeri 604800 saniyedir. |
+| Giriş olayları | 25 ay | `keycloak.json` dosyasındaki `eventsExpiration` değeri 65836800 saniyedir. Bu süre 762 gündür. |
 | Hesap verisi | Hesap silinene kadar | Keycloak davranışı |
 | Kurum kayıtları | Kurumun onayladığı süre, en çok 3650 gün | `cloud/retention-policy.mjs` ve `retention.mjs` |
 | Yedekler | IP-B62 yedek kuralına bağlı | IP-B62 |
@@ -132,7 +134,7 @@ Karar şudur:
 | Soru ya da iş | Yanıt | Kaynak |
 | --- | --- | --- |
 | Veri listesini denetleyin. | Liste 1. bölümdeki gibi onaylandı. | `keycloak.json` ve `account/export.mjs` |
-| Saklama sürelerini belirleyin. | Giriş olayları 7 gün saklanır. Hesap verisi hesap silinene kadar saklanır. Kurum kayıtları kurumun onayladığı süre kadar saklanır. Yedek süresi IP-B62 kuralına bağlıdır. | `keycloak.json`, `cloud/retention-policy.mjs`, IP-B62 |
+| Saklama sürelerini belirleyin. | Giriş olayları 25 ay saklanır. Hesap verisi hesap silinene kadar saklanır. Kurum kayıtları kurumun onayladığı süre kadar saklanır. Yedek süresi IP-B62 kuralına bağlıdır. | `keycloak.json`, `cloud/retention-policy.mjs`, IP-B62 |
 | Vazgeçme süresini belirleyin. | 14 gün | D-10 gereği ajan seçti. Kodda varsayılan süre yoktur. |
 | Gerçek alt veri işleyen listesini onaylayın. | Hetzner, Resend, Cloudflare ve GitHub Pages onaylandı. | Canlı sunucu, e-posta, DNS ve site yayın kayıtları |
 | Sözleşmelerin durumunu denetleyin. | Her şirketin hazır veri işleme sözleşmesi kullanılır. Site imza sözü vermez. | D-10 gereği ajan seçti. Depoda sözleşme kaydı yoktur. |
@@ -156,7 +158,7 @@ Karar şudur:
 | Konu | Karar | Onaylayan rol | Tarih |
 | --- | --- | --- | --- |
 | Veri listesi | 1. bölümdeki liste | Ürün sahibi | 25 Aralık 2026 Cuma |
-| Saklama süreleri | Giriş olayları 7 gün. Hesap verisi hesap silinene kadar. Kurum kayıtları kurumun onayladığı süre, en çok 3650 gün. Yedekler IP-B62 kuralına bağlı. | Ürün sahibi | 25 Aralık 2026 Cuma |
+| Saklama süreleri | Giriş olayları 25 ay (26 Aralık 2026 Cumartesi günkü kararla). Hesap verisi hesap silinene kadar. Kurum kayıtları kurumun onayladığı süre, en çok 3650 gün. Yedekler IP-B62 kuralına bağlı. | Ürün sahibi | 25 Aralık 2026 Cuma |
 | Silme yolu | Vazgeçme süresi 14 gün (D-10 gereği ajan seçti) | Ürün sahibi | 25 Aralık 2026 Cuma |
 | Alt veri işleyenler | Hetzner, Resend, Cloudflare, GitHub Pages | Ürün sahibi | 25 Aralık 2026 Cuma |
 | Sözleşmeler | Hazır veri işleme sözleşmeleri kullanılır. Site imza sözü vermez (D-10 gereği ajan seçti). | Ürün sahibi, hukuk sorumlusu yerine (D-10) | 25 Aralık 2026 Cuma |

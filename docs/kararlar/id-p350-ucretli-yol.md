@@ -84,7 +84,15 @@ Proje sahibi 25 Aralık 2026 Cuma günü üç görevin Stripe deneme modunda den
 - Sistem iptal alanını doldurmaz. İade, kurum sahibinin iptali değildir.
 - Aynı iadenin yeni bildirimi açık kalan ek hizmeti de kapatır. Bu kuraldan önce kaydedilen iade de böyle düzelir.
 - Kapatma iade kaydıyla aynı işlemde yapılır. Kapatma başarısız olursa iade kaydı da geri alınır. Stripe bildirimi yeniden gönderir.
-- Tam iadeden sonra aynı ay için yeni ödeme bugün alınmaz. Ödenmiş fatura o ayı hâlâ kapsar. Bu kural ürün sahibinin kararını bekler.
+- Ürün sahibi 26 Aralık 2026 Cumartesi günü ikinci kuralı verdi. Tam iadeden sonra aynı ay yeniden ödeme alınır.
+- Tam iade edilen fatura artık o ayı kapsamaz. Kurum sahibi yeni teklifle hemen ödeme yapabilir.
+- Kısmi iade edilen fatura ayı kapsamaya devam eder. Bu durumda yeni ödeme dönem bitince başlar.
+- Bir teklif tek fatura açar. Bu yüzden iade edilen teklif yeniden ödenmez. Teklif sayfası "Bu teklifin ödemesi iade edildi." yazar. Kurum sahibi güncel teklif ister.
+- Yeni ödeme bildirimi gelir. Sistem ek hizmetleri yeni fatura için açar. Yeni dönem ödeme anından bir ay sonra biter.
+- Eski bir tam iadenin ek hizmetleri açık kalmış olabilir. Sistem bu hizmetleri yeni ödemeden önce kapatır.
+- İade edilen faturanın ödeme bildirimi yeniden gelebilir. Sistem bu bildirimle ek hizmet açmaz.
+- Tam iade edilen faturanın satış belgesi ödenen dönemi göstermez.
+- Kurum sahibi bir ek hizmeti iadeden önce iptal etmiş olabilir. Bu iptal iadeden sonra da geçerlidir. Bu yüzden yeni teklif o hizmeti içeremez. Bu kural ürün sahibinin kararını bekler.
 - Sistem iade toplamını kilitli fatura satırından okur. Böylece aynı anda gelen iki kısmi iade toplamı eksik görmez.
 - Stripe bir iadeyi sonradan başarısız sayabilir. Bu durumda ek hizmetler kapalı kalır. Bu kural da ürün sahibinin kararını bekler.
 - İade bildirimi ödeme bildiriminden önce gelebilir. Bu durumda iade hata kaydına yazılır ve haklar sonra açılır. Bu sıra da ayrı bir iş olarak çözülmeli.

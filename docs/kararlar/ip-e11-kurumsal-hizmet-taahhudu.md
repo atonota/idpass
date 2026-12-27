@@ -34,7 +34,7 @@ Sitedeki denetim raporu teklifi örnek içeriktir.
 
 Kodda kurum yöneticisi kendi kurumunun giriş raporunu alır. Bu kod `cloud/report.mjs` dosyasındadır. Olay dışa aktarımı `event-export.mjs` dosyasındadır. Ayar denetimi `config-audit.mjs` dosyasındadır.
 
-Realm dosyasına göre canlı sunucu giriş olaylarını 7 gün saklar. Canlı sunucu yönetici olaylarını da kaydeder.
+Realm dosyası giriş olaylarını 25 ay saklar. Canlı sunucu yeni süreyi DevOps geçişinden sonra uygular. Geçiş adımları [ID-P355 devir notundadır](../devir/id-p355-giris-kayitlari-25-ay.md). Canlı sunucu yönetici olaylarını da kaydeder.
 
 Karar şudur. Kurum yöneticisine kendi giriş raporu ve olay dışa aktarımı sözü verilir. Dış denetim raporu sözü verilmez, çünkü böyle bir rapor yoktur.
 
@@ -77,7 +77,7 @@ Karar şudur. Destek kanalları sözü verilir. Yanıt süresi sözü verilmez. 
 | Soru | Yanıt | Kaynak |
 | --- | --- | --- |
 | 1. Veri konumu sözü "Almanya" mı, "Avrupa Birliği" mi olsun? | "Almanya (AB)" olsun. | Sitedeki güven merkezi "Almanya'daki veri merkezlerinde (AB)" yazar. Canlı sunucu Hetzner'dedir. |
-| 2. Giriş olayları kaç gün saklansın? | 7 gün saklansın. | `keycloak.json` dosyasındaki `eventsExpiration` değeri 604800 saniyedir. Bu süre 7 gündür. |
+| 2. Giriş olayları kaç gün saklansın? | 25 ay saklansın. | Proje sahibi eski 7 gün kararını 26 Aralık 2026 Cumartesi günü değiştirdi. `keycloak.json` dosyasındaki `eventsExpiration` değeri 65836800 saniyedir. Bu süre 762 gündür. |
 | 3. Hesap silme talebinde vazgeçme süresi kaç gün olsun? | 14 gün olsun. | D-10 gereği ajan seçti. Kodda varsayılan süre yoktur. |
 | 4. Kurumsal destek için yanıt süreleri ne olsun? | Yanıt süresi sözü verilmez. Destek kanalları sözü verilir. | D-10 gereği ajan seçti. Kanallar `cloud/support.mjs` dosyasında ve sitedeki destek sayfasındadır. |
 | 5. Sitedeki örnek sertifika metni kaldırılsın mı? | Evet, kaldırılsın. | Bu belgenin önerisi. Sertifikanın kanıtı yoktur. |
@@ -103,7 +103,7 @@ Ajan iki değeri D-10 gereği seçti.
 | --- | --- | --- | --- | --- |
 | Veri konumu | Almanya (AB) | Ürün sahibi | 25 Aralık 2026 Cuma | |
 | Denetim | Kurum yöneticisi kendi giriş raporunu ve olay dışa aktarımını alır. Dış denetim raporu sözü verilmez. | Ürün sahibi | 25 Aralık 2026 Cuma | |
-| Silme | Giriş olayları 7 gün saklanır. Vazgeçme süresi 14 gündür (D-10 gereği ajan seçti). Yedek süresi IP-B62 kuralına bağlıdır. | Ürün sahibi | 25 Aralık 2026 Cuma | |
+| Silme | Giriş olayları 25 ay saklanır (26 Aralık 2026 Cumartesi günkü kararla). Vazgeçme süresi 14 gündür (D-10 gereği ajan seçti). Yedek süresi IP-B62 kuralına bağlıdır. | Ürün sahibi | 25 Aralık 2026 Cuma | |
 | Kesinti | IP-S01 ölçüm kaydına bağlı | Ürün sahibi | 25 Aralık 2026 Cuma | IP-S01 |
 | Destek | Depoda konu ve gizli güvenlik bildirimi kanalı verilir. Yanıt süresi sözü verilmez (D-10 gereği ajan seçti). | Ürün sahibi | 25 Aralık 2026 Cuma | |
 | Sertifika | Sertifika sözü verilmez. | Ürün sahibi | 25 Aralık 2026 Cuma | |

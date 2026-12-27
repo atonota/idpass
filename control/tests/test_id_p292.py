@@ -5,6 +5,7 @@ updated notice for the same refund changes nothing. A refund that matches no pai
 Test keys and made-up data only.
 """
 
+import importlib.util
 import json
 import unittest
 from datetime import UTC, datetime, timedelta
@@ -219,6 +220,150 @@ class FrappeRefundCloseTest(unittest.TestCase):
         self.store.close_for_invoice(self.invoice["name"], self.now)
         self.assertEqual(self.cancel_page()["addons"], [])
         self.assertEqual(self.store.cancelled_addons(base.ORG), {"branding"})
+
+
+REPAID_AT = REFUNDED_AT + timedelta(hours=1)
+SECOND = "TEKLIF-P350-2"
+
+
+def refunded(amount=7200):
+    """A paid invoice and its refund. A full refund also ends the add-ons it opened."""
+    invoices, entitlements, invoice = paid()
+    base.deliver(refund_event(amount=amount), invoices, entitlements, refunds=Refunds(), at=REFUNDED_AT)
+    return invoices, entitlements, invoice
+
+
+def second_start(invoices, entitlements, *, quote=SECOND, stripe=None):
+    later = base.signed_quote(quote)
+    return base.start(quote=later, consents=base.Consents([base.consent(later)]), invoices=invoices,
+                      entitlements=entitlements, at=REPAID_AT,
+                      stripe=stripe or base.Stripe(session_id="cs_test_b2",
+                                                   url="https://checkout.stripe.com/c/pay/cs_test_b2"))
+
+
+class RepayAfterFullRefundTest(unittest.TestCase):
+    """The owner's rule of 26 December 2026: after a full refund, a new payment can start in the same month."""
+
+    def test_new_quote_can_be_paid_in_the_same_month(self):
+        invoices, entitlements, _ = refunded()
+        self.assertEqual(second_start(invoices, entitlements)["status"], "created")
+        second = invoices.rows[payments.invoice_name(base.ORG, SECOND)]
+        raw = base.event(second, event_id="evt_test_2").replace(b'"pi_test_1"', b'"pi_test_2"')
+        # The refunded invoice no longer covers the month, so the new payment is no overlap.
+        self.assertEqual(base.deliver(raw, invoices, entitlements, at=REPAID_AT), {"status": "paid"})
+        opened = sorted(row["period_end"] for row in entitlements.rows.values() if row["invoice"] == second["name"])
+        self.assertEqual(opened, [payments.add_month(REPAID_AT).isoformat()] * 2)
+
+    def test_payment_after_a_full_refund_opens_the_rights(self):
+        invoices, entitlements, invoice = refunded()
+        # The new invoice was opened while the old one still blocked checkout, for example by an older release.
+        name = payments.invoice_name(base.ORG, SECOND)
+        invoices.rows[name] = {**invoices.rows[invoice["name"]], "name": name, "quote_id": SECOND, "status": "Open",
+                               "checkout_session": "cs_test_b2", "payment_key": None, "paid_at": None,
+                               "period_end": None, "payment_intent": None, "refunded_cents": 0}
+        raw = base.event(invoices.rows[name], event_id="evt_test_3").replace(b'"pi_test_1"', b'"pi_test_2"')
+        self.assertEqual(base.deliver(raw, invoices, entitlements, at=REPAID_AT), {"status": "paid"})
+        self.assertEqual(len([row for row in entitlements.rows.values() if row["invoice"] == name]), 2)
+
+    def test_partial_refund_still_blocks_a_new_payment(self):
+        invoices, entitlements, _ = refunded(amount=1900)
+        stripe = base.Stripe(session_id="cs_test_b2", url="https://checkout.stripe.com/c/pay/cs_test_b2")
+        with self.assertRaisesRegex(payments.CheckoutUnavailable, "Bu dönemin ödemesi alındı"):
+            second_start(invoices, entitlements, stripe=stripe)
+        self.assertEqual(stripe.calls, [])
+
+    def test_refunded_quote_asks_for_a_new_quote(self):
+        invoices, entitlements, _ = refunded()
+        stripe = base.Stripe(session_id="cs_test_b2", url="https://checkout.stripe.com/c/pay/cs_test_b2")
+        with self.assertRaisesRegex(payments.CheckoutUnavailable, "iade edildi"):
+            base.start(invoices=invoices, entitlements=entitlements, stripe=stripe, at=REPAID_AT)
+        self.assertEqual(stripe.calls, [])
+
+    def test_quote_page_shows_the_refund_and_no_button(self):
+        invoices, _, invoice = refunded()
+        row = invoices.rows[invoice["name"]]
+        state = payments.payment_state({"status": "valid", "quote_id": base.QUOTE, "total": "72.00"},
+                                       user=base.OWNER, is_owner=True, consent=base.consent(), invoice=row,
+                                       now=REPAID_AT)
+        self.assertEqual(state["status"], "refunded")
+        self.assertEqual(state["invoice"], invoice["name"])
+        html = base.render_quote({"status": "valid", "organization": base.ORG, "quote_id": base.QUOTE,
+                                  "total": "72.00"}, state)
+        self.assertIn("Bu teklifin ödemesi iade edildi.", html)
+        self.assertIn("/idpass-invoice?invoice=", html)
+        self.assertNotIn("<form", html)
+        # A partial refund keeps the paid view.
+        partial, _, partial_invoice = refunded(amount=1900)
+        kept = payments.payment_state({"status": "valid"}, user=base.OWNER, is_owner=True, consent=None,
+                                      invoice=partial.rows[partial_invoice["name"]], now=REPAID_AT)
+        self.assertEqual(kept["status"], "paid")
+
+
+class LiveEntitlements(base.Entitlements):
+    """Reads the open period from the rows and keeps the Frappe insert rule for the period end."""
+
+    def active_period(self, organization, now):
+        return any(datetime.fromisoformat(row["period_end"]) > now for row in self.rows.values())
+
+    def ensure(self, invoice):
+        now = datetime.fromisoformat(invoice["paid_at"])
+        if any(datetime.fromisoformat(row["period_end"]) > now and row["period_end"] != invoice["period_end"]
+               for row in self.rows.values()):
+            raise RuntimeError("Bu ek hizmet zaten kayıtlı veya dönem sonu farklı.")
+        return super().ensure(invoice)
+
+
+def refunded_before_the_rule():
+    """The full refund was kept before the close rule existed. The add-ons stayed open."""
+    invoices, _, invoice = base.paid_invoice()
+    entitlements = LiveEntitlements()
+    base.deliver(base.event(invoice), invoices, entitlements)
+    send(refund_event(), invoices, Refunds(), at=REFUNDED_AT)
+    return invoices, entitlements, invoices.rows[invoice["name"]]
+
+
+class RefundedInvoiceReviewTest(unittest.TestCase):
+    """Cases from the independent review of the repay rule."""
+
+    def test_redelivered_paid_notice_of_a_refunded_invoice_opens_nothing(self):
+        invoices, entitlements, invoice = refunded()
+        # This invoice overlapped an earlier one, so it opened no add-on. Then both were refunded.
+        entitlements.rows.clear()
+        answer = base.deliver(base.event(invoice), invoices, entitlements, at=REPAID_AT)
+        self.assertEqual(answer, {"status": "duplicate"})
+        self.assertEqual(entitlements.rows, {})
+
+    def test_checkout_closes_the_rights_of_an_old_full_refund(self):
+        invoices, entitlements, _ = refunded_before_the_rule()
+        self.assertTrue(entitlements.active_period(base.ORG, REPAID_AT))
+        self.assertEqual(second_start(invoices, entitlements)["status"], "created")
+        self.assertEqual(ends(entitlements), [REPAID_AT.isoformat()] * 2)
+
+    def test_payment_closes_the_rights_of_an_old_full_refund_first(self):
+        invoices, entitlements, invoice = refunded_before_the_rule()
+        name = payments.invoice_name(base.ORG, SECOND)
+        invoices.rows[name] = {**invoice, "name": name, "quote_id": SECOND, "status": "Open",
+                               "checkout_session": "cs_test_b2", "payment_key": None, "paid_at": None,
+                               "period_end": None, "payment_intent": None, "refunded_cents": 0}
+        raw = base.event(invoices.rows[name], event_id="evt_test_4").replace(b'"pi_test_1"', b'"pi_test_2"')
+        self.assertEqual(base.deliver(raw, invoices, entitlements, at=REPAID_AT), {"status": "paid"})
+        old = sorted(row["period_end"] for row in entitlements.rows.values() if row["invoice"] == invoice["name"])
+        self.assertEqual(old, [REPAID_AT.isoformat()] * 2)
+        self.assertEqual(len([row for row in entitlements.rows.values() if row["invoice"] == name]), 2)
+
+    def test_sales_document_of_a_full_refund_shows_no_paid_period(self):
+        from control.tests import test_id_p289 as sales
+
+        invoices, _, invoice = refunded()
+        doc = sales.document(base.OWNER, invoices, invoice["name"])
+        self.assertEqual((doc["balance"], doc["period_end"]), ("0.00", None))
+        spec = importlib.util.spec_from_file_location("idpass_invoice_page_repay", sales.PAGE_DIR / "index.py")
+        page = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(page)
+        self.assertNotIn("Ödenen dönemin sonu", sales.render(page.with_texts(doc)))
+        partial, _, partial_invoice = refunded(amount=1900)
+        self.assertEqual(sales.document(base.OWNER, partial, partial_invoice["name"])["period_end"],
+                         partial_invoice["period_end"])
 
 
 if __name__ == "__main__":
