@@ -21,6 +21,8 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 
+from .outage import error_type
+
 try:  # Frappe is only present on a real site. The core logic runs without it.
     import frappe as _frappe
 except ImportError:  # pragma: no cover - depends on the environment
@@ -62,11 +64,11 @@ class PermissionDenied(TeamError):
 
 
 class SaveFailed(TeamError):
-    pass
+    temporary = True
 
 
 class ReadFailed(TeamError):
-    pass
+    temporary = True
 
 
 def _fields(body: object, allowed: frozenset) -> Mapping:
@@ -467,7 +469,7 @@ def _call(fn, body, **deps):
     except (NotSignedIn, PermissionDenied) as error:
         f.throw(str(error), f.PermissionError)
     except TeamError as error:
-        f.throw(str(error), f.ValidationError)
+        f.throw(str(error), error_type(f, error))
 
 
 @_endpoint(["POST"])

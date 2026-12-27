@@ -20,6 +20,8 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 
+from .outage import error_type
+
 try:  # Frappe is only present on a real site. The core logic runs without it.
     import frappe as _frappe
 except ImportError:  # pragma: no cover - depends on the environment
@@ -57,7 +59,7 @@ class PermissionDenied(ConsoleError):
 
 
 class ReadFailed(ConsoleError):
-    pass
+    temporary = True
 
 
 def _clean_row(row: object, allowed: set) -> dict:
@@ -286,7 +288,7 @@ def _call(fn, body, store):
     except (NotSignedIn, PermissionDenied) as error:
         f.throw(str(error), f.PermissionError)
     except ConsoleError as error:
-        f.throw(str(error), f.ValidationError)
+        f.throw(str(error), error_type(f, error))
 
 
 @_get_endpoint

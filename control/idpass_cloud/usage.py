@@ -18,6 +18,8 @@ import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
 
+from .outage import error_type
+
 try:  # Frappe is only present on a real site. The core logic runs without it.
     import frappe as _frappe
 except ImportError:  # pragma: no cover - depends on the environment
@@ -52,7 +54,7 @@ class PermissionDenied(UsageError):
 
 
 class ReadFailed(UsageError):
-    pass
+    temporary = True
 
 
 def _count(value: object) -> int:
@@ -232,4 +234,4 @@ def summary(**body):
     except (NotSignedIn, PermissionDenied) as error:
         f.throw(str(error), f.PermissionError)
     except UsageError as error:
-        f.throw(str(error), f.ValidationError)
+        f.throw(str(error), error_type(f, error))

@@ -7,6 +7,7 @@ allowed panel client. Every check that fails leaves the request without a user.
 import json
 import pathlib
 import sys
+import threading
 import time
 import types
 import unittest
@@ -16,6 +17,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from jwt.algorithms import RSAAlgorithm
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from control.idpass_cloud import panel_access as pa
 
@@ -122,6 +124,83 @@ class TokenTest(unittest.TestCase):
             pa.verified_subject(token(), CONFIG, keys)
         self.assertEqual(len(calls), 2)
 
+    def test_a_known_key_survives_a_short_outage(self):
+        now, up = [100.0], [True]
+        fetch = Fetch()
+
+        def flaky(url):
+            if not up[0]:
+                raise OSError("down")
+            return fetch(url)
+
+        keys = pa.KeySet(flaky, clock=lambda: now[0])
+        self.assertEqual(pa.verified_subject(token(), CONFIG, keys), "sub-ada")
+        up[0] = False
+        now[0] += pa.KEY_TTL_SECONDS + 1
+        self.assertEqual(pa.verified_subject(token(), CONFIG, keys), "sub-ada")
+        with self.assertRaises(pa.KeysUnavailable):
+            pa.verified_subject(token(kid="new"), CONFIG, keys)
+        now[0] += pa.KEY_STALE_SECONDS
+        with self.assertRaises(pa.KeysUnavailable):
+            pa.verified_subject(token(), CONFIG, keys)
+
+    def test_a_known_key_does_not_wait_for_a_slow_read(self):
+        now = [100.0]
+        keys = pa.KeySet(Fetch(), clock=lambda: now[0])
+        pa.verified_subject(token(), CONFIG, keys)
+        now[0] += pa.KEY_TTL_SECONDS + 1
+        with keys._lock:  # another request is reading the set
+            self.assertEqual(pa.verified_subject(token(), CONFIG, keys), "sub-ada")
+            with self.assertRaises(pa.KeysUnavailable):
+                pa.verified_subject(token(kid="new"), CONFIG, keys)
+
+    def test_requests_after_a_long_silence_wait_for_the_running_read(self):
+        now, started, go = [100.0], threading.Event(), threading.Event()
+        fetch = Fetch()
+
+        def slow(url):
+            if fetch.urls:
+                started.set()
+                go.wait(5)
+            return fetch(url)
+
+        keys, results = pa.KeySet(slow, clock=lambda: now[0]), []
+        pa.verified_subject(token(), CONFIG, keys)
+        now[0] += pa.KEY_STALE_SECONDS + 1
+        ask = lambda: results.append(pa.verified_subject(token(), CONFIG, keys))  # noqa: E731
+        first, second = threading.Thread(target=ask), threading.Thread(target=ask)
+        first.start()
+        started.wait(5)
+        # The running read ends only after the second request has reached the lock.
+        lock, waiting = keys._lock, threading.Event()
+
+        class Watched:
+            def acquire(self, timeout):
+                waiting.set()
+                return lock.acquire(timeout=timeout)
+
+            def release(self):
+                lock.release()
+
+        keys._lock = Watched()
+        second.start()
+        self.assertTrue(waiting.wait(5))
+        go.set()
+        first.join(5)
+        second.join(5)
+        self.assertEqual(results, ["sub-ada", "sub-ada"])
+        self.assertEqual(len(fetch.urls), 2)
+
+    def test_a_withdrawn_key_is_refused_after_the_next_read(self):
+        now, rows = [100.0], [None]
+        fetch = Fetch()
+        keys = pa.KeySet(lambda url: rows[0] or fetch(url), clock=lambda: now[0])
+        pa.verified_subject(token(), CONFIG, keys)
+        rows[0] = {"keys": []}
+        now[0] += pa.KEY_TTL_SECONDS + 1
+        with self.assertRaises(pa.TokenRefused):
+            pa.verified_subject(token(), CONFIG, keys)
+
     def test_unknown_key_ids_do_not_fetch_again_and_again(self):
         fetch = Fetch()
         keys = pa.KeySet(fetch)
@@ -140,6 +219,7 @@ class FakeFrappe(types.SimpleNamespace):
         super().__init__()
         self.AuthenticationError = type("AuthenticationError", (FakeError,), {})
         self.PermissionError = type("PermissionError", (FakeError,), {})
+        self.ValidationError = type("ValidationError", (FakeError,), {"http_status_code": 417})
         self.session = types.SimpleNamespace(user=user)
         self.conf = {"idpass_panel_access": conf} if conf is not None else {}
         self.form_dict = form if form is not None else {"organization": "ORG"}
@@ -200,6 +280,34 @@ class HookTest(unittest.TestCase):
         frappe = FakeFrappe(form={"cmd": "frappe.client.get_list"})
         with self.assertRaises(frappe.AuthenticationError):
             authenticate(frappe)
+
+    def test_unreadable_keys_answer_try_again_later(self):
+        def down(url):
+            raise OSError("down")
+
+        frappe = FakeFrappe()
+        with self.assertRaises(FakeError) as caught:
+            pa.authenticate(frappe, pa.KeySet(down))
+        self.assertEqual(caught.exception.http_status_code, 503)
+        self.assertTrue(caught.exception.skip_error_log)
+        self.assertEqual(frappe.session.user, "Guest")
+
+    def test_a_failed_read_or_write_is_not_a_wrong_value(self):
+        from idpass_cloud import applications, callbacks, console, organizations, outage, team, usage
+
+        frappe = FakeFrappe()
+        for module, names in (
+            (applications, ("ReadFailed", "SaveFailed")),
+            (callbacks, ("SaveFailed",)),
+            (console, ("ReadFailed",)),
+            (organizations, ("SaveFailed",)),
+            (team, ("ReadFailed", "SaveFailed")),
+            (usage, ("ReadFailed",)),
+        ):
+            for name in names:
+                error = outage.error_type(frappe, getattr(module, name)("x"))
+                self.assertEqual(error.http_status_code, 503, (module.__name__, name))
+        self.assertIs(outage.error_type(frappe, callbacks.InvalidRedirect("x")), frappe.ValidationError)
 
     def test_unknown_disabled_and_system_accounts_are_refused(self):
         for frappe in (FakeFrappe(links={}), FakeFrappe(enabled=0), FakeFrappe(links={"sub-ada": "Administrator"})):

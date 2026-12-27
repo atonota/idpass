@@ -22,6 +22,8 @@ import secrets
 import unicodedata
 from collections.abc import Mapping
 
+from .outage import error_type
+
 try:  # Frappe is only present on a real site. The core logic runs without it.
     import frappe as _frappe
 except ImportError:  # pragma: no cover - depends on the environment
@@ -68,11 +70,11 @@ class Conflict(ApplicationError):
 
 
 class SaveFailed(ApplicationError):
-    pass
+    temporary = True
 
 
 class ReadFailed(ApplicationError):
-    pass
+    temporary = True
 
 
 def _default_token() -> str:
@@ -711,7 +713,7 @@ def register(**body):
     except Conflict as error:
         f.throw(str(error), f.DuplicateEntryError)
     except ApplicationError as error:
-        f.throw(str(error), f.ValidationError)
+        f.throw(str(error), error_type(f, error))
 
 
 @_get_endpoint
@@ -729,7 +731,7 @@ def application(**body):
     except (NotSignedIn, PermissionDenied) as error:
         f.throw(str(error), f.PermissionError)
     except ApplicationError as error:
-        f.throw(str(error), f.ValidationError)
+        f.throw(str(error), error_type(f, error))
 
 
 @_post_endpoint
@@ -749,7 +751,7 @@ def set_environment(**body):
     except Conflict as error:
         f.throw(str(error), f.DuplicateEntryError)
     except ApplicationError as error:
-        f.throw(str(error), f.ValidationError)
+        f.throw(str(error), error_type(f, error))
 
 
 @_post_endpoint
@@ -768,4 +770,4 @@ def disable(**body):
         f.throw(str(error), f.PermissionError)
     except ApplicationError as error:
         # Raising rolls the request transaction back, so the record stays open.
-        f.throw(str(error), f.ValidationError)
+        f.throw(str(error), error_type(f, error))
