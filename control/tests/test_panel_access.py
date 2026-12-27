@@ -7,8 +7,8 @@ allowed panel client. Every check that fails leaves the request without a user.
 import json
 import pathlib
 import sys
-import time
 import threading
+import time
 import types
 import unittest
 
@@ -17,6 +17,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from jwt.algorithms import RSAAlgorithm
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 from control.idpass_cloud import panel_access as pa
 
