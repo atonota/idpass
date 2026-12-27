@@ -58,6 +58,8 @@ MAX_LIFETIME_SECONDS = 3600
 LEEWAY = 30
 KEY_TTL_SECONDS = 600
 KEY_RETRY_SECONDS = 30
+# A short outage of the issuer must not lock out people whose key is already known.
+KEY_STALE_SECONDS = 3600
 MAX_KEY_BYTES = 256 * 1024
 FETCH_TIMEOUT = 5
 
@@ -89,6 +91,7 @@ class KeySet:
 
     An unknown key id reads the set again at most every 30 seconds. A failed read also waits that long:
     a request needs no valid token to get here, so it must not hold a worker for the network each time.
+    A key that is already known stays usable for at most one hour while the set cannot be read.
     """
 
     def __init__(self, fetch=_fetch_json, clock=time.monotonic):
@@ -101,24 +104,48 @@ class KeySet:
     def key(self, issuer: str, kid: object):
         if not isinstance(kid, str) or not kid:
             raise TokenRefused("unknown_key")
-        with self._lock:
-            now = self._clock()
-            fetched_at, keys = self._sets.get(issuer, (None, {}))
-            age = None if fetched_at is None else now - fetched_at
-            if age is None or age >= KEY_TTL_SECONDS or (kid not in keys and age >= KEY_RETRY_SECONDS):
-                failed_at = self._failed_at.get(issuer)
-                if failed_at is not None and now - failed_at < KEY_RETRY_SECONDS:
-                    raise KeysUnavailable("signing keys unavailable")
-                try:
-                    keys = self._read(issuer)
-                except KeysUnavailable:
-                    self._failed_at[issuer] = self._clock()
-                    raise
-                self._failed_at.pop(issuer, None)
-                self._sets[issuer] = (now, keys)
+        now = self._clock()
+        fetched_at, keys = self._sets.get(issuer, (None, {}))
+        age = None if fetched_at is None else now - fetched_at
+        known = kid in keys and age < KEY_STALE_SECONDS
+        if known and age < KEY_TTL_SECONDS:
+            return keys[kid]
+        if age is not None and kid not in keys and age < KEY_RETRY_SECONDS:
+            raise TokenRefused("unknown_key")
+        # A known key does not wait for the network: another request is already reading the set.
+        if not self._lock.acquire(blocking=not known):
+            return keys[kid]
+        try:
+            keys = self._fresh(issuer, kid)
+        except KeysUnavailable:
+            if known:
+                return keys[kid]
+            raise
+        finally:
+            self._lock.release()
         if kid not in keys:
             raise TokenRefused("unknown_key")
         return keys[kid]
+
+    def _fresh(self, issuer: str, kid: str) -> dict:
+        """The caller holds the lock. Another request may have read the set or failed meanwhile."""
+        now = self._clock()
+        fetched_at, keys = self._sets.get(issuer, (None, {}))
+        if fetched_at is not None:
+            age = now - fetched_at
+            if age < (KEY_TTL_SECONDS if kid in keys else KEY_RETRY_SECONDS):
+                return keys
+        failed_at = self._failed_at.get(issuer)
+        if failed_at is not None and now - failed_at < KEY_RETRY_SECONDS:
+            raise KeysUnavailable("signing keys unavailable")
+        try:
+            keys = self._read(issuer)
+        except KeysUnavailable:
+            self._failed_at[issuer] = self._clock()
+            raise
+        self._failed_at.pop(issuer, None)
+        self._sets[issuer] = (now, keys)
+        return keys
 
     def _read(self, issuer: str) -> dict:
         import jwt
@@ -224,7 +251,11 @@ def authenticate(f, keys: KeySet) -> None:
         f.throw("İstekte izin verilmeyen alan var", f.AuthenticationError)
     try:
         subject = verified_subject(token.strip(), f.conf.get(SETTING), keys)
-    except (TokenRefused, KeysUnavailable):
+    except KeysUnavailable:
+        from .outage import temporary_failure
+
+        temporary_failure(f, "Erişim anahtarı şu anda denetlenemiyor. Biraz sonra yeniden deneyin")
+    except TokenRefused:
         f.throw("Erişim anahtarı doğrulanamadı", f.AuthenticationError)
     user = _linked_user(f, subject)
     if user is None:

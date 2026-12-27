@@ -122,6 +122,34 @@ class TokenTest(unittest.TestCase):
             pa.verified_subject(token(), CONFIG, keys)
         self.assertEqual(len(calls), 2)
 
+    def test_a_known_key_survives_a_short_outage(self):
+        now, up = [100.0], [True]
+        fetch = Fetch()
+
+        def flaky(url):
+            if not up[0]:
+                raise OSError("down")
+            return fetch(url)
+
+        keys = pa.KeySet(flaky, clock=lambda: now[0])
+        self.assertEqual(pa.verified_subject(token(), CONFIG, keys), "sub-ada")
+        up[0] = False
+        now[0] += pa.KEY_TTL_SECONDS + 1
+        self.assertEqual(pa.verified_subject(token(), CONFIG, keys), "sub-ada")
+        with self.assertRaises(pa.KeysUnavailable):
+            pa.verified_subject(token(kid="new"), CONFIG, keys)
+        now[0] += pa.KEY_STALE_SECONDS
+        with self.assertRaises(pa.KeysUnavailable):
+            pa.verified_subject(token(), CONFIG, keys)
+
+    def test_a_known_key_does_not_wait_for_a_slow_read(self):
+        now = [100.0]
+        keys = pa.KeySet(Fetch(), clock=lambda: now[0])
+        pa.verified_subject(token(), CONFIG, keys)
+        now[0] += pa.KEY_TTL_SECONDS + 1
+        with keys._lock:  # another request is reading the set
+            self.assertEqual(pa.verified_subject(token(), CONFIG, keys), "sub-ada")
+
     def test_unknown_key_ids_do_not_fetch_again_and_again(self):
         fetch = Fetch()
         keys = pa.KeySet(fetch)
@@ -140,6 +168,7 @@ class FakeFrappe(types.SimpleNamespace):
         super().__init__()
         self.AuthenticationError = type("AuthenticationError", (FakeError,), {})
         self.PermissionError = type("PermissionError", (FakeError,), {})
+        self.ValidationError = type("ValidationError", (FakeError,), {"http_status_code": 417})
         self.session = types.SimpleNamespace(user=user)
         self.conf = {"idpass_panel_access": conf} if conf is not None else {}
         self.form_dict = form if form is not None else {"organization": "ORG"}
@@ -200,6 +229,33 @@ class HookTest(unittest.TestCase):
         frappe = FakeFrappe(form={"cmd": "frappe.client.get_list"})
         with self.assertRaises(frappe.AuthenticationError):
             authenticate(frappe)
+
+    def test_unreadable_keys_answer_try_again_later(self):
+        def down(url):
+            raise OSError("down")
+
+        frappe = FakeFrappe()
+        with self.assertRaises(FakeError) as caught:
+            pa.authenticate(frappe, pa.KeySet(down))
+        self.assertEqual(caught.exception.http_status_code, 503)
+        self.assertEqual(frappe.session.user, "Guest")
+
+    def test_a_failed_read_or_write_is_not_a_wrong_value(self):
+        from idpass_cloud import applications, callbacks, console, organizations, outage, team, usage
+
+        frappe = FakeFrappe()
+        for module, names in (
+            (applications, ("ReadFailed", "SaveFailed")),
+            (callbacks, ("SaveFailed",)),
+            (console, ("ReadFailed",)),
+            (organizations, ("SaveFailed",)),
+            (team, ("ReadFailed", "SaveFailed")),
+            (usage, ("ReadFailed",)),
+        ):
+            for name in names:
+                error = outage.error_type(frappe, getattr(module, name)("x"))
+                self.assertEqual(error.http_status_code, 503, (module.__name__, name))
+        self.assertIs(outage.error_type(frappe, callbacks.InvalidRedirect("x")), frappe.ValidationError)
 
     def test_unknown_disabled_and_system_accounts_are_refused(self):
         for frappe in (FakeFrappe(links={}), FakeFrappe(enabled=0), FakeFrappe(links={"sub-ada": "Administrator"})):

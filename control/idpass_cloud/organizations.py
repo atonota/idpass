@@ -23,6 +23,8 @@ import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from .outage import error_type
+
 try:  # Frappe is only present on a real site. The core logic runs without it.
     import frappe as _frappe
 except ImportError:  # pragma: no cover - depends on the environment
@@ -53,7 +55,7 @@ class NotSignedIn(OrganizationError):
 
 
 class SaveFailed(OrganizationError):
-    pass
+    temporary = True
 
 
 @dataclass(frozen=True)
@@ -242,4 +244,4 @@ def create_organization(**body):
         _require_frappe(None).throw(str(error), _frappe.PermissionError)
     except OrganizationError as error:
         # Raising keeps Frappe's request transaction from committing a half-done write.
-        _require_frappe(None).throw(str(error), _frappe.ValidationError)
+        _require_frappe(None).throw(str(error), error_type(_frappe, error))
