@@ -112,9 +112,11 @@ class KeySet:
             return keys[kid]
         if age is not None and kid not in keys and age < KEY_RETRY_SECONDS:
             raise TokenRefused("unknown_key")
-        # A known key does not wait for the network: another request is already reading the set.
-        if not self._lock.acquire(blocking=not known):
-            return keys[kid]
+        # Nobody waits for the network behind another request, except before the very first read.
+        if not self._lock.acquire(blocking=fetched_at is None):
+            if known:
+                return keys[kid]
+            raise KeysUnavailable("signing keys are being read")
         try:
             keys = self._fresh(issuer, kid)
         except KeysUnavailable:

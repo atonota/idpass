@@ -1451,4 +1451,11 @@ idpass her istekte şunları denetler:
 
 Yol yalnız dokuz işlemde çalışır. Kişi kurumlarını, uygulamalarını, davetlerini ve kullanımını görür. Kurum ve uygulama açar, dönüş adresi ekler, ekip üyesi davet eder. Ödeme, paket, gizli anahtar ve kapatma işlemleri bu yolla yapılamaz. Tam liste `control/idpass_cloud/panel_access.py` dosyasındaki `PATHS` alanındadır.
 
+Keycloak kısa süre yanıt vermezse idpass, bildiği anahtarı en çok 1 saat daha kullanır. Anahtarı bilmiyorsa 503 yanıtı verir. Paneliniz bu yanıtta isteği sonra yeniden dener.
+
+İmza anahtarı çalındıysa iki yoldan birini hemen uygulayın:
+
+- idpass süreçlerini yeniden başlatın. Bellekteki anahtarlar silinir.
+- `idpass_panel_access` ayarını silin. Yol tamamen kapanır.
+
 Hesabı olmayan kişi 403 yanıtı alır. Yanıtta `idpass_error: "account_missing"` yazar. Kişi önce idpass sitesine bir kez girmelidir.

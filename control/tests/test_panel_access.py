@@ -149,6 +149,18 @@ class TokenTest(unittest.TestCase):
         now[0] += pa.KEY_TTL_SECONDS + 1
         with keys._lock:  # another request is reading the set
             self.assertEqual(pa.verified_subject(token(), CONFIG, keys), "sub-ada")
+            with self.assertRaises(pa.KeysUnavailable):
+                pa.verified_subject(token(kid="new"), CONFIG, keys)
+
+    def test_a_withdrawn_key_is_refused_after_the_next_read(self):
+        now, rows = [100.0], [None]
+        fetch = Fetch()
+        keys = pa.KeySet(lambda url: rows[0] or fetch(url), clock=lambda: now[0])
+        pa.verified_subject(token(), CONFIG, keys)
+        rows[0] = {"keys": []}
+        now[0] += pa.KEY_TTL_SECONDS + 1
+        with self.assertRaises(pa.TokenRefused):
+            pa.verified_subject(token(), CONFIG, keys)
 
     def test_unknown_key_ids_do_not_fetch_again_and_again(self):
         fetch = Fetch()
@@ -238,6 +250,7 @@ class HookTest(unittest.TestCase):
         with self.assertRaises(FakeError) as caught:
             pa.authenticate(frappe, pa.KeySet(down))
         self.assertEqual(caught.exception.http_status_code, 503)
+        self.assertTrue(caught.exception.skip_error_log)
         self.assertEqual(frappe.session.user, "Guest")
 
     def test_a_failed_read_or_write_is_not_a_wrong_value(self):
