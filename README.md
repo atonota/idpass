@@ -1455,7 +1455,7 @@ Keycloak kısa süre yanıt vermezse idpass, bildiği anahtarı en çok 1 saat d
 
 İmza anahtarı çalındıysa şu sırayı izleyin:
 
-1. `idpass_panel_access` ayarını silin. Yol hemen kapanır.
+1. `idpass_panel_access` ayarını silin. Yol en geç 1 dakika içinde kapanır.
 2. Keycloak'ta çalınan anahtarı kapatın ve yeni anahtar açın.
 3. Çalınan anahtarın Keycloak'ın anahtar listesinden çıktığını denetleyin.
 4. idpass süreçlerini yeniden başlatın. Bellekteki eski anahtarlar silinir.

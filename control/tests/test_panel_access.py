@@ -171,7 +171,20 @@ class TokenTest(unittest.TestCase):
         first, second = threading.Thread(target=ask), threading.Thread(target=ask)
         first.start()
         started.wait(5)
+        # The running read ends only after the second request has reached the lock.
+        lock, waiting = keys._lock, threading.Event()
+
+        class Watched:
+            def acquire(self, timeout):
+                waiting.set()
+                return lock.acquire(timeout=timeout)
+
+            def release(self):
+                lock.release()
+
+        keys._lock = Watched()
         second.start()
+        self.assertTrue(waiting.wait(5))
         go.set()
         first.join(5)
         second.join(5)
