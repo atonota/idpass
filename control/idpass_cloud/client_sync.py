@@ -159,7 +159,11 @@ def _find_one(keycloak, client_id: str):
     return exact[0]
 
 
-def _apply(keycloak, desired: dict, expected_id) -> tuple[str, str]:
+def _apply(keycloak, desired: dict, expected_id, link=None) -> tuple[str, str]:
+    """Make the client look as desired. A new one first gets no address and is then linked.
+
+    Until it is linked, nobody can sign in with it, also when Keycloak creates it late.
+    """
     client_id = desired["clientId"]
     status = "unchanged"
     found = _find_one(keycloak, client_id)
@@ -167,7 +171,7 @@ def _apply(keycloak, desired: dict, expected_id) -> tuple[str, str]:
         raise SyncFailed(SYNC_FAILED)
     if found is None:
         try:
-            keycloak.create_client(desired)
+            keycloak.create_client({**desired, "redirectUris": []} if link else desired)
             status = "created"
         except ClientExists:
             # Made by an earlier, cut-off try. Use that one.
@@ -176,11 +180,17 @@ def _apply(keycloak, desired: dict, expected_id) -> tuple[str, str]:
         if found is None:
             raise SyncFailed(SYNC_FAILED)
     matched_id = found["id"]
+    if found.get("enabled") is False:
+        # Closed at Keycloak while the record is open: a closing was cut off, or an operator closed
+        # it. Opening it here could undo a closing that is repeated at the same time.
+        raise SyncFailed("Uygulama giriş hizmetinde kapalı. Kapatma işlemini yeniden yapın.")
+    if not expected_id and link:
+        link(matched_id)
     if not client_matches(found, desired):
+        # Keycloak keeps a field that is not sent. An update that is carried out after its timeout
+        # can then not open a client again that was closed in the meantime.
         change = {**desired, "id": found["id"]}
         if found.get("enabled") is True:
-            # Keycloak keeps a field that is not sent. An answer that comes after a timeout can
-            # then not open a client again that was closed in the meantime.
             del change["enabled"]
         keycloak.update_client(found["id"], change)
         if status == "unchanged":
@@ -212,12 +222,15 @@ def _push_redirects(keycloak, client_id: str, wanted: list, keycloak_id: str) ->
 def _undo_push(store, keycloak, client_id: str, environment: str, keycloak_id: str) -> None:
     """The save failed after Keycloak may have changed. Give Keycloak the saved addresses again.
 
-    Keycloak and the database share no transaction, so three cases stay open:
+    Keycloak and the database share no transaction, so these cases stay open:
     - Keycloak stays away. Only the log line is left.
     - Keycloak carries out an update after its timeout and after this clean-up. No line reports the
       difference. The late list can also miss an address that was added in the meantime.
     - The process is killed between the update and the commit. Nothing is logged.
-    The next save or sync of this application repairs the client in all three cases.
+    - The database connection was lost and another request has the turn. Only the log line is left.
+    The next save or sync of this application then repairs the client of its current environment.
+    After a failed move to live, the live client can keep the addresses until the application moves
+    to live or is closed.
     """
     for attempt in range(2):
         try:
@@ -330,8 +343,9 @@ def _save_and_push(store, client_id: str, save, until: float):
             result = save()
         raise SyncFailed(SYNC_FAILED)
     except Exception as error:
+        store.release()
         # Without the connection the turn is lost, and another request may be at work now.
-        if not store.release() and not store.enter_turn_again(client_id):
+        if store.turn_lost and not store.enter_turn_again(client_id):
             if keycloak_id:
                 _LOG.error("Keycloak client may differ from the record: %s", client_id)
             keycloak_id = None
@@ -425,7 +439,15 @@ def sync_application(body: object, *, session, access, store, keycloak, check_re
             release()
         if keycloak is None:
             keycloak = KeycloakClientAdmin.from_frappe(record["environment"])
-        status, keycloak_id = _apply(keycloak, desired, record.get("keycloak_id"))
+        status, keycloak_id = _apply(
+            keycloak,
+            desired,
+            record.get("keycloak_id"),
+            # The Frappe store can remember a new client before it gets its addresses.
+            (lambda keycloak_id: store.link(client_id, record["environment"], keycloak_id))
+            if hasattr(store, "link")
+            else None,
+        )
     except SyncFailed:
         raise
     except (*BACKEND_ERRORS, ConfigError, http.client.HTTPException):
@@ -615,6 +637,8 @@ class FrappeApplicationAccess:
 
 
 class FrappeSyncStore:
+    turn_lost = False  # The database drops the turn together with the connection.
+
     def __init__(self, frappe_module=None):
         self._frappe = _require_frappe(frappe_module)
 
@@ -667,6 +691,7 @@ class FrappeSyncStore:
             db.rollback()
             return True
         except Exception as error:  # noqa: BLE001 - the clean-up after this must still run
+            self.turn_lost = True
             _LOG.warning("database connection lost: %s", type(error).__name__)
         try:
             db.close()
@@ -710,7 +735,10 @@ class FrappeSyncStore:
     def enter_turn(self, client_id: str) -> bool:
         # MariaDB drops a named lock by itself when the connection ends. Frappe ends it per request.
         answer = self._frappe.db.sql("select get_lock(%s, %s)", (client_id, TURN_WAIT))
-        return bool(answer) and answer[0][0] == 1
+        entered = bool(answer) and answer[0][0] == 1
+        if entered:
+            self.turn_lost = False
+        return entered
 
     def leave_turn(self, client_id: str) -> None:
         try:

@@ -295,6 +295,57 @@ class ReturnAddressSyncTest(unittest.TestCase):
         update(*late[0])
         self.assertIs(self.client()["enabled"], False)
 
+    def test_sync_does_not_open_a_client_after_a_closing_that_was_cut_off(self):
+        callbacks.add(client_id=self.client_id, redirect_uri=FIRST)
+        keycloak = self.site.keycloak["test"]
+        update = keycloak.update_client
+
+        def lose_answer(*args):
+            update(*args)
+            raise TimeoutError("t")
+
+        keycloak.update_client = lose_answer
+        with self.assertRaises(self.site.ValidationError):
+            applications.disable(client_id=self.client_id)
+        keycloak.update_client = update
+        self.assertFalse(self.row().get("disabled"))
+        with self.assertRaises(self.site.ValidationError) as caught:
+            client_sync.sync(client_id=self.client_id)
+        self.assertIn("Kapatma işlemini yeniden yapın", str(caught.exception))
+        self.assertIs(self.client()["enabled"], False)
+        self.close()
+
+    def test_a_client_that_sync_creates_late_is_of_no_use(self):
+        # A record from before this change: it has an address but no client.
+        callbacks.add(client_id=self.client_id, redirect_uri=FIRST)
+        keycloak = self.site.keycloak["test"]
+        keycloak.clients.clear()
+        self.row()["keycloak_id"] = None
+        create, late = keycloak.create_client, []
+
+        def time_out(representation):
+            late.append(representation)
+            raise TimeoutError("t")
+
+        keycloak.create_client = time_out
+        with self.assertRaises(self.site.ValidationError):
+            client_sync.sync(client_id=self.client_id)
+        create(late[0])
+        self.assertEqual(self.client()["redirectUris"], [])
+        self.close()  # The late client can still be closed.
+        self.assertIs(self.client()["enabled"], False)
+
+    def test_sync_links_a_new_client_before_it_gets_its_addresses(self):
+        callbacks.add(client_id=self.client_id, redirect_uri=FIRST)
+        keycloak = self.site.keycloak["test"]
+        keycloak.clients.clear()
+        self.row()["keycloak_id"] = None
+        linked = []
+        self.on_keycloak("update_client", lambda: linked.append(self.row()["keycloak_id"]))
+        self.assertEqual(client_sync.sync(client_id=self.client_id)["status"], "created")
+        self.assertEqual(linked, [self.client()["id"]])
+        self.assertEqual(self.client()["redirectUris"], [FIRST])
+
     def test_a_database_that_stays_away_is_logged_and_answers_503(self):
         class Lost(Exception):
             """The driver's own error."""

@@ -578,7 +578,7 @@ def disable_application(
             if live:
                 raise PartlyClosed(
                     "Uygulama canlı ortamda kapandı. Deneme ortamındaki bağlantısı kapatılamadı. "
-                    "Sayfayı yenilemeden yeniden kapatın."
+                    "Sayfayı yenilemeden yeniden kapatın. Sorun sürerse idpass desteğine haber verin."
                 ) from None
             # A test application normally has no live client, so its closing does not wait for live.
 
@@ -864,5 +864,6 @@ def disable(**body):
     except (NotSignedIn, PermissionDenied) as error:
         f.throw(str(error), f.PermissionError)
     except ApplicationError as error:
-        # Raising rolls the request transaction back, so the record stays open.
+        # Raising rolls the request transaction back, so the record stays open. PartlyClosed is the
+        # exception: the closing is already committed.
         f.throw(str(error), error_type(f, error))
