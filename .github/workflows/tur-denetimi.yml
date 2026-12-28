@@ -1,0 +1,26 @@
+# Shared pull request type check. The rule code lives in atonota/metaops, in
+# birlestirme/tur_denetle.py. This file only calls it. It never blocks a pull request:
+# do not make it a required check.
+#
+# Nothing from the pull request is checked out or run here. GitHub blocks pull_request_target in
+# public repositories, so this uses pull_request. A fork pull request gets a read-only token:
+# the title then stays as it is. Title and description edits do not start the check.
+# The call names one full metaops commit SHA and passes the same SHA as `metaops-ref`.
+# The check is tests/tur-denetimi.test.mjs.
+name: PR türü denetimi
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+
+permissions: {}
+
+jobs:
+  tur-denetimi:
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    uses: atonota/metaops/.github/workflows/tur-denetimi.yml@e2d2dc784127b776ecf2687f30b6e431d0203e22
+    with:
+      metaops-ref: e2d2dc784127b776ecf2687f30b6e431d0203e22
