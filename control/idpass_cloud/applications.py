@@ -61,6 +61,10 @@ class InvalidRequest(ApplicationError):
     pass
 
 
+class InvalidAddress(InvalidRequest):
+    """The typed return address is wrong. A page marks its address field."""
+
+
 class NotSignedIn(ApplicationError):
     pass
 
@@ -75,6 +79,10 @@ class Conflict(ApplicationError):
 
 class SaveFailed(ApplicationError):
     temporary = True
+
+
+class PartlyClosed(SaveFailed):
+    """The application is closed, but its test client is not."""
 
 
 class ReadFailed(ApplicationError):
@@ -315,7 +323,10 @@ def set_application_environment(body: object, *, session, access, store) -> dict
         raise InvalidRequest("Uygulama ortamı geçersiz")
     redirect_uri = body.get("redirect_uri")
     if redirect_uri is not None:
-        redirect_uri = _checked_redirect(redirect_uri)
+        try:
+            redirect_uri = _checked_redirect(redirect_uri)
+        except InvalidRequest as error:
+            raise InvalidAddress(f"Ayarlar kaydedilmedi. {error}") from None
 
     user = _session_user(session)
 
@@ -366,7 +377,9 @@ def set_application_environment(body: object, *, session, access, store) -> dict
         raise failed from None
     current_env = record["environment"]
     if current_env == "live" and target_env == "test":
-        raise InvalidRequest("Canlı uygulama deneme ortamına geçirilemez")
+        raise InvalidRequest(
+            "Ayarlar kaydedilmedi. Bu uygulama canlı ortamda ve deneme ortamına geri alınamaz. Sayfayı yenileyin."
+        )
 
     try:
         raw_before = store.list_redirects(client_id)
@@ -442,7 +455,9 @@ def set_application_environment(body: object, *, session, access, store) -> dict
     }
 
 
-def disable_application(body: object, *, session, access, store, keycloak=None, other_realm=None, release=None) -> dict:
+def disable_application(
+    body: object, *, session, access, store, keycloak=None, other_realm=None, release=None, commit=None
+) -> dict:
     """ID-P280: close one application so its client gets no new session.
 
     Only an administrator member with write permission on the application's organization may
@@ -455,10 +470,13 @@ def disable_application(body: object, *, session, access, store, keycloak=None, 
     keycloak.update_client(keycloak_id, representation) -> None
     other_realm(environment) -> keycloak of the environment the application is not in
     release() -> None                                 lets go of the record locks
+    commit() -> None                                  keeps the closed record
 
-    An application that moved to live still has its test client. It is closed first, so a failure
-    there leaves the application as it was. That client is found by its random client id, because
-    the record keeps only the Keycloak id of the current environment.
+    An application that moved to live still has its test client. The live client is closed and saved
+    first, so a broken test realm never keeps a live application open. If the test client then
+    cannot be closed, PartlyClosed says so and the same request can be repeated. That client is
+    found by its random client id, because the record keeps only the Keycloak id of the current
+    environment.
 
     The right is checked once, at the start. Losing it while Keycloak answers does not stop the
     closing halfway.
@@ -508,27 +526,13 @@ def disable_application(body: object, *, session, access, store, keycloak=None, 
         raise failed
     expected_id = record.get("keycloak_id") or None
 
+    sent = done = False
     try:
         if release is not None:
             # Keycloak can be slow. The caller's turn keeps other changes of this application away.
             release()
         if keycloak is None:
             keycloak = KeycloakClientAdmin.from_frappe(record["environment"])
-        if other_realm is not None:
-            live = record["environment"] == "live"
-            try:
-                other = other_realm("test" if live else "live")
-                left = _find_one(other, client_id)
-                if left is not None and left.get("enabled") is not False:
-                    other.update_client(left["id"], {"clientId": client_id, "enabled": False})
-                    left = _find_one(other, client_id)
-                    if left is None or left.get("enabled") is not False:
-                        raise failed
-            except (SaveFailed, SyncFailed, *BACKEND_ERRORS, http.client.HTTPException) as error:
-                if live:
-                    raise
-                # A test application normally has no live client. Its closing must not wait for live.
-                _LOG.warning("live client not checked: %s %s", client_id, type(error).__name__)
         found = _find_one(keycloak, client_id)
         if found is not None and expected_id is None and found.get("redirectUris") == []:
             # Left over from an interrupted first save, before it was linked. Close it as well.
@@ -538,19 +542,45 @@ def disable_application(body: object, *, session, access, store, keycloak=None, 
             raise failed
         if found is not None:
             if found.get("enabled") is not False:
+                sent = True
                 keycloak.update_client(found["id"], {**found, "enabled": False})
             after = _find_one(keycloak, client_id)
             if after is None or after["id"] != found["id"] or after.get("enabled") is not False:
                 raise failed
         store.mark_disabled(client_id)
         final = store.get_application(client_id)
+        if not isinstance(final, Mapping) or final.get("disabled") not in (True, 1):
+            raise failed
+        if commit is not None:
+            commit()
+        done = True
     except SaveFailed:
         raise
     except (SyncFailed, *BACKEND_ERRORS, ConfigError, http.client.HTTPException):
         # Timeouts and every other Keycloak or store error mean "not closed".
         raise failed from None
-    if not isinstance(final, Mapping) or final.get("disabled") not in (True, 1):
-        raise failed
+    finally:
+        if sent and not done:
+            _LOG.error("Keycloak client may be closed while the record is open: %s", client_id)
+
+    if other_realm is not None:
+        live = record["environment"] == "live"
+        try:
+            other = other_realm("test" if live else "live")
+            left = _find_one(other, client_id)
+            if left is not None and left.get("enabled") is not False:
+                other.update_client(left["id"], {"clientId": client_id, "enabled": False})
+                left = _find_one(other, client_id)
+                if left is None or left.get("enabled") is not False:
+                    raise SyncFailed("client still open")
+        except (SyncFailed, *BACKEND_ERRORS, ConfigError, http.client.HTTPException) as error:
+            _LOG.error("client of the other environment not closed: %s %s", client_id, type(error).__name__)
+            if live:
+                raise PartlyClosed(
+                    "Uygulama canlı ortamda kapandı. Deneme ortamındaki bağlantısı kapatılamadı. "
+                    "Sayfayı yenilemeden yeniden kapatın."
+                ) from None
+            # A test application normally has no live client, so its closing does not wait for live.
 
     return {
         "organization": organization,
@@ -800,6 +830,9 @@ def set_environment(**body):
         f.throw(str(error), f.PermissionError)
     except Conflict as error:
         f.throw(str(error), f.DuplicateEntryError)
+    except InvalidAddress as error:
+        # Still a 417. The name tells a page that the address is wrong.
+        f.throw(str(error), type("InvalidAddress", (f.ValidationError,), {}))
     except ApplicationError as error:
         f.throw(str(error), error_type(f, error))
 
@@ -820,7 +853,8 @@ def disable(**body):
                 access=FrappeOrganizationAccess(),
                 store=FrappeApplicationStore(),
                 other_realm=KeycloakClientAdmin.from_frappe,
-                release=turn.release,
+                release=turn.release_in_turn,
+                commit=turn.commit,
             ),
         )
     except (NoSession, NoRight) as error:

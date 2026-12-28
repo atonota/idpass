@@ -171,6 +171,7 @@ class ReturnAddressSyncTest(unittest.TestCase):
                 keycloak.find_clients = original
                 try:
                     _other()
+                    _refused.append(False)
                 except self.site.ValidationError:
                     _refused.append(True)
                 finally:
@@ -258,19 +259,96 @@ class ReturnAddressSyncTest(unittest.TestCase):
         for environment in ("test", "live"):
             self.assertIs(self.client(environment=environment)["enabled"], False)
 
-    def test_a_failure_of_the_test_realm_leaves_a_live_application_open(self):
+    def test_a_live_application_closes_while_the_test_realm_is_away(self):
         callbacks.add(client_id=self.client_id, redirect_uri=FIRST)
         applications.set_environment(client_id=self.client_id, environment="live", redirect_uri=SECOND)
         repair = self.break_keycloak("find_clients", TimeoutError("t"), "test")
-        with self.assertRaises(self.site.ValidationError):
+        with self.assertLogs("idpass_cloud", "ERROR") as logged, self.assertRaises(self.site.ValidationError) as caught:
             applications.disable(client_id=self.client_id)
+        self.site.db.rollback()  # Frappe does this after an error. The closing must survive it.
         repair()
-        # Nothing is closed halfway: the record and its own client still agree.
-        self.assertIs(self.client(environment="live")["enabled"], True)
+        self.assertEqual(caught.exception.http_status_code, 503)
+        self.assertIn("canlı ortamda kapandı", str(caught.exception))
+        self.assertIn(self.client_id, "".join(logged.output))
+        self.assertIs(self.client(environment="live")["enabled"], False)
+        self.assertTrue(self.row()["disabled"])
+        self.assertIs(self.client()["enabled"], True)
+        self.close()  # The same request again closes the rest.
+        self.assertIs(self.client()["enabled"], False)
+
+    def test_a_late_sync_update_does_not_open_a_closed_application(self):
+        callbacks.add(client_id=self.client_id, redirect_uri=FIRST)
+        keycloak = self.site.keycloak["test"]
+        keycloak.update_client(self.client()["id"], {"clientId": self.client_id, "name": "Eski ad"})
+        update, late = keycloak.update_client, []
+
+        def time_out(*args):
+            late.append(args)
+            raise TimeoutError("t")
+
+        keycloak.update_client = time_out
+        with self.assertRaises(self.site.ValidationError):
+            client_sync.sync(client_id=self.client_id)
+        keycloak.update_client = update
+        self.close()
+        self.assertEqual(len(late), 1)
+        update(*late[0])
+        self.assertIs(self.client()["enabled"], False)
+
+    def test_a_database_that_stays_away_is_logged_and_answers_503(self):
+        class Lost(Exception):
+            """The driver's own error."""
+
+        callbacks.add(client_id=self.client_id, redirect_uri=FIRST)
+        db = self.site.db
+        db.OperationalError = Lost
+        keycloak = self.site.keycloak["test"]
+        update = keycloak.update_client
+
+        def away(*_args, **_kwargs):
+            raise Lost("server has gone away")
+
+        def stop_after(*args):
+            update(*args)
+            db.get_value = db.rollback = db.sql = db.connect = db.commit = away
+            db.close = lambda: None
+
+        for name, call in {
+            "add": lambda: callbacks.add(client_id=self.client_id, redirect_uri=SECOND),
+            "close": lambda: applications.disable(client_id=self.client_id),
+        }.items():
+            before = dict(vars(db))
+            keycloak.update_client = stop_after
+            with self.subTest(name), self.assertLogs("idpass_cloud", "ERROR") as logged:
+                with self.assertRaises(self.site.ValidationError) as caught:
+                    call()
+                self.assertEqual(caught.exception.http_status_code, 503)
+                self.assertIn(self.client_id, "".join(logged.output))
+            vars(db).clear()
+            vars(db).update(before)
+            keycloak.update_client = update
+            db.rollback()
+            self.site.turns.clear()  # The database drops the named lock with the connection.
         self.assertFalse(self.row().get("disabled"))
         self.close()
-        for environment in ("test", "live"):
-            self.assertIs(self.client(environment=environment)["enabled"], False)
+
+    def test_a_lost_turn_stops_the_request_before_keycloak(self):
+        callbacks.add(client_id=self.client_id, redirect_uri=FIRST)
+        before = self.client()
+        real = client_sync.FrappeSyncStore.release
+        calls = {
+            "add": lambda: callbacks.add(client_id=self.client_id, redirect_uri=SECOND),
+            "close": lambda: applications.disable(client_id=self.client_id),
+            "sync": lambda: client_sync.sync(client_id=self.client_id),
+        }
+        for name, call in calls.items():
+            client_sync.FrappeSyncStore.release = lambda store: (real(store), False)[1]
+            try:
+                with self.subTest(name), self.assertRaises(self.site.ValidationError):
+                    call()
+            finally:
+                client_sync.FrappeSyncStore.release = real
+            self.assertEqual((self.client(), self.saved()), (before, [FIRST]))
 
     def test_a_test_application_closes_while_the_live_realm_is_away(self):
         callbacks.add(client_id=self.client_id, redirect_uri=FIRST)

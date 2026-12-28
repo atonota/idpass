@@ -35,6 +35,8 @@
   .idpass-app-settings fieldset { min-width: 0; border: 0; margin: 0; padding: 0; display: grid; gap: var(--ias-gap-small); }
   .idpass-app-settings .ias-choice { display: flex; align-items: center; gap: var(--ias-gap-small); min-height: var(--ias-touch); }
   .idpass-app-settings input[type="url"] { min-width: 0; font: inherit; min-height: var(--ias-touch); padding: 0 var(--ias-gap-small); border: 1px solid var(--ias-field-line); border-radius: var(--ias-radius); width: 100%; box-sizing: border-box; }
+  .idpass-app-settings input[aria-invalid="true"] { border-color: var(--ias-error); }
+  .idpass-app-settings .ias-unsaved { margin: 0; font-weight: 600; }
   .idpass-app-settings button { --ias-focus: var(--ias-accent-text); font: inherit; min-height: var(--ias-touch); padding: 0 var(--ias-gap); border: 0; border-radius: var(--ias-radius); background: var(--ias-accent); color: var(--ias-accent-text); justify-self: start; }
   .idpass-app-settings button:disabled { opacity: 0.6; }
   .idpass-app-settings .ias-error { color: var(--ias-error); }
@@ -70,6 +72,8 @@
     <div class="ias-code">{{ application.client_id | e }}</div>
     <div class="ias-muted">Kurum</div>
     <div>{{ application.organization | e }}</div>
+    <div class="ias-muted">Kayıtlı ortam</div>
+    <div>{% if application.environment == "live" %}Canlı{% else %}Deneme{% endif %}</div>
   </section>
 
   <section>
@@ -107,8 +111,8 @@
       {% endif %}
     </fieldset>
     <label for="ias-redirect">Yeni dönüş adresi</label>
-    <input id="ias-redirect" type="url" name="redirect_uri" maxlength="2048" autocomplete="off" inputmode="url" placeholder="https://">
-    <p class="ias-muted">Tam bir HTTPS adresi yazın. Bu alanı boş bırakabilirsiniz.</p>
+    <input id="ias-redirect" type="url" name="redirect_uri" aria-describedby="ias-form-error ias-redirect-hint" maxlength="2048" autocomplete="off" inputmode="url" placeholder="https://">
+    <p class="ias-muted" id="ias-redirect-hint">Tam bir HTTPS adresi yazın. Bu alanı boş bırakabilirsiniz.</p>
     <p class="ias-error" id="ias-form-error" role="alert"></p>
     <button type="submit">Ayarları kaydet</button>
     <p class="ias-live" id="ias-form-status" role="status"></p>
@@ -196,15 +200,29 @@
       window.addEventListener("load", function () { history.scrollRestoration = "auto"; });
     }
   }
+  // The typed values of a failed try come back. The page says that they are not saved.
+  var UNSAVED = "Aşağıdaki değişiklikler henüz kaydedilmedi. Kaydetmek için “Ayarları kaydet” düğmesine basın.";
+  var unsaved = null;
   var draft = take(DRAFT);
   if (draft) {
-    if (!address.value) address.value = draft.address;
+    var known = Array.prototype.some.call(root.querySelectorAll("li.ias-code"), function (item) {
+      return item.textContent.trim() === draft.address.trim();
+    });
+    if (!known) address.value = draft.address;
     form.querySelectorAll("input[name=environment]").forEach(function (choice) {
       if (choice.value === draft.environment && !choice.disabled) choice.checked = true;
     });
+    var moved = form.querySelector("input[name=environment]:checked");
+    if (address.value.trim() || (moved && !moved.defaultChecked)) {
+      unsaved = document.createElement("p");
+      unsaved.className = "ias-unsaved";
+      unsaved.textContent = UNSAVED;
+      form.insertBefore(unsaved, form.querySelector("fieldset"));
+    }
   }
 
-  function fail(message, before) {
+  function fail(message, before, addressIsWrong) {
+    if (addressIsWrong) address.setAttribute("aria-invalid", "true");
     var button = form.querySelector("button[type=submit]");
     button.disabled = false;
     status.textContent = "";
@@ -223,8 +241,10 @@
     // An empty address is not sent. The endpoint then keeps the saved addresses.
     if (!(body.get("redirect_uri") || "").trim()) body.delete("redirect_uri");
     errorBox.textContent = "";
+    address.removeAttribute("aria-invalid");
     if (notice) notice.remove();
-    notice = null;
+    if (unsaved) unsaved.remove();
+    notice = unsaved = null;
     take(DRAFT);
     var before = form.contains(document.activeElement) ? document.activeElement : button;
     status.textContent = SENDING;
@@ -248,7 +268,7 @@
         var message = response.ok ? "" : serverMessage(data);
         if ([400, 401, 403].indexOf(response.status) >= 0) message = REFUSED;
         else if (!message && !response.ok && response.status < 500) message = FAILED;
-        fail(message || UNKNOWN, before);
+        fail(message || UNKNOWN, before, response.status === 417 && data.exc_type === "InvalidAddress");
       });
     }).catch(function () {
       fail(UNKNOWN, before);

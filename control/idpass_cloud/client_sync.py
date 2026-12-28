@@ -177,7 +177,12 @@ def _apply(keycloak, desired: dict, expected_id) -> tuple[str, str]:
             raise SyncFailed(SYNC_FAILED)
     matched_id = found["id"]
     if not client_matches(found, desired):
-        keycloak.update_client(found["id"], {**desired, "id": found["id"]})
+        change = {**desired, "id": found["id"]}
+        if found.get("enabled") is True:
+            # Keycloak keeps a field that is not sent. An answer that comes after a timeout can
+            # then not open a client again that was closed in the meantime.
+            del change["enabled"]
+        keycloak.update_client(found["id"], change)
         if status == "unchanged":
             status = "updated"
         found = _find_one(keycloak, client_id)
@@ -207,8 +212,12 @@ def _push_redirects(keycloak, client_id: str, wanted: list, keycloak_id: str) ->
 def _undo_push(store, keycloak, client_id: str, environment: str, keycloak_id: str) -> None:
     """The save failed after Keycloak may have changed. Give Keycloak the saved addresses again.
 
-    Keycloak and the database share no transaction. If Keycloak stays away, only the log line is
-    left. The next save or sync of this application then repairs the client.
+    Keycloak and the database share no transaction, so three cases stay open:
+    - Keycloak stays away. Only the log line is left.
+    - Keycloak carries out an update after its timeout and after this clean-up. No line reports the
+      difference. The late list can also miss an address that was added in the meantime.
+    - The process is killed between the update and the commit. Nothing is logged.
+    The next save or sync of this application repairs the client in all three cases.
     """
     for attempt in range(2):
         try:
@@ -220,7 +229,7 @@ def _undo_push(store, keycloak, client_id: str, environment: str, keycloak_id: s
 
 
 def _restore_saved(store, keycloak, client_id: str, environment: str, keycloak_id: str) -> None:
-    for _ in range(2):
+    for attempt in range(3):
         found = _find_one(keycloak, client_id)
         if found is None or found["id"] != keycloak_id:
             return  # Not the client that got the addresses.
@@ -231,7 +240,9 @@ def _restore_saved(store, keycloak, client_id: str, environment: str, keycloak_i
         saved = sorted(record["redirect_uris"]) if linked else []
         if sorted(found.get("redirectUris") or ()) == saved:
             return
-        keycloak.update_client(keycloak_id, {"clientId": client_id, "redirectUris": saved})
+        if attempt < 2:
+            keycloak.update_client(keycloak_id, {"clientId": client_id, "redirectUris": saved})
+    raise SyncFailed(SYNC_FAILED)
 
 
 def in_turn(client_id: object, work):
@@ -246,6 +257,16 @@ def in_turn(client_id: object, work):
     store = FrappeSyncStore()
     if not isinstance(client_id, str) or not CLIENT_ID.fullmatch(client_id):
         return work(store)  # The work refuses the request with its own message.
+    try:
+        return _in_turn(store, client_id, work)
+    except Exception as error:
+        if not store.is_driver_error(error):
+            raise
+        _LOG.warning("database error: %s %s", client_id, type(error).__name__)
+        raise SyncFailed(SYNC_FAILED) from None
+
+
+def _in_turn(store, client_id: str, work):
     if not store.belongs_to(FrappeSessionUser().current_user(), client_id):
         raise PermissionDenied("Bu uygulama için yetkiniz yok")
     if not store.enter_turn(client_id):
@@ -295,7 +316,7 @@ def _save_and_push(store, client_id: str, save, until: float):
                 store.mark_synced(client_id, keycloak_id)
                 store.commit()  # Here, so that a failed commit takes the addresses back as well.
                 return result
-            store.release()
+            store.release_in_turn()
 
             keycloak = KeycloakClientAdmin.from_frappe(environment, timeout=SAVE_TIMEOUT, until=until)
             keycloak_id = record["keycloak_id"]
@@ -309,11 +330,11 @@ def _save_and_push(store, client_id: str, save, until: float):
             result = save()
         raise SyncFailed(SYNC_FAILED)
     except Exception as error:
-        if not store.release():
-            # The connection was new, so the turn is lost. Without it another request is at work now.
-            if not store.enter_turn(client_id):
-                keycloak_id = None
+        # Without the connection the turn is lost, and another request may be at work now.
+        if not store.release() and not store.enter_turn_again(client_id):
+            if keycloak_id:
                 _LOG.error("Keycloak client may differ from the record: %s", client_id)
+            keycloak_id = None
         if keycloak_id:
             # The person's time is used up. Taking the addresses back is worth a few more seconds.
             again = KeycloakClientAdmin.from_frappe(environment, timeout=SAVE_TIMEOUT)
@@ -630,7 +651,7 @@ class FrappeSyncStore:
             self.mark_synced(client_id, keycloak_id)
             self.commit()
         else:
-            self.release()
+            self.release_in_turn()
 
     def commit(self) -> None:
         self._frappe.db.commit()
@@ -639,7 +660,7 @@ class FrappeSyncStore:
         """Undo everything since the last commit and let go of the record locks.
 
         Returns False when the connection was lost. The database has then undone everything
-        itself, a new connection is open, and the turn is gone.
+        itself and the turn is gone. Never raises: the caller is often handling another error.
         """
         db = self._frappe.db
         try:
@@ -651,8 +672,22 @@ class FrappeSyncStore:
             db.close()
         except Exception:  # noqa: BLE001 - it is already gone
             db._conn = None
-        db.connect()
+        try:
+            db.connect()
+        except Exception as error:  # noqa: BLE001 - the next query tries to connect again
+            _LOG.warning("database is away: %s", type(error).__name__)
         return False
+
+    def release_in_turn(self) -> None:
+        """Let go of the record locks and go on. Without the turn the request must stop."""
+        if not self.release():
+            raise SyncFailed(SYNC_FAILED)
+
+    def enter_turn_again(self, client_id: str) -> bool:
+        try:
+            return self.enter_turn(client_id)
+        except Exception:  # noqa: BLE001 - the database is still away
+            return False
 
     def is_driver_error(self, error: Exception) -> bool:
         """Frappe passes a lost connection on as the driver's own error."""
@@ -724,7 +759,7 @@ def sync(**body):
                 store=store,
                 keycloak=None,
                 check_redirect=_registered_redirect,
-                release=store.release,
+                release=store.release_in_turn,
             ),
         )
     except (NotSignedIn, PermissionDenied) as error:
