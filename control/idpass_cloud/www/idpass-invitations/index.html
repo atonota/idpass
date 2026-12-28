@@ -146,6 +146,14 @@
     </section>
     {% endif %}
 
+    {% if accepted and not waiting %}
+    <section class="iiv-group" aria-labelledby="iiv-no-waiting">
+      <h2 id="iiv-no-waiting">Bekleyen davetiniz yok</h2>
+      <p>Yeni bir davet bekliyorsanız kurum sahibi başka bir e-posta adresi yazmış olabilir. Hangi adresi yazdığını kurum sahibine sorun.</p>
+      <p>Adres farklıysa bu hesaptan çıkın. Sonra davet edilen adresle giriş yapın. Bu sayfayı yeniden açın.</p>
+    </section>
+    {% endif %}
+
     {% if accepted %}
     <section class="iiv-stack iiv-apps" aria-labelledby="iiv-accepted">
       <div class="iiv-group">
@@ -216,27 +224,36 @@
 
   var MARK = "idpass-invitations-done";
   var DRAFTS = "idpass-invitations-drafts";
-  var RETRY = "Biraz bekleyin ve yeniden deneyin.";
+  var RETRY = "Biraz bekleyin ve yeniden deneyin. Sorun sürerse kurum sahibine haber verin.";
   // A fixed text, because the framework's own message may be English and may hold HTML.
   var REFUSED = "İşlem yapılamadı. Oturumunuz kapanmış ya da yetkiniz değişmiş olabilir. Sayfayı yenileyin.";
   var MAX_ADDRESS = 2048;
+  // The server refused the request, but the typed address itself is right.
+  var NOT_THE_VALUE = ["ApplicationClosed", "AddressLimit"];
   var TEXT = {
     accept: {
       sending: "Davet kabul ediliyor.",
-      failed: "Davet kabul edilemedi.",
+      failed: "Davet kabul edilemedi. Sayfayı yenileyin ve yeniden deneyin.",
       unknown: "Sunucudan yanıt alamadık. Davetin kabul edilip edilmediğini bilmiyoruz. Sayfayı yenileyin. Davet hâlâ bekliyorsa yeniden kabul edin."
     },
     address: {
       sending: "Adres ekleniyor.",
-      failed: "Dönüş adresi eklenemedi.",
+      failed: "Dönüş adresi eklenemedi. Sayfayı yenileyin ve yeniden deneyin.",
       unknown: "Sunucudan yanıt alamadık. Adresin eklenip eklenmediğini bilmiyoruz. Sayfayı yenileyin. Adres listede yoksa “Adresi ekle” düğmesine yeniden basın."
     }
   };
   var DONE = {
     accepted: "Daveti kabul ettiniz.",
-    added: "Yeni dönüş adresi kaydedildi. Adres girişte hemen çalışmayabilir. Çalışmazsa kurum sahibine sorun.",
-    exists: "Bu adres zaten kayıtlıydı. Listede bir şey değişmedi."
+    added: "Yeni dönüş adresi eklendi. Bu adres artık girişte çalışır.",
+    exists: "Bu adres zaten kayıtlı. Bu adres girişte çalışır."
   };
+
+  var notice = null;
+  // An old "it works" text next to a new error would mislead.
+  function clearResult() {
+    if (notice) notice.remove();
+    notice = null;
+  }
 
   // The mark holds only the kind of result and the application number. It is read once.
   function showResult() {
@@ -252,7 +269,7 @@
     root.querySelectorAll("[data-client-id]").forEach(function (section) {
       if (section.dataset.clientId === parts[1]) heading = section.querySelector("h3");
     });
-    var notice = document.createElement("p");
+    notice = document.createElement("p");
     notice.className = "iiv-notice iiv-panel";
     notice.tabIndex = -1;
     notice.textContent = DONE[parts[0]];
@@ -346,6 +363,7 @@
       if (busy) return;
       var before = form.contains(document.activeElement) ? document.activeElement : button;
       errorBox.textContent = "";
+      clearResult();
       if (field) {
         field.removeAttribute("aria-invalid");
         var address = field.value.trim();
@@ -362,22 +380,23 @@
         body: body
       }).then(function (response) {
         return response.json().catch(function () { return null; }).then(function (data) {
-          if (response.ok && data) {
+          // Only the expected answer is a success. A page from a gateway can also carry a 200.
+          var stored = response.ok && data && data.message && data.message.client_id === body.get("client_id") && data.message.status;
+          if (stored) {
             // The page reads the list again on the server and shows the stored state.
-            var stored = data.message && data.message.status;
             reloadWith(kind === "accept" ? "accepted" : stored === "exists" ? "exists" : "added", body.get("client_id"), field);
             return;
           }
           if ([400, 401, 403].indexOf(response.status) >= 0) return fail(REFUSED, false, before);
           var message = data ? serverMessage(data) : "";
           if (message && response.status === 503) return fail(sentence(message) + " " + RETRY, false, before);
-          if (!message && (response.ok || response.status >= 500)) {
+          if (response.ok || (!message && response.status >= 500)) {
             // A gateway page or a broken answer does not tell whether the work was done.
             fail(TEXT[kind].unknown, false, before);
             return;
           }
-          // Frappe answers 417 for a refused value.
-          var fieldIsWrong = Boolean(field) && response.status === 417 && data.exc_type !== "ApplicationClosed";
+          // Frappe answers 417 for a refused value. Without a reason the address is not marked as wrong.
+          var fieldIsWrong = Boolean(field && message) && response.status === 417 && NOT_THE_VALUE.indexOf(data.exc_type) < 0;
           fail(sentence(message || TEXT[kind].failed), fieldIsWrong, fieldIsWrong ? field : before);
         });
       }).catch(function () {

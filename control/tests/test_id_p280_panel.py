@@ -175,6 +175,15 @@ class FakeDb:
                 return row.get(fieldname)
         raise LookupError((doctype, filters, fieldname))
 
+    def commit(self):
+        pass
+
+    def rollback(self):
+        pass
+
+    def sql(self, _query, _values=()):
+        return ((1,),)
+
     def set_value(self, doctype, name, fieldname, value):
         if doctype == applications.APPLICATION_DOCTYPE and name in self.table.apps:
             self.table.apps[name][fieldname] = value
@@ -346,6 +355,7 @@ class IdP280PanelTest(unittest.TestCase):
         fake_bora = FakeFrappe(table, BORA_ADMIN, method="POST")
         with (
             mock.patch.object(applications, "_frappe", fake_bora),
+            mock.patch.object(client_sync, "_frappe", fake_bora),
             mock.patch.object(KeycloakClientAdmin, "from_frappe", return_value=keycloak),
         ):
             with self.assertRaises(PermissionError):

@@ -12,6 +12,7 @@ No live Frappe site, live Keycloak server, real account, money or customer data 
 from __future__ import annotations
 
 import contextlib
+import copy
 import importlib
 import json
 import pathlib
@@ -140,7 +141,30 @@ class IsolatedFrappeSite:
             get_value=self._get_value,
             exists=self._exists,
             set_value=self._set_value,
+            commit=self._commit,
+            rollback=self._rollback,
+            sql=self._sql,
         )
+        self._committed = None
+        self.turns: set[str] = set()  # Applications whose turn a request holds.
+        self.keycloak = {name: MemoryRealmKeycloak("kc-" + name) for name in REALM_CONFIG}
+
+    def _sql(self, query: str, values: tuple = ()) -> tuple:
+        if query.startswith("select get_lock("):
+            if values[0] in self.turns:
+                return ((0,),)
+            self.turns.add(values[0])
+            return ((1,),)
+        assert query.startswith("select release_lock("), query
+        self.turns.remove(values[0])
+        return ((1,),)
+
+    def _commit(self) -> None:
+        self._committed = copy.deepcopy(self.tables)
+
+    def _rollback(self) -> None:
+        assert self._committed is not None, "a rollback needs an earlier commit in this test"
+        self.tables = copy.deepcopy(self._committed)
 
     def add_user(self, email: str, *, subject: str | None = None, roles: tuple[str, ...] = ()) -> None:
         # Every signed-in Frappe Website User gets "All", never "System Manager" unless granted.
@@ -351,7 +375,8 @@ class MemoryRealmKeycloak:
         self.clients[uuid] = {**json.loads(json.dumps(representation)), "id": uuid}
 
     def update_client(self, uuid: str, representation: dict) -> None:
-        self.clients[uuid] = {**json.loads(json.dumps(representation)), "id": uuid}
+        # Like Keycloak 26: a field that is not sent keeps its value.
+        self.clients[uuid] = {**self.clients[uuid], **json.loads(json.dumps(representation)), "id": uuid}
 
     def has_client_id(self, client_id: str) -> bool:
         return any(c["clientId"] == client_id for c in self.clients.values())
@@ -398,6 +423,11 @@ def patched_frappe(site: IsolatedFrappeSite):
             patch.object(snippet, "_frappe", site),
             patch.object(client_sync, "_frappe", site),
             patch.object(environments, "_frappe", site),
+            patch.object(
+                client_sync.KeycloakClientAdmin,
+                "from_frappe",
+                lambda environment, *_args, **_kwargs: site.keycloak[environment],
+            ),
             patch.object(team, "_frappe", site),
         ):
             importlib.import_module("control.idpass_cloud.records")
@@ -421,8 +451,8 @@ class IdP272Test(unittest.TestCase):
                 "live": {"url": REALM_CONFIG["live"]["url"], "realm": REALM_CONFIG["live"]["realm"]},
             }
         )
-        self.test_kc = MemoryRealmKeycloak("kc-test")
-        self.live_kc = MemoryRealmKeycloak("kc-live")
+        self.test_kc = self.site.keycloak["test"]
+        self.live_kc = self.site.keycloak["live"]
         self.directory = RealmDirectory(self.realms, self.test_kc, self.live_kc)
 
     def _seed_api_keys(self, organization: str) -> None:
@@ -466,7 +496,7 @@ class IdP272Test(unittest.TestCase):
             added = callbacks.add(client_id=client_id, redirect_uri=PORTAL_CALLBACK)
             self.assertEqual(added["status"], "added")
 
-            # Sync the trial application in the test realm and verify test connection works.
+            # A separate sync changes nothing in the test realm, and the test connection works.
             synced_test = client_sync.sync_application(
                 {"client_id": client_id},
                 session=client_sync.FrappeSessionUser(self.site),
@@ -475,7 +505,8 @@ class IdP272Test(unittest.TestCase):
                 keycloak=self.test_kc,
                 check_redirect=client_sync._registered_redirect,
             )
-            self.assertEqual(synced_test["status"], "created")
+            # Saving the address has already created the client.
+            self.assertEqual(synced_test["status"], "unchanged")
             self.assertEqual(
                 environments.connection_for(
                     TEST_KEY,
@@ -515,7 +546,8 @@ class IdP272Test(unittest.TestCase):
                 keycloak=self.live_kc,
                 check_redirect=client_sync._registered_redirect,
             )
-            self.assertEqual(synced_live["status"], "created")
+            # Saving the address has already created the client.
+            self.assertEqual(synced_live["status"], "unchanged")
 
             # A test key is now refused on the live application, while a live key connects to the live realm.
             with self.assertRaises(environments.EnvironmentMismatch):
