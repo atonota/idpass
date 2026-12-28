@@ -156,13 +156,16 @@ class FrappeStoreFindTest(unittest.TestCase):
                 "free_monthly_users": FREE_MONTHLY_USERS,
             }
 
-        module = SimpleNamespace(db=SimpleNamespace(get_value=get_value))
+        db = SimpleNamespace(get_value=get_value, commit=lambda: calls.append("commit"))
+        module = SimpleNamespace(db=db)
         found = FrappeOrganizationStore(module).find(title="Deneme Kurumu", owner=NEW)
         self.assertEqual(found["name"], "ORG-1")
-        self.assertEqual(calls[0], ("User", NEW.user, "name", {"for_update": True}))
-        self.assertEqual(calls[1][0], "Idpass Organization")
+        # The commit ends the old picture of the data. Only the lock may come between it and the search.
+        self.assertEqual(calls[1], "commit")
+        self.assertEqual(calls[2], ("User", NEW.user, "name", {"for_update": True}))
+        self.assertEqual(calls[3][0], "Idpass Organization")
         self.assertEqual(
-            calls[1][1],
+            calls[3][1],
             {"owner_subject": NEW.subject, "owner_user": NEW.user, "organization_name": "Deneme Kurumu"},
         )
 
@@ -170,7 +173,7 @@ class FrappeStoreFindTest(unittest.TestCase):
         def get_value(doctype, *_args, **_kwargs):
             return NEW.user if doctype == "User" else None
 
-        module = SimpleNamespace(db=SimpleNamespace(get_value=get_value))
+        module = SimpleNamespace(db=SimpleNamespace(get_value=get_value, commit=lambda: None))
         self.assertIsNone(FrappeOrganizationStore(module).find(title="Deneme Kurumu", owner=NEW))
 
 

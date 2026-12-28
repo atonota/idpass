@@ -21,6 +21,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 
+from .locks import lock_and_refresh
 from .outage import error_type
 
 try:  # Frappe is only present on a real site. The core logic runs without it.
@@ -41,6 +42,8 @@ CONNECTION_SCOPE = "connection"
 INVITED = "Invited"
 ACCEPTED = "Accepted"
 ENVIRONMENTS = ("test", "live")
+# The page where an invited person accepts. The folder in www has the same name.
+INVITATIONS_ROUTE = "/invitations"
 ORGANIZATION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,139}$")
 CLIENT_ID = re.compile(r"^idpass-[0-9a-f]{32}$")
 EMAIL = re.compile(
@@ -399,7 +402,8 @@ class FrappeTeamStore:
         self, *, client_id: str, organization: str, email: str, scope: str
     ) -> dict:
         f = self._frappe
-        row = self._application(client_id, for_update=True)
+        lock_and_refresh(f, APPLICATION_DOCTYPE, {"client_id": client_id})
+        row = self._application(client_id)
         if not row or row.get("organization") != organization:
             raise LookupError("application")
         existing = f.db.get_value(

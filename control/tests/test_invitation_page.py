@@ -1,4 +1,4 @@
-"""The page /idpass-invitations: a person sees and accepts only their own invitations.
+"""The page /invitations: a person sees and accepts only their own invitations.
 
 Frappe is not installed here. The isolated in-memory site from test_id_p272 plays Frappe and
 enforces the real DocType permission rules. All data is made up (.example). This is not a live
@@ -19,7 +19,7 @@ import jinja2
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from control.idpass_cloud import applications, callbacks, organizations, team
+from control.idpass_cloud import applications, callbacks, hooks, organizations, team
 from control.tests.test_id_p272 import (
     OWNER_ADA,
     OWNER_BORA,
@@ -28,7 +28,7 @@ from control.tests.test_id_p272 import (
     patched_frappe,
 )
 
-PAGE_DIR = ROOT / "control" / "idpass_cloud" / "www" / "idpass-invitations"
+PAGE_DIR = ROOT / "control" / "idpass_cloud" / "www" / "invitations"
 ACCEPT_URL = "/api/method/idpass_cloud.team.accept"
 ADDRESS_URL = "/api/method/idpass_cloud.callbacks.add"
 DEV = "gelistirici@ada.example"
@@ -44,7 +44,7 @@ class Redirect(Exception):
 def load_page():
     # Frappe imports the page from the folder name, which has a hyphen.
     spec = importlib.util.spec_from_file_location(
-        "control.idpass_cloud.www.idpass-invitations.index", PAGE_DIR / "index.py"
+        "control.idpass_cloud.www.invitations.index", PAGE_DIR / "index.py"
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -126,6 +126,15 @@ class InvitationPageTest(unittest.TestCase):
         forms = FormReader()
         forms.feed(rendered)
         return rendered, forms
+
+    def test_the_address_carries_no_product_name_and_the_old_one_leads_to_it(self):
+        self.assertEqual(team.INVITATIONS_ROUTE, "/" + PAGE_DIR.name)
+        self.assertNotIn("idpass", team.INVITATIONS_ROUTE)
+        self.assertFalse((PAGE_DIR.parent / "idpass-invitations").exists())
+        # A fixed target on this site, so the old address cannot send anybody elsewhere.
+        self.assertEqual(
+            hooks.website_redirects, [{"source": "/idpass-invitations", "target": team.INVITATIONS_ROUTE}]
+        )
 
     def test_the_invited_person_sees_accepts_and_then_adds_an_address(self):
         client_id = self.application()
@@ -219,7 +228,7 @@ class InvitationPageTest(unittest.TestCase):
     def test_a_guest_goes_to_the_login_page_and_comes_back(self):
         with self.assertRaises(Redirect):
             self.context("Guest")
-        self.assertEqual(self.site.local.flags.redirect_location, "/login?redirect-to=%2Fidpass-invitations")
+        self.assertEqual(self.site.local.flags.redirect_location, "/login?redirect-to=%2Finvitations")
 
     def test_an_accepted_right_of_another_account_is_not_shown(self):
         client_id = self.application()

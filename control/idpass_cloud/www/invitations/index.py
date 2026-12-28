@@ -1,4 +1,4 @@
-"""Customer page /idpass-invitations: a person sees and accepts their own developer invitations.
+"""Customer page /invitations: a person sees and accepts their own developer invitations.
 
 The person comes from the signed-in Frappe session only. The page reads no field from the request,
 so nobody can ask for another person's invitations. Unknown fields have no effect, because the link
@@ -25,7 +25,7 @@ except ImportError:  # Repository tests import the app from the repository root.
     from control.idpass_cloud import team as _team
 
 no_cache = 1
-ROUTE = "/idpass-invitations"
+ROUTE = _team.INVITATIONS_ROUTE
 ACCEPT_URL = "/api/method/idpass_cloud.team.accept"
 ADDRESS_URL = "/api/method/idpass_cloud.callbacks.add"
 
