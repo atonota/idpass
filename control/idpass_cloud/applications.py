@@ -386,7 +386,7 @@ def set_application_environment(body: object, *, session, access, store) -> dict
             "Adres alanını boş bırakın ve yeniden kaydedin."
         )
     if target_env == "live" and not before_redirects and redirect_uri is None:
-        raise InvalidRequest("Canlı ortam için önce tam bir HTTPS dönüş adresi kaydedin")
+        raise InvalidRequest("Ayarlar kaydedilmedi. Canlı ortam için dönüş adresi gerekir. Adresi yazın ve yeniden kaydedin.")
 
     key = name_key(application_name)
     if current_env != target_env:
@@ -395,7 +395,10 @@ def set_application_environment(body: object, *, session, access, store) -> dict
         except BACKEND_ERRORS:
             raise failed from None
         if duplicate is not False:
-            raise Conflict("Bu kurumda aynı adla bir uygulama var")
+            raise Conflict(
+                "Ayarlar kaydedilmedi. Kurumunuzun canlı ortamında aynı adla bir uygulama var. "
+                "Önce o uygulamaya bakın."
+            )
 
     try:
         if need_add_uri:

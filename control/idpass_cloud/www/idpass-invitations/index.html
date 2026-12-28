@@ -380,16 +380,17 @@
         body: body
       }).then(function (response) {
         return response.json().catch(function () { return null; }).then(function (data) {
-          if (response.ok && data) {
+          // Only the expected answer is a success. A page from a gateway can also carry a 200.
+          var stored = response.ok && data && data.message && data.message.client_id === body.get("client_id") && data.message.status;
+          if (stored) {
             // The page reads the list again on the server and shows the stored state.
-            var stored = data.message && data.message.status;
             reloadWith(kind === "accept" ? "accepted" : stored === "exists" ? "exists" : "added", body.get("client_id"), field);
             return;
           }
           if ([400, 401, 403].indexOf(response.status) >= 0) return fail(REFUSED, false, before);
           var message = data ? serverMessage(data) : "";
           if (message && response.status === 503) return fail(sentence(message) + " " + RETRY, false, before);
-          if (!message && (response.ok || response.status >= 500)) {
+          if (response.ok || (!message && response.status >= 500)) {
             // A gateway page or a broken answer does not tell whether the work was done.
             fail(TEXT[kind].unknown, false, before);
             return;
