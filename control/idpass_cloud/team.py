@@ -13,7 +13,7 @@ Nothing here changes a plan or starts a payment. require_subscription_manager() 
 whether a caller may go on to the billing step.
 
 Standalone use: the functions take injected session, access and store.
-Production use: the invite(), accept() and the two check endpoints wire the Frappe objects.
+Production use: the invite(), mine(), accept() and the two check endpoints wire the Frappe objects.
 """
 
 from __future__ import annotations
@@ -34,11 +34,13 @@ else:
 ORGANIZATION_DOCTYPE = "Idpass Organization"
 MEMBER_DOCTYPE = "Idpass Organization Member"
 APPLICATION_DOCTYPE = "Idpass Application"
+REDIRECT_DOCTYPE = "Idpass Redirect URI"
 DEVELOPER_DOCTYPE = "Idpass Application Developer"
 ADMIN_ROLE = "Admin"
 CONNECTION_SCOPE = "connection"
 INVITED = "Invited"
 ACCEPTED = "Accepted"
+ENVIRONMENTS = ("test", "live")
 ORGANIZATION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,139}$")
 CLIENT_ID = re.compile(r"^idpass-[0-9a-f]{32}$")
 EMAIL = re.compile(
@@ -204,6 +206,8 @@ def accept_invitation(body: object, *, session, store) -> dict:
     """The invited person accepts in their own session. The user comes from the session only.
 
     store.accept_invitation(client_id, user) -> bool    True only if an invitation for user existed
+
+    Accepting again with the same account is a success: the first answer may have been lost.
     """
     body = _fields(body, frozenset({"client_id"}))
     client_id = _client_id(body["client_id"])
@@ -219,6 +223,62 @@ def accept_invitation(body: object, *, session, store) -> dict:
     if accepted is not True:
         raise PermissionDenied("Bu davet size ait değil")
     return {"client_id": client_id, "scope": CONNECTION_SCOPE, "status": ACCEPTED}
+
+
+def my_invitations(body: object, *, session, store) -> dict:
+    """The signed-in person sees only their own invitations. The user comes from the session only.
+
+    An accepted one also carries the return addresses, because this person may add to them.
+
+    store.invitations_for(user) -> list[{client_id, application_name, organization_name, environment,
+                                         user, status, disabled, redirect_uris}]
+    """
+    _fields(body, frozenset())
+    user = _user(session)
+    try:
+        email = _email(user)
+    except InvalidRequest:
+        # An account without an e-mail address cannot be invited.
+        return {"waiting": [], "accepted": []}
+
+    failed = ReadFailed("Davetler okunamadı")
+    try:
+        rows = store.invitations_for(email)
+    except BACKEND_ERRORS:
+        raise failed from None
+    waiting, accepted = [], []
+    for row in rows:
+        # One foreign or broken row means the read is not trusted at all.
+        if (
+            not isinstance(row, Mapping)
+            or row.get("user") != email
+            or row.get("status") not in (INVITED, ACCEPTED)
+            or row.get("environment") not in ENVIRONMENTS
+            or not isinstance(row.get("client_id"), str)
+            or not CLIENT_ID.fullmatch(row["client_id"])
+            or not all(
+                isinstance(row.get(key), str) and row[key]
+                for key in ("application_name", "organization_name")
+            )
+        ):
+            raise failed
+        item = {
+            key: row[key]
+            for key in ("client_id", "application_name", "organization_name", "environment")
+        }
+        item["disabled"] = bool(row.get("disabled"))
+        if row["status"] == ACCEPTED:
+            uris = row.get("redirect_uris")
+            if not isinstance(uris, list) or not all(isinstance(uri, str) for uri in uris):
+                raise failed
+            accepted.append({**item, "redirect_uris": sorted(uris)})
+        else:
+            waiting.append(item)
+
+    def order(item):
+        return item["organization_name"], item["application_name"], item["client_id"]
+
+    return {"waiting": sorted(waiting, key=order), "accepted": sorted(accepted, key=order)}
 
 
 def can_manage_connection(user: str, client_id: str, *, access, store) -> bool:
@@ -326,7 +386,7 @@ class FrappeTeamStore:
         return self._frappe.db.get_value(
             APPLICATION_DOCTYPE,
             {"client_id": client_id},
-            ["name", "organization"],
+            ["name", "organization", "disabled"],
             as_dict=True,
             for_update=for_update,
         )
@@ -385,6 +445,56 @@ class FrappeTeamStore:
             )
         )
 
+    def invitations_for(self, user: str) -> list:
+        f = self._frappe
+        account = f.session.user
+        if not account or account == "Guest" or account.lower() != user:
+            raise LookupError("session")
+        grants = f.get_all(
+            DEVELOPER_DOCTYPE,
+            filters={"user": user, "scope": CONNECTION_SCOPE},
+            fields=["application", "organization", "client_id", "user", "status", "accepted_by"],
+        )
+        rows = []
+        for grant in grants:
+            # A right belongs to the account that accepted it, as in developer_grant().
+            if grant["status"] == ACCEPTED and grant["accepted_by"] != account:
+                continue
+            app = f.db.get_value(
+                APPLICATION_DOCTYPE,
+                {
+                    "name": grant["application"],
+                    "organization": grant["organization"],
+                    "client_id": grant["client_id"],
+                },
+                ["application_name", "environment", "disabled"],
+                as_dict=True,
+            )
+            # The application is gone or moved. accept_invitation() refuses this one too.
+            if not app:
+                continue
+            row = {
+                "client_id": grant["client_id"],
+                "user": grant["user"],
+                "status": grant["status"],
+                "application_name": app["application_name"],
+                "environment": app["environment"],
+                "disabled": app["disabled"],
+                "organization_name": f.db.get_value(
+                    ORGANIZATION_DOCTYPE, grant["organization"], "organization_name"
+                ),
+            }
+            if grant["status"] == ACCEPTED:
+                row["redirect_uris"] = list(
+                    f.get_all(
+                        REDIRECT_DOCTYPE,
+                        filters={"application": grant["application"]},
+                        pluck="redirect_uri",
+                    )
+                )
+            rows.append(row)
+        return rows
+
     def accept_invitation(self, client_id: str, user: str) -> bool:
         f = self._frappe
         account = f.session.user
@@ -393,7 +503,7 @@ class FrappeTeamStore:
         app = self._application(client_id, for_update=True)
         if not app:
             return False
-        name = f.db.get_value(
+        row = f.db.get_value(
             DEVELOPER_DOCTYPE,
             {
                 "application": app["name"],
@@ -401,13 +511,20 @@ class FrappeTeamStore:
                 "client_id": client_id,
                 "user": user,
                 "scope": CONNECTION_SCOPE,
-                "status": INVITED,
             },
-            "name",
+            ["name", "status", "accepted_by"],
+            as_dict=True,
             for_update=True,
         )
-        if not name:
+        if not row:
             return False
+        if row["status"] == ACCEPTED:
+            return row["accepted_by"] == account
+        if row["status"] != INVITED:
+            return False
+        if app.get("disabled"):
+            raise InvalidRequest("Bu uygulama kapalı. Daveti kabul edemezsiniz.")
+        name = row["name"]
         # The invited account can accept only its own pending invitation. It has
         # no general write access to records belonging to the application owner.
         f.db.set_value(
@@ -493,6 +610,14 @@ def invitations(**body):
         session=FrappeSessionUser(),
         access=FrappeTeamAccess(),
         store=FrappeTeamStore(),
+    )
+
+
+@_endpoint(["GET"])
+def mine(**body):
+    """Frappe endpoint: idpass_cloud.team.mine"""
+    return _call(
+        my_invitations, body, session=FrappeSessionUser(), store=FrappeTeamStore()
     )
 
 

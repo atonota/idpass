@@ -61,8 +61,13 @@ class SaveFailed(CallbackError):
     temporary = True
 
 
-def _bad() -> InvalidRedirect:
-    return InvalidRedirect("Dönüş adresi tam bir HTTPS adresi olmalı")
+class ApplicationClosed(CallbackError):
+    pass
+
+
+def _bad(reason: str = "Dönüş adresi tam bir HTTPS adresi olmalı.") -> InvalidRedirect:
+    """The message tells the person what to change in the address."""
+    return InvalidRedirect(reason)
 
 
 def _valid_host(host: str) -> bool:
@@ -77,32 +82,42 @@ def _valid_host(host: str) -> bool:
 
 def validate_redirect_uri(value: object) -> str:
     """Return the address unchanged if it is one exact HTTPS address, otherwise raise."""
-    if not isinstance(value, str) or not value or len(value) > MAX_URI_LENGTH:
-        raise _bad()
+    if not isinstance(value, str) or not value:
+        raise _bad("Dönüş adresini yazın.")
+    if len(value) > MAX_URI_LENGTH:
+        raise _bad(f"Adres çok uzun. Adres en çok {MAX_URI_LENGTH} karakter olabilir.")
     if not VISIBLE_ASCII.fullmatch(value) or "\\" in value:
-        raise _bad()
+        raise _bad("Adreste boşluk, Türkçe harf ya da ters eğik çizgi olamaz.")
     lowered = value.lower()
     # No wildcard in any form, also not percent-encoded.
     if "*" in value or "%2a" in lowered:
-        raise _bad()
-    if not value.startswith("https://") or "#" in value:
-        raise _bad()
+        raise _bad("Adreste * işareti olamaz. Adresin tamamını yazın.")
+    if not value.startswith("https://"):
+        raise _bad("Adres https:// ile başlamalı.")
+    if "#" in value:
+        raise _bad("Adreste # işareti olamaz.")
     try:
         parts = urlsplit(value)
         port = parts.port
     except ValueError:
         raise _bad() from None
-    if parts.scheme != "https" or "@" in parts.netloc:
+    if parts.scheme != "https":
         raise _bad()
+    if "@" in parts.netloc:
+        raise _bad("Site adında @ işareti olamaz.")
+    if parts.netloc != parts.netloc.lower():
+        raise _bad("Site adını küçük harfle yazın.")
     host = parts.hostname or ""
     expected_netloc = host if port is None else f"{host}:{port}"
     # The host must be written in lower case and the port without extras such as ":0443".
     if parts.netloc != expected_netloc or not _valid_host(host):
         raise _bad()
-    if port == 443 or (port is not None and not 1 <= port <= 65535):
+    if port == 443:
+        raise _bad("Site adından sonra :443 yazmayın.")
+    if port is not None and not 1 <= port <= 65535:
         raise _bad()
     if not parts.path.startswith("/"):
-        raise _bad()
+        raise _bad("Site adından sonra / yazın.")
     for segment in parts.path.split("/"):
         if segment in (".", "..") or "%2e" in segment.lower():
             raise _bad()
@@ -118,6 +133,7 @@ def add_redirect_uri(body: object, *, session, access, store) -> dict:
     session.current_user() -> str
     access.can_manage_application(user, client_id) -> bool
     store.lock_application(client_id) -> bool           False when it does not exist
+    store.is_disabled(client_id) -> bool                True when the application is closed
     store.list_redirects(client_id) -> list[str]
     store.add_redirect(client_id, uri) -> None
     """
@@ -150,9 +166,12 @@ def add_redirect_uri(body: object, *, session, access, store) -> dict:
         raise denied
 
     try:
+        closed = store.is_disabled(client_id)
         before = store.list_redirects(client_id)
     except BACKEND_ERRORS:
         raise SaveFailed("Dönüş adresi kaydedilemedi") from None
+    if closed is not False:
+        raise ApplicationClosed("Bu uygulama kapalı. Dönüş adresi ekleyemezsiniz.")
     if not isinstance(before, (list, tuple)) or not all(
         isinstance(item, str) for item in before
     ):
@@ -240,6 +259,15 @@ class FrappeRedirectStore:
         # SELECT ... FOR UPDATE inside the request transaction.
         return bool(_application_name(self._frappe, client_id, for_update=True))
 
+    def is_disabled(self, client_id: str) -> bool:
+        # A locking read returns the latest committed value. A plain read may return the value
+        # from before a closing that this request waited for.
+        return bool(
+            self._frappe.db.get_value(
+                APPLICATION_DOCTYPE, self._name(client_id), "disabled", for_update=True
+            )
+        )
+
     def list_redirects(self, client_id: str) -> list:
         return list(
             self._frappe.get_all(
@@ -281,5 +309,9 @@ def add(**body):
         )
     except (NotSignedIn, PermissionDenied) as error:
         _require_frappe(None).throw(str(error), _frappe.PermissionError)
+    except ApplicationClosed as error:
+        # Still a 417. The name tells a page that the address itself is not wrong.
+        kind = type("ApplicationClosed", (_frappe.ValidationError,), {})
+        _require_frappe(None).throw(str(error), kind)
     except CallbackError as error:
         _require_frappe(None).throw(str(error), error_type(_frappe, error))

@@ -49,6 +49,9 @@ class MemoryStore:
         self.calls.append("lock")
         return client_id in self.redirects
 
+    def is_disabled(self, client_id):
+        return False
+
     def list_redirects(self, client_id):
         self.calls.append("list")
         return list(self.redirects[client_id])

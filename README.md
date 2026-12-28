@@ -1464,3 +1464,15 @@ Keycloak kısa süre yanıt vermezse idpass, bildiği anahtarı en çok 1 saat d
 Yalnız yeniden başlatmak yetmez. Anahtar Keycloak'ın listesinde kalırsa idpass onu yeniden okur.
 
 Hesabı olmayan kişi 403 yanıtı alır. Yanıtta `idpass_error: "account_missing"` yazar. Kişi önce idpass sitesine bir kez girmelidir.
+
+## Ekip davetini kabul etme
+
+Kurum sahibi bir geliştiriciyi tek bir uygulamaya davet eder. idpass davet için e-posta göndermez. Kurum sahibi, sitenin `/idpass-invitations` adresini geliştiriciye kendisi iletir.
+
+1. Geliştirici bu adresi açar ve davet edilen e-posta adresiyle giriş yapar.
+2. Geliştirici kendi davetlerini görür ve istediği daveti kabul eder.
+3. Kabulden sonra aynı sayfada uygulamanın dönüş adreslerini görür ve yeni adres ekler.
+
+Kişi yalnız kendi davetini görür ve kabul eder. Kabul edilen yetki yalnız o uygulamanın bağlantısı içindir. Kapalı uygulamada davet kabul edilmez ve adres eklenmez. Geliştirici uygulamanın ortamını, aboneliğini ve ödemesini değiştiremez.
+
+Yeni adres önce idpass'ta kaydedilir. Adres, bağlantı ayarları giriş hizmetine gönderilince girişte çalışır. Bu işi `idpass_cloud.client_sync.sync` ucu yapar. Sayfa bu ucu çağırmaz.

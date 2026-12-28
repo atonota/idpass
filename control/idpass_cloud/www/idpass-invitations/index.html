@@ -1,0 +1,392 @@
+{% extends "templates/web.html" %}
+
+{% block title %}{{ title | e }}{% endblock %}
+
+{% block style %}
+<style>
+  .idpass-invitations {
+    --iiv-font: "Outfit", system-ui, sans-serif;
+    --iiv-text: #1c2430;
+    --iiv-muted: #4f5b6b;
+    --iiv-surface: #f4f6f9;
+    --iiv-field: #ffffff;
+    --iiv-accent: #1f5fae;
+    --iiv-accent-text: #ffffff;
+    --iiv-error: #a1261c;
+    --iiv-field-line: #8a95a5;
+    --iiv-focus: #1f5fae;
+    --iiv-radius: 8px;
+    --iiv-gap: 16px;
+    --iiv-gap-small: 8px;
+    --iiv-gap-large: 32px;
+    --iiv-touch: 44px;
+    /* Pixel floor plus rem, so a larger browser text size also works. */
+    --iiv-size-body: max(16px, 1rem);
+    --iiv-size-small: max(14px, 0.875rem);
+    --iiv-size-section: max(20px, 1.25rem);
+    --iiv-size-title: max(24px, 1.5rem);
+    font-family: var(--iiv-font);
+    font-size: var(--iiv-size-body);
+    line-height: 1.5;
+    color: var(--iiv-text);
+    max-width: 720px;
+    box-sizing: border-box;
+    /* Breaks a word only when it is longer than the line. */
+    overflow-wrap: break-word;
+    word-break: normal;
+    margin: 0 auto;
+    padding: var(--iiv-gap);
+  }
+  .idpass-invitations :is(h1, h2, h3, h4) { font-family: inherit; font-weight: 600; line-height: 1.3; color: inherit; margin: 0; }
+  .idpass-invitations h1 { font-size: var(--iiv-size-title); }
+  .idpass-invitations h2 { font-size: var(--iiv-size-section); }
+  .idpass-invitations h3 { font-size: var(--iiv-size-body); }
+  .idpass-invitations h4 { font-size: var(--iiv-size-small); }
+  .idpass-invitations :is(p, dl, dt, dd, ul, label) { margin: 0; }
+  .idpass-invitations :is(p, li) { font-size: inherit; }
+  .idpass-invitations .iiv-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--iiv-gap); }
+  .idpass-invitations .iiv-group { display: flex; flex-direction: column; min-width: 0; gap: var(--iiv-gap-small); }
+  .idpass-invitations .iiv-group > :is(button, a) { align-self: flex-start; }
+  .idpass-invitations .iiv-page,
+  .idpass-invitations .iiv-apps { gap: var(--iiv-gap-large); }
+  .idpass-invitations .iiv-panel { background: var(--iiv-surface); border-radius: var(--iiv-radius); padding: var(--iiv-gap); }
+  .idpass-invitations .iiv-rights { padding-left: 1.25em; list-style: disc; }
+  .idpass-invitations .iiv-addresses { list-style: none; padding: 0; }
+  .idpass-invitations dt, .idpass-invitations .iiv-muted { color: var(--iiv-muted); font-size: var(--iiv-size-small); font-weight: 400; }
+  .idpass-invitations .iiv-code { font-family: ui-monospace, monospace; font-size: var(--iiv-size-small); }
+  .idpass-invitations label { font-size: var(--iiv-size-body); font-weight: 600; }
+  .idpass-invitations input[type="url"] { min-width: 0; width: 100%; box-sizing: border-box; font: inherit; color: var(--iiv-text); background: var(--iiv-field); min-height: var(--iiv-touch); padding: 0 var(--iiv-gap-small); border: 1px solid var(--iiv-field-line); border-radius: var(--iiv-radius); }
+  .idpass-invitations input[aria-invalid="true"] { border-color: var(--iiv-error); }
+  .idpass-invitations button { --iiv-focus: var(--iiv-accent-text); font: inherit; min-height: var(--iiv-touch); max-width: 100%; padding: var(--iiv-gap-small) var(--iiv-gap); border: 0; border-radius: var(--iiv-radius); background: var(--iiv-accent); color: var(--iiv-accent-text); justify-self: start; cursor: pointer; }
+  .idpass-invitations button:disabled { opacity: 0.6; cursor: default; }
+  .idpass-invitations a { color: var(--iiv-accent); display: inline-flex; align-items: center; justify-self: start; min-height: var(--iiv-touch); text-decoration: underline; }
+  .idpass-invitations .iiv-error { color: var(--iiv-error); }
+  .idpass-invitations .iiv-notice { font-weight: 600; }
+  /* An empty live region stays in the accessibility tree and takes no room. */
+  .idpass-invitations :is(.iiv-live, .iiv-error):empty { margin-top: calc(-1 * var(--iiv-gap-small)); }
+  /* Focus: no surrounding ring. Tab turns on a bottom line, a pointer turns it off. */
+  .idpass-invitations :focus { outline: none; box-shadow: none; }
+  .idpass-invitations[data-focus-mode="on"] :focus-visible { box-shadow: inset 0 -3px 0 var(--iiv-focus); border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+  /* The line stays inside the button colour. At the very edge it would merge with the light panel. */
+  .idpass-invitations[data-focus-mode="on"] button:focus-visible { box-shadow: inset 0 -4px 0 var(--iiv-accent), inset 0 -7px 0 var(--iiv-focus); }
+  @media (forced-colors: active) {
+    .idpass-invitations[data-focus-mode="on"] :focus-visible { box-shadow: none; outline: 2px solid CanvasText; }
+  }
+</style>
+{% endblock %}
+
+{% block page_content %}
+<main class="idpass-invitations" data-focus-mode="off">
+  <div class="iiv-stack iiv-page">
+    <header class="iiv-stack">
+      <h1 id="iiv-title">{{ title | e }}</h1>
+      <div>
+        <div class="iiv-muted">Giriş yaptığınız hesap</div>
+        <div>{{ account | e }}</div>
+      </div>
+      {% if waiting or accepted %}
+      <noscript>
+        <p class="iiv-error">Tarayıcınızda JavaScript kapalı. Bu yüzden bu sayfadaki düğmeler çalışmaz. JavaScript ayarını açın. Sonra sayfayı yenileyin.</p>
+      </noscript>
+      {% endif %}
+    </header>
+
+    {% if read_error %}
+    <div class="iiv-group">
+      <p class="iiv-error" role="alert">{{ read_error | e }}.</p>
+      <p>Davetinizin olup olmadığını şu an bilmiyoruz. Biraz bekleyin ve yeniden deneyin.</p>
+      <a href="/idpass-invitations">Yeniden dene</a>
+    </div>
+    {% elif not waiting and not accepted %}
+    <section class="iiv-stack" aria-labelledby="iiv-none">
+      <h2 id="iiv-none">Bu hesap için davet yok</h2>
+      <p>Kurum sahibi sizi başka bir e-posta adresiyle davet etmiş olabilir. Hangi adresi yazdığını kurum sahibine sorun.</p>
+      <p>Adres farklıysa bu hesaptan çıkın. Sonra davet edilen adresle giriş yapın. Bu sayfayı yeniden açın.</p>
+    </section>
+    {% endif %}
+
+    {% if waiting %}
+    <section class="iiv-stack" aria-labelledby="iiv-waiting">
+      <h2 id="iiv-waiting">Bekleyen davetler</h2>
+      <div class="iiv-group">
+        <p>Daveti kabul ederseniz şunlar geçerli olur:</p>
+        <ul class="iiv-rights">
+          <li>Uygulamaya dönüş adresi ekleyebilirsiniz. Dönüş adresi, kişinin giriş yapınca döndüğü adrestir.</li>
+          <li>Uygulamanın bağlantı ayarlarını görebilirsiniz.</li>
+          <li>Bu yetki yalnız davet edildiğiniz uygulamada geçerlidir.</li>
+          <li>Aboneliğe ve ödemelere dokunamazsınız.</li>
+        </ul>
+        <p>Daveti istemiyorsanız hiçbir şey yapmanız gerekmez. Kabul ettiğiniz daveti bu sayfadan geri alamazsınız.</p>
+      </div>
+      {% for item in waiting %}
+      {% set id = "iiv-wait-" ~ loop.index %}
+      <section class="iiv-stack iiv-panel" aria-labelledby="{{ id }}-name">
+        <h3 id="{{ id }}-name">{{ item.application_name | e }}</h3>
+        <div id="{{ id }}-about">
+          <p><strong>{{ item.organization_name | e }}</strong> sizi bu uygulama için davet etti.</p>
+          {% if item.environment == "live" %}
+          <p>Uygulama canlı ortamda. Bu ortamı gerçek kullanıcılar kullanır.</p>
+          {% else %}
+          <p>Uygulama deneme ortamında. Bu ortam yalnız deneme içindir.</p>
+          {% endif %}
+        </div>
+        {% if item.disabled %}
+        <p>Bu uygulama kapalı. Daveti şu an kabul edemezsiniz.</p>
+        {% else %}
+        {# The buttons start disabled. The script turns them on, because a plain post has no CSRF header. #}
+        <form class="iiv-group" method="post" action="{{ accept_url | e }}" data-csrf="{{ csrf_token | e }}" data-kind="accept" autocomplete="off">
+          <input type="hidden" name="client_id" value="{{ item.client_id | e }}">
+          <button type="submit" id="{{ id }}-button" aria-labelledby="{{ id }}-button {{ id }}-name" aria-describedby="{{ id }}-about {{ id }}-error" disabled>Daveti kabul et</button>
+          <p class="iiv-live" role="status"></p>
+          <p class="iiv-error" id="{{ id }}-error" role="alert"></p>
+        </form>
+        {% endif %}
+      </section>
+      {% endfor %}
+    </section>
+    {% endif %}
+
+    {% if accepted %}
+    <section class="iiv-stack iiv-apps" aria-labelledby="iiv-accepted">
+      <div class="iiv-group">
+        <h2 id="iiv-accepted">Kabul ettiğiniz davetler</h2>
+        {% if not waiting %}
+        <p>Bu uygulamalara dönüş adresi ekleyebilirsiniz. Dönüş adresi, kişinin giriş yapınca döndüğü adrestir.</p>
+        {% endif %}
+      </div>
+      {% for item in accepted %}
+      {% set id = "iiv-app-" ~ loop.index %}
+      <section class="iiv-stack" aria-labelledby="{{ id }}-name" data-client-id="{{ item.client_id | e }}">
+        <h3 id="{{ id }}-name">{{ item.application_name | e }}</h3>
+        {% if item.disabled %}
+        <p>Bu uygulama kapalı. Uygulama kapalıyken dönüş adresi ekleyemezsiniz.</p>
+        {% endif %}
+        <dl class="iiv-group">
+          <div><dt>Kurum</dt><dd>{{ item.organization_name | e }}</dd></div>
+          <div><dt>Ortam</dt><dd>{% if item.environment == "live" %}Canlı{% else %}Deneme{% endif %}</dd></div>
+          <div><dt>Uygulama numarası</dt><dd class="iiv-code">{{ item.client_id | e }}</dd></div>
+        </dl>
+        <div class="iiv-group">
+          <h4>Kayıtlı dönüş adresleri</h4>
+          {% if item.redirect_uris %}
+          <ul class="iiv-addresses iiv-group">
+            {% for uri in item.redirect_uris %}
+            <li class="iiv-code">{{ uri | e }}</li>
+            {% endfor %}
+          </ul>
+          {% else %}
+          <p>Bu uygulamada henüz dönüş adresi yok.</p>
+          {% endif %}
+        </div>
+        {% if not item.disabled %}
+        <form class="iiv-stack iiv-panel" method="post" action="{{ address_url | e }}" data-csrf="{{ csrf_token | e }}" data-kind="address" autocomplete="off">
+          <input type="hidden" name="client_id" value="{{ item.client_id | e }}">
+          <div class="iiv-group">
+            <label id="{{ id }}-label" for="{{ id }}-address">Yeni dönüş adresi</label>
+            {# No maxlength: the browser would cut a long pasted address without a word. #}
+            <input id="{{ id }}-address" type="url" name="redirect_uri" required autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="url" aria-labelledby="{{ id }}-label {{ id }}-name" aria-describedby="{{ id }}-hint {{ id }}-warning {{ id }}-error">
+            <p class="iiv-error" id="{{ id }}-error" role="alert"></p>
+            <p class="iiv-muted" id="{{ id }}-hint">Adresin tamamını yazın. Adres şuna benzer: https://site.example/giris</p>
+          </div>
+          <p id="{{ id }}-warning">Eklediğiniz adresi bu sayfadan silemezsiniz. Göndermeden önce adresi denetleyin.</p>
+          <div class="iiv-group">
+            <button type="submit" id="{{ id }}-button" aria-labelledby="{{ id }}-button {{ id }}-name" disabled>Adresi ekle</button>
+            <p class="iiv-live" role="status"></p>
+          </div>
+        </form>
+        {% endif %}
+      </section>
+      {% endfor %}
+    </section>
+    {% endif %}
+  </div>
+</main>
+{% endblock %}
+
+{% block script %}
+<script>
+(function () {
+  var root = document.querySelector(".idpass-invitations");
+  if (!root) return;
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Tab") root.dataset.focusMode = "on";
+  });
+  document.addEventListener("pointerdown", function () { root.dataset.focusMode = "off"; });
+  document.addEventListener("touchstart", function () { root.dataset.focusMode = "off"; }, { passive: true });
+
+  var MARK = "idpass-invitations-done";
+  var DRAFTS = "idpass-invitations-drafts";
+  var RETRY = "Biraz bekleyin ve yeniden deneyin.";
+  // A fixed text, because the framework's own message may be English and may hold HTML.
+  var REFUSED = "İşlem yapılamadı. Oturumunuz kapanmış ya da yetkiniz değişmiş olabilir. Sayfayı yenileyin.";
+  var MAX_ADDRESS = 2048;
+  var TEXT = {
+    accept: {
+      sending: "Davet kabul ediliyor.",
+      failed: "Davet kabul edilemedi.",
+      unknown: "Sunucudan yanıt alamadık. Davetin kabul edilip edilmediğini bilmiyoruz. Sayfayı yenileyin. Davet hâlâ bekliyorsa yeniden kabul edin."
+    },
+    address: {
+      sending: "Adres ekleniyor.",
+      failed: "Dönüş adresi eklenemedi.",
+      unknown: "Sunucudan yanıt alamadık. Adresin eklenip eklenmediğini bilmiyoruz. Sayfayı yenileyin. Adres listede yoksa “Adresi ekle” düğmesine yeniden basın."
+    }
+  };
+  var DONE = {
+    accepted: "Daveti kabul ettiniz.",
+    added: "Yeni dönüş adresi kaydedildi. Adres girişte hemen çalışmayabilir. Çalışmazsa kurum sahibine sorun.",
+    exists: "Bu adres zaten kayıtlıydı. Listede bir şey değişmedi."
+  };
+
+  // The mark holds only the kind of result and the application number. It is read once.
+  function showResult() {
+    var mark = null;
+    try {
+      mark = sessionStorage.getItem(MARK);
+      sessionStorage.removeItem(MARK);
+    } catch (ignored) {}
+    if (!mark) return;
+    var parts = mark.split(":");
+    if (!Object.prototype.hasOwnProperty.call(DONE, parts[0])) return;
+    var heading = document.getElementById("iiv-title");
+    root.querySelectorAll("[data-client-id]").forEach(function (section) {
+      if (section.dataset.clientId === parts[1]) heading = section.querySelector("h3");
+    });
+    var notice = document.createElement("p");
+    notice.className = "iiv-notice iiv-panel";
+    notice.tabIndex = -1;
+    notice.textContent = DONE[parts[0]];
+    heading.insertAdjacentElement("afterend", notice);
+    notice.focus();
+    if ("scrollRestoration" in history) {
+      window.addEventListener("load", function () { history.scrollRestoration = "auto"; });
+    }
+  }
+  showResult();
+
+  function serverMessage(data) {
+    try {
+      var list = JSON.parse(data._server_messages || "[]");
+      if (list.length) return JSON.parse(list[0]).message || "";
+    } catch (ignored) {}
+    return "";
+  }
+
+  function sentence(text) { return /[.!?]$/.test(text) ? text : text + "."; }
+
+  function addressFields() {
+    return Array.prototype.slice.call(root.querySelectorAll("form[data-kind=address] input[name=redirect_uri]"));
+  }
+
+  // Typed addresses that are not saved yet survive the reload once.
+  function restoreDrafts() {
+    try {
+      var drafts = JSON.parse(sessionStorage.getItem(DRAFTS) || "{}");
+      sessionStorage.removeItem(DRAFTS);
+      addressFields().forEach(function (input) {
+        var draft = drafts[input.form.elements.client_id.value];
+        if (typeof draft === "string" && !input.value) input.value = draft;
+      });
+    } catch (ignored) {}
+  }
+  restoreDrafts();
+
+  function keepDrafts(sentField) {
+    try {
+      var drafts = {};
+      addressFields().forEach(function (input) {
+        if (input !== sentField && input.value) drafts[input.form.elements.client_id.value] = input.value;
+      });
+      sessionStorage.setItem(DRAFTS, JSON.stringify(drafts));
+    } catch (ignored) {}
+  }
+
+  function reloadWith(result, clientId, sentField) {
+    keepDrafts(sentField);
+    try {
+      sessionStorage.setItem(MARK, result + ":" + clientId);
+    } catch (ignored) {}
+    // Without this the browser may scroll back to the old place, away from the result.
+    if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+    window.location.reload();
+  }
+
+  var forms = Array.prototype.slice.call(root.querySelectorAll("form[data-kind]"));
+  var busy = false;
+
+  // One request at a time: the reload after a success would cut off a second one.
+  function setBusy(value) {
+    busy = value;
+    forms.forEach(function (form) { form.querySelector("button[type=submit]").disabled = value; });
+  }
+
+  forms.forEach(function (form) {
+    var kind = form.dataset.kind;
+    var field = form.querySelector("input[name=redirect_uri]");
+    var button = form.querySelector("button[type=submit]");
+    var errorBox = form.querySelector(".iiv-error");
+    var status = form.querySelector(".iiv-live");
+    // The page shows its own Turkish message next to the field, not the browser bubble.
+    form.noValidate = true;
+
+    function fail(message, fieldIsWrong, focusTarget) {
+      setBusy(false);
+      status.textContent = "";
+      errorBox.textContent = message;
+      // Some messages ask for a reload. The typed address must not get lost then.
+      keepDrafts(null);
+      if (field && fieldIsWrong) field.setAttribute("aria-invalid", "true");
+      // Do not pull the focus back if the person has moved on in the meantime.
+      var active = document.activeElement;
+      if (!active || active === document.body || active === button || form.contains(active)) focusTarget.focus();
+    }
+
+    form.addEventListener("submit", function (event) {
+      event.preventDefault();
+      if (busy) return;
+      var before = form.contains(document.activeElement) ? document.activeElement : button;
+      errorBox.textContent = "";
+      if (field) {
+        field.removeAttribute("aria-invalid");
+        var address = field.value.trim();
+        if (!address) return fail("Dönüş adresini yazın.", true, field);
+        if (address.length > MAX_ADDRESS) return fail("Adres çok uzun. Adres en çok 2048 karakter olabilir.", true, field);
+      }
+      var body = new URLSearchParams(new FormData(form));
+      status.textContent = TEXT[kind].sending;
+      setBusy(true);
+      fetch(form.action, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Accept": "application/json", "X-Frappe-CSRF-Token": form.dataset.csrf },
+        body: body
+      }).then(function (response) {
+        return response.json().catch(function () { return null; }).then(function (data) {
+          if (response.ok && data) {
+            // The page reads the list again on the server and shows the stored state.
+            var stored = data.message && data.message.status;
+            reloadWith(kind === "accept" ? "accepted" : stored === "exists" ? "exists" : "added", body.get("client_id"), field);
+            return;
+          }
+          if ([400, 401, 403].indexOf(response.status) >= 0) return fail(REFUSED, false, before);
+          var message = data ? serverMessage(data) : "";
+          if (message && response.status === 503) return fail(sentence(message) + " " + RETRY, false, before);
+          if (!message && (response.ok || response.status >= 500)) {
+            // A gateway page or a broken answer does not tell whether the work was done.
+            fail(TEXT[kind].unknown, false, before);
+            return;
+          }
+          // Frappe answers 417 for a refused value.
+          var fieldIsWrong = Boolean(field) && response.status === 417 && data.exc_type !== "ApplicationClosed";
+          fail(sentence(message || TEXT[kind].failed), fieldIsWrong, fieldIsWrong ? field : before);
+        });
+      }).catch(function () {
+        // The request may have reached the server. It is never sent again by itself.
+        fail(TEXT[kind].unknown, false, before);
+      });
+    });
+  });
+  setBusy(false);
+})();
+</script>
+{% endblock %}
