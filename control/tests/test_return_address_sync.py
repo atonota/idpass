@@ -14,7 +14,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from control.idpass_cloud import applications, callbacks, organizations, team
+from control.idpass_cloud import applications, callbacks, client_sync, organizations, team
 from control.tests.test_id_p272 import IsolatedFrappeSite, patched_frappe
 
 OWNER = "sahip@ada.example"
@@ -149,13 +149,120 @@ class ReturnAddressSyncTest(unittest.TestCase):
         self.assertEqual(callbacks.add(client_id=self.client_id, redirect_uri=FIRST)["status"], "exists")
         self.assertEqual(self.client()["redirectUris"], [FIRST])
 
-    def test_two_people_adding_at_the_same_time_lose_no_address(self):
+    def test_no_other_change_reaches_the_client_while_an_address_is_added(self):
+        """Adding, settings, sync and closing wait for the turn, also right before the last step."""
         callbacks.add(client_id=self.client_id, redirect_uri=FIRST)
         third = "https://portal.ada.example/ucuncu"
-        self.on_keycloak("update_client", lambda: callbacks.add(client_id=self.client_id, redirect_uri=third))
-        callbacks.add(client_id=self.client_id, redirect_uri=SECOND)
-        self.assertEqual(sorted(self.saved()), sorted([FIRST, SECOND, third]))
-        self.assertEqual(self.client()["redirectUris"], sorted([FIRST, SECOND, third]))
+        others = {
+            "add": lambda: callbacks.add(client_id=self.client_id, redirect_uri=third),
+            "settings": lambda: applications.set_environment(
+                client_id=self.client_id, environment="live", redirect_uri=third
+            ),
+            "sync": lambda: client_sync.sync(client_id=self.client_id),
+            "close": lambda: applications.disable(client_id=self.client_id),
+        }
+        keycloak = self.site.keycloak["test"]
+        original = keycloak.find_clients
+        for index, (name, other) in enumerate(others.items()):
+            refused = []
+
+            def find(client_id, _other=other, _refused=refused):
+                found = original(client_id)  # The other request comes after Keycloak has answered.
+                keycloak.find_clients = original
+                try:
+                    _other()
+                except self.site.ValidationError:
+                    _refused.append(True)
+                finally:
+                    keycloak.find_clients = find
+                return found
+
+            address = f"{SECOND}/{index}"
+            keycloak.find_clients = find
+            with self.subTest(name):
+                callbacks.add(client_id=self.client_id, redirect_uri=address)
+                keycloak.find_clients = original
+                self.assertTrue(refused and all(refused))
+                self.assertIn(address, self.saved())
+                self.assertEqual(self.client()["redirectUris"], sorted(self.saved()))
+                self.assertIs(self.client()["enabled"], True)
+            keycloak.find_clients = original
+        self.assertNotIn(third, self.saved())
+        self.assertEqual(self.site.turns, set())  # Every turn was given back.
+        callbacks.add(client_id=self.client_id, redirect_uri=third)
+
+    def test_every_failure_after_the_push_takes_the_address_back(self):
+        callbacks.add(client_id=self.client_id, redirect_uri=FIRST)
+        before = self.client()
+        store = client_sync.FrappeSyncStore
+        real = {name: getattr(store, name) for name in ("mark_synced", "commit", "read_locked")}
+        keycloak = self.site.keycloak["test"]
+        update = keycloak.update_client
+
+        def fail_once_after_push(name):
+            state = {"failed": False}
+
+            def wrapped(*args):
+                if not state["failed"] and self.client()["redirectUris"] != [FIRST]:
+                    state["failed"] = True
+                    raise RuntimeError(name)
+                return real[name](*args)
+
+            return wrapped
+
+        for name in real:
+            with self.subTest(name):
+                setattr(store, name, fail_once_after_push(name))
+                try:
+                    with self.assertRaises(self.site.ValidationError) as caught:
+                        callbacks.add(client_id=self.client_id, redirect_uri=SECOND)
+                finally:
+                    setattr(store, name, real[name])
+                self.assertEqual(caught.exception.http_status_code, 503)
+                self.assertEqual((self.client(), self.saved()), (before, [FIRST]))
+        with self.subTest("lost answer"):
+            state = {"lost": False}
+
+            def lost(*args):
+                update(*args)
+                if not state["lost"]:
+                    state["lost"] = True
+                    raise TimeoutError
+
+            keycloak.update_client = lost
+            with self.assertRaises(self.site.ValidationError):
+                callbacks.add(client_id=self.client_id, redirect_uri=SECOND)
+            keycloak.update_client = update
+            self.assertEqual((self.client(), self.saved()), (before, [FIRST]))
+
+    def test_an_interrupted_first_save_can_still_be_closed(self):
+        keycloak = self.site.keycloak["test"]
+        create = keycloak.create_client
+
+        def lost(*args):
+            create(*args)
+            raise TimeoutError
+
+        keycloak.create_client = lost
+        with self.assertRaises(self.site.ValidationError):
+            callbacks.add(client_id=self.client_id, redirect_uri=FIRST)
+        keycloak.create_client = create
+        self.assertEqual((self.client()["redirectUris"], self.row().get("keycloak_id")), ([], None))
+        self.close()
+        self.assertIs(self.client()["enabled"], False)
+
+    def test_closing_a_live_application_closes_its_test_client(self):
+        callbacks.add(client_id=self.client_id, redirect_uri=FIRST)
+        applications.set_environment(client_id=self.client_id, environment="live", redirect_uri=SECOND)
+        self.close()
+        for environment in ("test", "live"):
+            self.assertIs(self.client(environment=environment)["enabled"], False)
+
+    def test_a_test_application_closes_on_a_site_without_a_live_environment(self):
+        callbacks.add(client_id=self.client_id, redirect_uri=FIRST)
+        del self.site.conf["idpass_environments"]["live"]
+        self.close()
+        self.assertIs(self.client()["enabled"], False)
 
     def test_no_record_lock_is_held_while_keycloak_answers(self):
         held = []
@@ -180,28 +287,21 @@ class ReturnAddressSyncTest(unittest.TestCase):
             setattr(keycloak, method, lambda *a, _o=original: (held.append(locks["open"]), _o(*a))[1])
         callbacks.add(client_id=self.client_id, redirect_uri=FIRST)
         callbacks.add(client_id=self.client_id, redirect_uri=SECOND)
+        client_sync.sync(client_id=self.client_id)
+        applications.disable(client_id=self.client_id)
         self.assertTrue(held)
         self.assertNotIn(True, held)
 
     def test_a_closed_application_stays_closed(self):
         callbacks.add(client_id=self.client_id, redirect_uri=FIRST)
-        self.on_keycloak("update_client", self.close)
-        names = []
-        for _ in range(2):
-            with self.assertRaises(self.site.ValidationError) as caught:
-                callbacks.add(client_id=self.client_id, redirect_uri=SECOND)
-            names.append(type(caught.exception).__name__)
-        # The interrupted request says "try again". The repeated one knows the reason.
-        self.assertEqual(names, ["ServiceUnavailable", "ApplicationClosed"])
+        self.close()
+        with self.assertRaises(self.site.ValidationError) as caught:
+            callbacks.add(client_id=self.client_id, redirect_uri=SECOND)
+        self.assertEqual(type(caught.exception).__name__, "ApplicationClosed")
+        with self.assertRaises(self.site.ValidationError):
+            client_sync.sync(client_id=self.client_id)
         self.assertIs(self.client()["enabled"], False)
         self.assertEqual(self.saved(), [FIRST])
-
-    def test_closing_while_the_client_is_being_created_leaves_no_open_client(self):
-        self.on_keycloak("create_client", self.close)
-        with self.assertRaises(self.site.ValidationError):
-            callbacks.add(client_id=self.client_id, redirect_uri=FIRST)
-        self.assertIs(self.client()["enabled"], False)
-        self.assertEqual(self.saved(), [])
 
     def test_a_client_closed_or_replaced_at_the_sign_in_service_is_not_touched(self):
         callbacks.add(client_id=self.client_id, redirect_uri=FIRST)
@@ -232,7 +332,7 @@ class ReturnAddressSyncTest(unittest.TestCase):
         with self.assertRaises(self.site.PermissionError):
             callbacks.add(client_id=self.client_id, redirect_uri=FIRST)
         self.assertEqual(self.saved(), [])
-        self.assertIs(self.client()["enabled"], False)
+        self.assertEqual(self.client()["redirectUris"], [])  # Nobody can sign in without an address.
         # The next person with the right can still add an address.
         self.site.sign_in(OWNER)
         callbacks.add(client_id=self.client_id, redirect_uri=SECOND)

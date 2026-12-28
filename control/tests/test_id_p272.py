@@ -141,19 +141,22 @@ class IsolatedFrappeSite:
             get_value=self._get_value,
             exists=self._exists,
             set_value=self._set_value,
-            get_values=self._get_values,
             commit=self._commit,
             rollback=self._rollback,
             sql=self._sql,
         )
         self._committed = None
-        self.turns: set[str] = set()  # Applications whose turn another request holds.
+        self.turns: set[str] = set()  # Applications whose turn a request holds.
         self.keycloak = {name: MemoryRealmKeycloak("kc-" + name) for name in REALM_CONFIG}
 
     def _sql(self, query: str, values: tuple = ()) -> tuple:
         if query.startswith("select get_lock("):
-            return ((1 if values[0] not in self.turns else 0,),)
+            if values[0] in self.turns:
+                return ((0,),)
+            self.turns.add(values[0])
+            return ((1,),)
         assert query.startswith("select release_lock("), query
+        self.turns.remove(values[0])
         return ((1,),)
 
     def _commit(self) -> None:
@@ -162,9 +165,6 @@ class IsolatedFrappeSite:
     def _rollback(self) -> None:
         assert self._committed is not None, "a rollback needs an earlier commit in this test"
         self.tables = copy.deepcopy(self._committed)
-
-    def _get_values(self, doctype: str, filters, fieldname="name", *, for_update: bool = False, pluck: bool = False):
-        return tuple(row.get(fieldname) for row in self._find(doctype, filters))
 
     def add_user(self, email: str, *, subject: str | None = None, roles: tuple[str, ...] = ()) -> None:
         # Every signed-in Frappe Website User gets "All", never "System Manager" unless granted.

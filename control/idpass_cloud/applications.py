@@ -376,7 +376,10 @@ def set_application_environment(body: object, *, session, access, store) -> dict
 
     need_add_uri = redirect_uri is not None and redirect_uri not in before_redirects
     if need_add_uri and len(before_redirects) >= MAX_REDIRECTS:
-        raise InvalidRequest("Bir uygulamaya en fazla 50 dönüş adresi ekleyebilirsiniz.")
+        raise InvalidRequest(
+            "Ayarlar kaydedilmedi. Bu uygulamada zaten 50 dönüş adresi var ve yenisi eklenemez. "
+            "Adres alanını boş bırakın ve yeniden kaydedin."
+        )
     if target_env == "live" and not before_redirects and redirect_uri is None:
         raise InvalidRequest("Canlı ortam için önce tam bir HTTPS dönüş adresi kaydedin")
 
@@ -431,7 +434,7 @@ def set_application_environment(body: object, *, session, access, store) -> dict
     }
 
 
-def disable_application(body: object, *, session, access, store, keycloak=None) -> dict:
+def disable_application(body: object, *, session, access, store, keycloak=None, other_realm=None, release=None) -> dict:
     """ID-P280: close one application so its client gets no new session.
 
     Only an administrator member with write permission on the application's organization may
@@ -442,6 +445,10 @@ def disable_application(body: object, *, session, access, store, keycloak=None) 
     store.mark_disabled(client_id) -> None
     keycloak.find_clients(client_id) -> list[dict]
     keycloak.update_client(keycloak_id, representation) -> None
+    other_realm(environment) -> keycloak of the environment the application is not in, or None
+    release() -> None                                 lets go of the record locks
+
+    An application that moved to live still has its test client. It is closed as well.
     """
     from .client_sync import KeycloakClientAdmin, SyncFailed, _find_one
 
@@ -489,9 +496,15 @@ def disable_application(body: object, *, session, access, store, keycloak=None) 
     expected_id = record.get("keycloak_id") or None
 
     try:
+        if release is not None:
+            # Keycloak can be slow. The caller's turn keeps other changes of this application away.
+            release()
         if keycloak is None:
             keycloak = KeycloakClientAdmin.from_frappe(record["environment"])
         found = _find_one(keycloak, client_id)
+        if found is not None and expected_id is None and found.get("redirectUris") == []:
+            # Left over from an interrupted first save, before it was linked. Close it as well.
+            expected_id = found["id"]
         # An identical client name alone does not prove ownership in this realm.
         if (found["id"] if found is not None else None) != expected_id:
             raise failed
@@ -501,6 +514,14 @@ def disable_application(body: object, *, session, access, store, keycloak=None) 
             after = _find_one(keycloak, client_id)
             if after is None or after["id"] != found["id"] or after.get("enabled") is not False:
                 raise failed
+        other = other_realm("test" if record["environment"] == "live" else "live") if other_realm else None
+        if other is not None:
+            left = _find_one(other, client_id)
+            if left is not None and left.get("enabled") is not False:
+                other.update_client(left["id"], {"clientId": client_id, "enabled": False})
+                left = _find_one(other, client_id)
+                if left is None or left.get("enabled") is not False:
+                    raise failed
         store.mark_disabled(client_id)
         final = store.get_application(client_id)
     except SaveFailed:
@@ -752,7 +773,7 @@ def set_environment(**body):
             ),
         )
     except SyncError:
-        temporary_failure(f, "Ayarlar kaydedilemedi. Biraz bekleyin ve yeniden deneyin.")
+        temporary_failure(f, "Ayarlar kaydedilemedi. Biraz bekleyin ve yeniden deneyin. Sorun sürerse idpass desteğine haber verin.")
     except (NotSignedIn, PermissionDenied) as error:
         f.throw(str(error), f.PermissionError)
     except Conflict as error:
@@ -764,15 +785,24 @@ def set_environment(**body):
 @_post_endpoint
 def disable(**body):
     """Frappe endpoint: idpass_cloud.applications.disable"""
+    from .client_sync import SyncError, in_turn, other_realm
+
     body.pop("cmd", None)
     f = _require_frappe(None)
     try:
-        return disable_application(
-            body,
-            session=FrappeSessionUser(),
-            access=FrappeOrganizationAccess(),
-            store=FrappeApplicationStore(),
+        return in_turn(
+            body.get("client_id"),
+            lambda turn: disable_application(
+                body,
+                session=FrappeSessionUser(),
+                access=FrappeOrganizationAccess(),
+                store=FrappeApplicationStore(),
+                other_realm=other_realm,
+                release=turn.release,
+            ),
         )
+    except SyncError:
+        temporary_failure(f, "Uygulama kapatılamadı. Yeniden deneyebilirsiniz.")
     except (NotSignedIn, PermissionDenied) as error:
         f.throw(str(error), f.PermissionError)
     except ApplicationError as error:

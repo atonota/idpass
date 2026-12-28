@@ -185,7 +185,10 @@ def add_redirect_uri(body: object, *, session, access, store) -> dict:
         return {"client_id": client_id, "redirect_uri": uri, "status": "exists"}
 
     if len(before) >= 50:
-        raise AddressLimit("Bir uygulamaya en fazla 50 dönüş adresi ekleyebilirsiniz.")
+        raise AddressLimit(
+            "Adres eklenmedi. Bu uygulamada zaten 50 dönüş adresi var ve yenisi eklenemez. "
+            "Kayıtlı adreslerden birini kullanın."
+        )
 
     try:
         store.add_redirect(client_id, uri)

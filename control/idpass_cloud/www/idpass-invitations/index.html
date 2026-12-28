@@ -223,7 +223,7 @@
 
   var MARK = "idpass-invitations-done";
   var DRAFTS = "idpass-invitations-drafts";
-  var RETRY = "Biraz bekleyin ve yeniden deneyin.";
+  var RETRY = "Biraz bekleyin ve yeniden deneyin. Sorun sürerse kurum sahibine haber verin.";
   // A fixed text, because the framework's own message may be English and may hold HTML.
   var REFUSED = "İşlem yapılamadı. Oturumunuz kapanmış ya da yetkiniz değişmiş olabilir. Sayfayı yenileyin.";
   var MAX_ADDRESS = 2048;
@@ -232,12 +232,12 @@
   var TEXT = {
     accept: {
       sending: "Davet kabul ediliyor.",
-      failed: "Davet kabul edilemedi.",
+      failed: "Davet kabul edilemedi. Sayfayı yenileyin ve yeniden deneyin.",
       unknown: "Sunucudan yanıt alamadık. Davetin kabul edilip edilmediğini bilmiyoruz. Sayfayı yenileyin. Davet hâlâ bekliyorsa yeniden kabul edin."
     },
     address: {
       sending: "Adres ekleniyor.",
-      failed: "Dönüş adresi eklenemedi.",
+      failed: "Dönüş adresi eklenemedi. Sayfayı yenileyin ve yeniden deneyin.",
       unknown: "Sunucudan yanıt alamadık. Adresin eklenip eklenmediğini bilmiyoruz. Sayfayı yenileyin. Adres listede yoksa “Adresi ekle” düğmesine yeniden basın."
     }
   };
@@ -385,8 +385,8 @@
             fail(TEXT[kind].unknown, false, before);
             return;
           }
-          // Frappe answers 417 for a refused value.
-          var fieldIsWrong = Boolean(field) && response.status === 417 && !(data && NOT_THE_VALUE.indexOf(data.exc_type) >= 0);
+          // Frappe answers 417 for a refused value. Without a reason the address is not marked as wrong.
+          var fieldIsWrong = Boolean(field && message) && response.status === 417 && NOT_THE_VALUE.indexOf(data.exc_type) < 0;
           fail(sentence(message || TEXT[kind].failed), fieldIsWrong, fieldIsWrong ? field : before);
         });
       }).catch(function () {

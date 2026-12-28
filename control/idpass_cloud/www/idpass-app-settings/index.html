@@ -141,6 +141,9 @@
   if (!form) return;
   var errorBox = document.getElementById("ias-form-error");
   // The server may have saved the settings. Saving the same settings twice does no harm.
+  // A fixed text, because the framework's own message may be English and may hold HTML.
+  var REFUSED = "Ayarlar kaydedilmedi. Oturumunuz kapanmış ya da yetkiniz değişmiş olabilir. Sayfayı yenileyin.";
+  var FAILED = "Ayarlar kaydedilemedi. Sayfayı yenileyin ve yeniden deneyin.";
   var UNKNOWN = "Sunucudan yanıt alamadık. Ayarların kaydedilip kaydedilmediğini bilmiyoruz. “Ayarları kaydet” düğmesine yeniden basın.";
 
   function serverMessage(data) {
@@ -171,7 +174,10 @@
           window.location.reload();
           return;
         }
-        errorBox.textContent = serverMessage(data) || UNKNOWN;
+        var message = serverMessage(data);
+        if ([400, 401, 403].indexOf(response.status) >= 0) message = REFUSED;
+        else if (!message && response.status < 500) message = FAILED;
+        errorBox.textContent = message || UNKNOWN;
         button.disabled = false;
       });
     }).catch(function () {
