@@ -202,6 +202,9 @@ class MemoryPanel:
     def lock_application(self, client_id):
         return client_id in self.redirects
 
+    def is_disabled(self, client_id):
+        return False
+
     def list_redirects(self, client_id):
         return list(self.redirects[client_id])
 
