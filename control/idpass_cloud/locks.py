@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 
-def lock_and_refresh(module, doctype: str, name: str):
+def lock_and_refresh(module, doctype: str, name: str | dict):
     """Lock one record so that every read after it sees the newest saved data.
 
     The database keeps one picture of the data from the first read of a request, and the sign-in

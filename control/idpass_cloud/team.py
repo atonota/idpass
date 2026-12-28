@@ -21,6 +21,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 
+from .locks import lock_and_refresh
 from .outage import error_type
 
 try:  # Frappe is only present on a real site. The core logic runs without it.
@@ -401,7 +402,8 @@ class FrappeTeamStore:
         self, *, client_id: str, organization: str, email: str, scope: str
     ) -> dict:
         f = self._frappe
-        row = self._application(client_id, for_update=True)
+        lock_and_refresh(f, APPLICATION_DOCTYPE, {"client_id": client_id})
+        row = self._application(client_id)
         if not row or row.get("organization") != organization:
             raise LookupError("application")
         existing = f.db.get_value(

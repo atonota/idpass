@@ -10,11 +10,24 @@ from __future__ import annotations
 import pathlib
 import sys
 import unittest
+from types import SimpleNamespace
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 
-from control.idpass_cloud import applications, organizations
+from control.idpass_cloud import applications, locks, organizations, team
 from control.tests.test_id_p272 import OWNER_ADA, IsolatedFrappeSite, patched_frappe
+
+
+class LockOrderTest(unittest.TestCase):
+    def test_the_commit_comes_before_the_lock(self):
+        # A commit lets go of the locks, so the other order would lock nothing.
+        calls = []
+        db = SimpleNamespace(
+            commit=lambda: calls.append("commit"),
+            get_value=lambda *_args, for_update=False: calls.append("lock" if for_update else "read"),
+        )
+        locks.lock_and_refresh(SimpleNamespace(db=db), "Idpass Organization", "ORG-1")
+        self.assertEqual(calls, ["read", "commit", "lock"])
 
 
 class SameNameRaceTest(unittest.TestCase):
@@ -68,6 +81,14 @@ class SameNameRaceTest(unittest.TestCase):
         with self.assertRaises(self.site.DuplicateEntryError):
             applications.register(**request)
         self.assertEqual(len(self.site.tables["Idpass Application"]), 1)
+
+    def test_the_second_request_does_not_invite_the_same_person_again(self):
+        organization = organizations.create_organization(organization_name="Ada")["name"]
+        app = applications.register(organization=organization, application_name="Portal", environment="test")
+        request = {"client_id": app["client_id"], "email": "yeni@deneme.example"}
+        self.save_during_the_wait("Idpass Application", lambda: team.invite(**request))
+        self.assertEqual(team.invite(**request)["status"], "Invited")
+        self.assertEqual(len(self.site.tables["Idpass Application Developer"]), 1)
 
     def test_the_second_request_gets_the_same_organization(self):
         first = []
