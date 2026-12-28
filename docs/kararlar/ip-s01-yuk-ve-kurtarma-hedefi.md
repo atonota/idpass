@@ -112,8 +112,19 @@ DevOps sorumlusu bu adımları yalıtılmış deneme ortamında yapar:
 1. Tek bir hesap saniyede en çok 15 kez girebildi. Aynı hesabın girişleri sıraya girer. Bu, gerçek kullanımı kısıtlamaz. Ama ölçüm çok hesapla yapılmalıdır.
 2. İlk ölçüm betiğinde giriş sayfası isteği yanlış biçimdeydi. Keycloak bu istekleri reddetti. Giriş hatası uyarısı (IP-B37) bunu doğru yakaladı. Betik düzeltildi ve ölçüm yeniden yapıldı. Tablodaki değerler düzeltilmiş ölçümdür.
 
+## Yeni çalışma oranı hedefi
+
+Ürün sahibi 26 Aralık 2026 Cumartesi günü yeni bir hedef koydu. Aylık çalışma oranının hedefi %99,99 olur.
+
+- Bugünkü söz değişmez. Söz en az %99,5'tir.
+- %99,99 bugün yalnız hedeftir. Tek sunucu bu hedefi tutamaz.
+- Hedef için giriş hizmeti iki ayrı veri merkezine taşınır. Adımlar [devir notundadır](../devir/yuksek-erisim-9999.md).
+- Yeni kurulum 3 takvim ayı boyunca her ay en az %99,99 tutarsa hedef söz olur.
+- Söz olunca bu belge ve sitedeki güven merkezi yeniden güncellenir.
+
 ## Onay kaydı
 
 | Karar | Onaylayan rol | Tarih | Not |
 | --- | --- | --- | --- |
 | Değerler kabul edildi | Ürün sahibi kararı ajana bıraktı, ajan ölçümle seçti (D-10) | 25 Aralık 2026 Cuma | Çalışma oranı ve veri kaybı canlıda izlenir. |
+| %99,99 hedefi eklendi, söz %99,5 kaldı | Ürün sahibi | 26 Aralık 2026 Cumartesi | Hedef 3 aylık ölçümden sonra söz olur. |
