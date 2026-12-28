@@ -39,6 +39,7 @@
   .idpass-app-settings button:disabled { opacity: 0.6; }
   .idpass-app-settings .ias-error { color: var(--ias-error); }
   .idpass-app-settings .ias-error:empty { display: none; }
+  .idpass-app-settings .ias-notice { margin: 0 0 var(--ias-gap); padding: var(--ias-gap); border-radius: var(--ias-radius); background: var(--ias-surface); font-weight: 600; }
   .idpass-app-settings ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--ias-gap-small); }
   .idpass-app-settings li { padding: var(--ias-gap-small) 0; min-width: 0; }
   .idpass-app-settings a { max-width: 100%; color: var(--ias-accent); display: inline-flex; align-items: center; min-height: var(--ias-touch); }
@@ -140,6 +141,12 @@
   var form = document.getElementById("ia-settings");
   if (!form) return;
   var errorBox = document.getElementById("ias-form-error");
+  var address = document.getElementById("ias-redirect");
+  var clientId = form.elements.client_id.value;
+  var MARK = "idpass-app-settings-saved";
+  var DRAFT = "idpass-app-settings-draft";
+  var SAVED = "Ayarları kaydettik.";
+  var SAVED_ADDRESS = "Ayarları kaydettik. Yazdığınız adres artık girişte çalışır.";
   // The server may have saved the settings. Saving the same settings twice does no harm.
   // A fixed text, because the framework's own message may be English and may hold HTML.
   var REFUSED = "Ayarlar kaydedilmedi. Oturumunuz kapanmış ya da yetkiniz değişmiş olabilir. Sayfayı yenileyin.";
@@ -154,6 +161,42 @@
     return "";
   }
 
+  // Both values are read once, only for this application.
+  function take(key) {
+    try {
+      var value = JSON.parse(sessionStorage.getItem(key) || "null");
+      sessionStorage.removeItem(key);
+      return value && value.client === clientId ? value : null;
+    } catch (ignored) {
+      return null;
+    }
+  }
+  function keep(key, value) {
+    try { sessionStorage.setItem(key, JSON.stringify(value)); } catch (ignored) {}
+  }
+
+  var notice = null;
+  var saved = take(MARK);
+  if (saved) {
+    notice = document.createElement("p");
+    notice.className = "ias-notice";
+    notice.tabIndex = -1;
+    notice.textContent = saved.address ? SAVED_ADDRESS : SAVED;
+    root.querySelector("h1").insertAdjacentElement("afterend", notice);
+    notice.focus();
+    if ("scrollRestoration" in history) {
+      window.addEventListener("load", function () { history.scrollRestoration = "auto"; });
+    }
+  }
+  var draft = take(DRAFT);
+  if (draft && !address.value) address.value = draft.address;
+
+  function fail(message) {
+    errorBox.textContent = message;
+    // Some messages ask for a reload. The typed address must not get lost then.
+    if (address.value) keep(DRAFT, { client: clientId, address: address.value });
+  }
+
   form.addEventListener("submit", function (event) {
     event.preventDefault();
     var button = form.querySelector("button[type=submit]");
@@ -161,6 +204,9 @@
     // An empty address is not sent. The endpoint then keeps the saved addresses.
     if (!(body.get("redirect_uri") || "").trim()) body.delete("redirect_uri");
     errorBox.textContent = "";
+    if (notice) notice.remove();
+    notice = null;
+    take(DRAFT);
     button.disabled = true;
     fetch(form.action, {
       method: "POST",
@@ -171,17 +217,19 @@
       return response.json().catch(function () { return {}; }).then(function (data) {
         if (response.ok) {
           // The page reads the application again on the server and shows the stored choice.
+          keep(MARK, { client: clientId, address: body.has("redirect_uri") });
+          if ("scrollRestoration" in history) history.scrollRestoration = "manual";
           window.location.reload();
           return;
         }
         var message = serverMessage(data);
         if ([400, 401, 403].indexOf(response.status) >= 0) message = REFUSED;
         else if (!message && response.status < 500) message = FAILED;
-        errorBox.textContent = message || UNKNOWN;
+        fail(message || UNKNOWN);
         button.disabled = false;
       });
     }).catch(function () {
-      errorBox.textContent = UNKNOWN;
+      fail(UNKNOWN);
       button.disabled = false;
     });
   });

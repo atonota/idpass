@@ -29,6 +29,7 @@ import http.client
 import json
 import logging
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -77,8 +78,9 @@ REQUIRED_ATTRIBUTES = {
     "oidc.ciba.grant.enabled": "false",
 }
 # The person waits for these calls. The customer panel gives up after 5 seconds in total.
+SAVE_BUDGET = 4.5
 SAVE_TIMEOUT = 3.0
-TURN_WAIT = 3
+TURN_WAIT = 2
 MAX_SAVE_ROUNDS = 5
 SYNC_FAILED = "Keycloak kaydı tamamlanamadı. Kaydı yeniden deneyebilirsiniz."
 
@@ -203,8 +205,22 @@ def _push_redirects(keycloak, client_id: str, wanted: list, keycloak_id: str) ->
 
 
 def _undo_push(store, keycloak, client_id: str, environment: str, keycloak_id: str) -> None:
-    """The save failed after Keycloak may have changed. Give Keycloak the saved addresses again."""
-    try:
+    """The save failed after Keycloak may have changed. Give Keycloak the saved addresses again.
+
+    Keycloak and the database share no transaction. If Keycloak stays away, only the log line is
+    left. The next save or sync of this application then repairs the client.
+    """
+    for attempt in range(2):
+        try:
+            _restore_saved(store, keycloak, client_id, environment, keycloak_id)
+            return
+        except Exception as error:  # noqa: BLE001 - must not hide the first error
+            if attempt:
+                _LOG.error("Keycloak client differs from the record: %s %s", client_id, type(error).__name__)
+
+
+def _restore_saved(store, keycloak, client_id: str, environment: str, keycloak_id: str) -> None:
+    for _ in range(2):
         found = _find_one(keycloak, client_id)
         if found is None or found["id"] != keycloak_id:
             return  # Not the client that got the addresses.
@@ -213,10 +229,9 @@ def _undo_push(store, keycloak, client_id: str, environment: str, keycloak_id: s
         linked = record["environment"] == environment and record["keycloak_id"] == keycloak_id
         # A client that belongs to no record gets no address, so nobody can sign in with it.
         saved = sorted(record["redirect_uris"]) if linked else []
-        if sorted(found.get("redirectUris") or ()) != saved:
-            keycloak.update_client(found["id"], {"clientId": client_id, "redirectUris": saved})
-    except (SyncFailed, *BACKEND_ERRORS, http.client.HTTPException) as error:
-        _LOG.error("Keycloak client differs from the record: %s %s", client_id, type(error).__name__)
+        if sorted(found.get("redirectUris") or ()) == saved:
+            return
+        keycloak.update_client(keycloak_id, {"clientId": client_id, "redirectUris": saved})
 
 
 def in_turn(client_id: object, work):
@@ -225,10 +240,14 @@ def in_turn(client_id: object, work):
     Adding an address, saving settings, sync and closing all use this. So none of them can
     overwrite the other one's answer at Keycloak. The turn locks no record. It ends after the
     commit or the rollback of this request.
+
+    The work checks the exact right. The check here only keeps strangers out of the queue.
     """
     store = FrappeSyncStore()
     if not isinstance(client_id, str) or not CLIENT_ID.fullmatch(client_id):
         return work(store)  # The work refuses the request with its own message.
+    if not store.belongs_to(FrappeSessionUser().current_user(), client_id):
+        raise PermissionDenied("Bu uygulama için yetkiniz yok")
     if not store.enter_turn(client_id):
         raise SyncFailed(SYNC_FAILED)
     try:
@@ -244,13 +263,6 @@ def in_turn(client_id: object, work):
         store.leave_turn(client_id)
 
 
-def other_realm(environment: str):
-    """Keycloak of the other environment, or None when this site has no such environment."""
-    if environment not in (_require_frappe(None).conf.get("idpass_environments") or {}):
-        return None
-    return KeycloakClientAdmin.from_frappe(environment)
-
-
 def save_with_client(client_id: object, save):
     """Run save() so that its record and the Keycloak client of the application agree.
 
@@ -261,10 +273,11 @@ def save_with_client(client_id: object, save):
 
     A failure therefore saves nothing, and the person can repeat the same request.
     """
-    return in_turn(client_id, lambda store: _save_and_push(store, client_id, save))
+    until = time.monotonic() + SAVE_BUDGET
+    return in_turn(client_id, lambda store: _save_and_push(store, client_id, save, until))
 
 
-def _save_and_push(store, client_id: str, save):
+def _save_and_push(store, client_id: str, save, until: float):
     result = save()
     pushed = keycloak = keycloak_id = None
     try:
@@ -284,7 +297,7 @@ def _save_and_push(store, client_id: str, save):
                 return result
             store.release()
 
-            keycloak = KeycloakClientAdmin.from_frappe(environment, timeout=SAVE_TIMEOUT)
+            keycloak = KeycloakClientAdmin.from_frappe(environment, timeout=SAVE_TIMEOUT, until=until)
             keycloak_id = record["keycloak_id"]
             if not keycloak_id:
                 # First without an address and linked to the record. If a later step fails, the
@@ -296,12 +309,20 @@ def _save_and_push(store, client_id: str, save):
             result = save()
         raise SyncFailed(SYNC_FAILED)
     except Exception as error:
-        store.release()
+        if not store.release():
+            # The connection was new, so the turn is lost. Without it another request is at work now.
+            if not store.enter_turn(client_id):
+                keycloak_id = None
+                _LOG.error("Keycloak client may differ from the record: %s", client_id)
         if keycloak_id:
-            _undo_push(store, keycloak, client_id, environment, keycloak_id)
-        if isinstance(error, (SyncFailed, *BACKEND_ERRORS, ConfigError, http.client.HTTPException)):
-            # The kind of error is enough to find the cause. The text could hold an address.
-            _LOG.warning("return addresses not saved: %s", type(error).__name__)
+            # The person's time is used up. Taking the addresses back is worth a few more seconds.
+            again = KeycloakClientAdmin.from_frappe(environment, timeout=SAVE_TIMEOUT)
+            _undo_push(store, again, client_id, environment, keycloak_id)
+        known = (SyncFailed, *BACKEND_ERRORS, ConfigError, http.client.HTTPException)
+        if isinstance(error, known) or store.is_driver_error(error):
+            # Our own texts are fixed. Another error's text could hold an address.
+            reason = str(error) if isinstance(error, SyncFailed) else type(error).__name__
+            _LOG.warning("return addresses not saved: %s %s", client_id, reason)
             raise SyncFailed(SYNC_FAILED) from None
         raise
 
@@ -386,7 +407,7 @@ def sync_application(body: object, *, session, access, store, keycloak, check_re
         status, keycloak_id = _apply(keycloak, desired, record.get("keycloak_id"))
     except SyncFailed:
         raise
-    except (*BACKEND_ERRORS, http.client.HTTPException):
+    except (*BACKEND_ERRORS, ConfigError, http.client.HTTPException):
         # Timeouts and every other Keycloak error end here. Nothing is marked as done.
         raise SyncFailed(SYNC_FAILED) from None
 
@@ -414,7 +435,7 @@ class KeycloakClientAdmin:
     """Keycloak admin REST calls for clients of one realm."""
 
     def __init__(self, base_url: str, realm: str, admin_client_id: str, admin_secret: str,
-                 *, timeout: float = 10.0, opener=None):
+                 *, timeout: float = 10.0, until: float | None = None, opener=None):
         parts = urllib.parse.urlsplit(base_url or "")
         local = parts.hostname in ("localhost", "127.0.0.1")
         if not parts.hostname or parts.username or parts.password or parts.query or parts.fragment:
@@ -430,11 +451,17 @@ class KeycloakClientAdmin:
         self._admin_client_id = admin_client_id
         self._admin_secret = admin_secret
         self._timeout = timeout
+        self._until = until  # No call starts after this time.monotonic() value.
         self._open = (opener or urllib.request.build_opener(_NoRedirect)).open
         self._access_token = None  # One object serves one short request, so the token stays valid.
 
     def _send(self, request):
-        with self._open(request, timeout=self._timeout) as response:
+        timeout = self._timeout
+        if self._until is not None:
+            timeout = min(timeout, self._until - time.monotonic())
+            if timeout <= 0:
+                raise TimeoutError("no time left for Keycloak")
+        with self._open(request, timeout=timeout) as response:
             raw = response.read()
             return response.status, (json.loads(raw) if raw else None)
 
@@ -494,7 +521,7 @@ class KeycloakClientAdmin:
             raise RuntimeError("Keycloak istemcisi güncellenemedi")
 
     @classmethod
-    def from_frappe(cls, environment, frappe_module=None, *, timeout: float = 10.0):
+    def from_frappe(cls, environment, frappe_module=None, *, timeout: float = 10.0, until: float | None = None):
         from .environments import load_realms
 
         config = _require_frappe(frappe_module).conf.get("idpass_environments")
@@ -507,6 +534,7 @@ class KeycloakClientAdmin:
             settings["admin_client_id"],
             settings["admin_client_secret"],
             timeout=timeout,
+            until=until,
         )
 
 
@@ -607,9 +635,42 @@ class FrappeSyncStore:
     def commit(self) -> None:
         self._frappe.db.commit()
 
-    def release(self) -> None:
-        """Undo everything since the last commit and let go of the record locks."""
-        self._frappe.db.rollback()
+    def release(self) -> bool:
+        """Undo everything since the last commit and let go of the record locks.
+
+        Returns False when the connection was lost. The database has then undone everything
+        itself, a new connection is open, and the turn is gone.
+        """
+        db = self._frappe.db
+        try:
+            db.rollback()
+            return True
+        except Exception as error:  # noqa: BLE001 - the clean-up after this must still run
+            _LOG.warning("database connection lost: %s", type(error).__name__)
+        try:
+            db.close()
+        except Exception:  # noqa: BLE001 - it is already gone
+            db._conn = None
+        db.connect()
+        return False
+
+    def is_driver_error(self, error: Exception) -> bool:
+        """Frappe passes a lost connection on as the driver's own error."""
+        kinds = (getattr(self._frappe.db, name, None) for name in ("OperationalError", "InterfaceError"))
+        return isinstance(error, tuple(kind for kind in kinds if isinstance(kind, type)))
+
+    def belongs_to(self, user: str, client_id: str) -> bool:
+        """Is this person a member of the organization or an invited developer of the application?"""
+        f = self._frappe
+        try:
+            organization = f.db.get_value(APPLICATION_DOCTYPE, {"client_id": client_id}, "organization")
+            if not organization:
+                return False
+            if f.db.exists("Idpass Organization Member", {"organization": organization, "user": user}):
+                return True
+            return FrappeApplicationAccess(f).can_manage_application(user, client_id)
+        except BACKEND_ERRORS:
+            return False
 
     def enter_turn(self, client_id: str) -> bool:
         # MariaDB drops a named lock by itself when the connection ends. Frappe ends it per request.

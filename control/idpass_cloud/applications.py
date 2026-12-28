@@ -17,12 +17,16 @@ Production use: the register() endpoint wires the real Frappe objects.
 from __future__ import annotations
 
 import http.client
+import logging
 import re
 import secrets
 import unicodedata
 from collections.abc import Mapping
 
+from .environments import ConfigError
 from .outage import error_type, temporary_failure
+
+_LOG = logging.getLogger("idpass_cloud")
 
 try:  # Frappe is only present on a real site. The core logic runs without it.
     import frappe as _frappe
@@ -341,7 +345,7 @@ def set_application_environment(body: object, *, session, access, store) -> dict
     if not allowed:
         raise denied
 
-    failed = SaveFailed("Uygulama güncellenemedi")
+    failed = SaveFailed("Ayarlar kaydedilemedi. Sayfayı yenileyin ve yeniden deneyin.")
     try:
         record = store.get_application(client_id)
     except BACKEND_ERRORS:
@@ -350,11 +354,12 @@ def set_application_environment(body: object, *, session, access, store) -> dict
         not isinstance(record, Mapping)
         or record.get("client_id") != client_id
         or record.get("organization") != organization
-        or record.get("disabled") not in (0, None)
         or record.get("public_client") not in (True, 1)
         or record.get("environment") not in ENVIRONMENTS
     ):
         raise failed
+    if record.get("disabled") not in (0, None):
+        raise InvalidRequest("Ayarlar kaydedilmedi. Bu uygulama kapalı ve ayarları değiştirilemez.")
     try:
         application_name = _clean_name(record.get("application_name"))
     except InvalidRequest:
@@ -445,10 +450,15 @@ def disable_application(body: object, *, session, access, store, keycloak=None, 
     store.mark_disabled(client_id) -> None
     keycloak.find_clients(client_id) -> list[dict]
     keycloak.update_client(keycloak_id, representation) -> None
-    other_realm(environment) -> keycloak of the environment the application is not in, or None
+    other_realm(environment) -> keycloak of the environment the application is not in
     release() -> None                                 lets go of the record locks
 
-    An application that moved to live still has its test client. It is closed as well.
+    An application that moved to live still has its test client. It is closed first, so a failure
+    there leaves the application as it was. That client is found by its random client id, because
+    the record keeps only the Keycloak id of the current environment.
+
+    The right is checked once, at the start. Losing it while Keycloak answers does not stop the
+    closing halfway.
     """
     from .client_sync import KeycloakClientAdmin, SyncFailed, _find_one
 
@@ -501,6 +511,21 @@ def disable_application(body: object, *, session, access, store, keycloak=None, 
             release()
         if keycloak is None:
             keycloak = KeycloakClientAdmin.from_frappe(record["environment"])
+        if other_realm is not None:
+            live = record["environment"] == "live"
+            try:
+                other = other_realm("test" if live else "live")
+                left = _find_one(other, client_id)
+                if left is not None and left.get("enabled") is not False:
+                    other.update_client(left["id"], {"clientId": client_id, "enabled": False})
+                    left = _find_one(other, client_id)
+                    if left is None or left.get("enabled") is not False:
+                        raise failed
+            except (SaveFailed, SyncFailed, *BACKEND_ERRORS, http.client.HTTPException) as error:
+                if live:
+                    raise
+                # A test application normally has no live client. Its closing must not wait for live.
+                _LOG.warning("live client not checked: %s %s", client_id, type(error).__name__)
         found = _find_one(keycloak, client_id)
         if found is not None and expected_id is None and found.get("redirectUris") == []:
             # Left over from an interrupted first save, before it was linked. Close it as well.
@@ -514,19 +539,11 @@ def disable_application(body: object, *, session, access, store, keycloak=None, 
             after = _find_one(keycloak, client_id)
             if after is None or after["id"] != found["id"] or after.get("enabled") is not False:
                 raise failed
-        other = other_realm("test" if record["environment"] == "live" else "live") if other_realm else None
-        if other is not None:
-            left = _find_one(other, client_id)
-            if left is not None and left.get("enabled") is not False:
-                other.update_client(left["id"], {"clientId": client_id, "enabled": False})
-                left = _find_one(other, client_id)
-                if left is None or left.get("enabled") is not False:
-                    raise failed
         store.mark_disabled(client_id)
         final = store.get_application(client_id)
     except SaveFailed:
         raise
-    except (SyncFailed, *BACKEND_ERRORS, http.client.HTTPException):
+    except (SyncFailed, *BACKEND_ERRORS, ConfigError, http.client.HTTPException):
         # Timeouts and every other Keycloak or store error mean "not closed".
         raise failed from None
     if not isinstance(final, Mapping) or final.get("disabled") not in (True, 1):
@@ -758,7 +775,7 @@ def application(**body):
 @_post_endpoint
 def set_environment(**body):
     """Frappe endpoint: idpass_cloud.applications.set_environment"""
-    from .client_sync import SyncError, save_with_client
+    from .client_sync import NotSignedIn as NoSession, PermissionDenied as NoRight, SyncError, save_with_client
 
     body.pop("cmd", None)
     f = _require_frappe(None)
@@ -772,6 +789,8 @@ def set_environment(**body):
                 store=FrappeApplicationStore(),
             ),
         )
+    except (NoSession, NoRight) as error:
+        f.throw(str(error), f.PermissionError)
     except SyncError:
         temporary_failure(f, "Ayarlar kaydedilemedi. Biraz bekleyin ve yeniden deneyin. Sorun sürerse idpass desteğine haber verin.")
     except (NotSignedIn, PermissionDenied) as error:
@@ -785,7 +804,7 @@ def set_environment(**body):
 @_post_endpoint
 def disable(**body):
     """Frappe endpoint: idpass_cloud.applications.disable"""
-    from .client_sync import SyncError, in_turn, other_realm
+    from .client_sync import KeycloakClientAdmin, NotSignedIn as NoSession, PermissionDenied as NoRight, SyncError, in_turn
 
     body.pop("cmd", None)
     f = _require_frappe(None)
@@ -797,10 +816,12 @@ def disable(**body):
                 session=FrappeSessionUser(),
                 access=FrappeOrganizationAccess(),
                 store=FrappeApplicationStore(),
-                other_realm=other_realm,
+                other_realm=KeycloakClientAdmin.from_frappe,
                 release=turn.release,
             ),
         )
+    except (NoSession, NoRight) as error:
+        f.throw(str(error), f.PermissionError)
     except SyncError:
         temporary_failure(f, "Uygulama kapatılamadı. Yeniden deneyebilirsiniz.")
     except (NotSignedIn, PermissionDenied) as error:

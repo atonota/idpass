@@ -307,7 +307,7 @@ def _post_endpoint(fn):
 @_post_endpoint
 def add(**body):
     """Frappe endpoint: idpass_cloud.callbacks.add"""
-    from .client_sync import SyncError, save_with_client
+    from .client_sync import NotSignedIn as NoSession, PermissionDenied as NoRight, SyncError, save_with_client
 
     body.pop("cmd", None)
     try:
@@ -320,6 +320,8 @@ def add(**body):
                 store=FrappeRedirectStore(),
             ),
         )
+    except (NoSession, NoRight) as error:
+        _require_frappe(None).throw(str(error), _frappe.PermissionError)
     except SyncError:
         temporary_failure(_require_frappe(None), "Dönüş adresi eklenemedi")
     except (NotSignedIn, PermissionDenied) as error:

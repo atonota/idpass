@@ -258,11 +258,91 @@ class ReturnAddressSyncTest(unittest.TestCase):
         for environment in ("test", "live"):
             self.assertIs(self.client(environment=environment)["enabled"], False)
 
-    def test_a_test_application_closes_on_a_site_without_a_live_environment(self):
+    def test_a_failure_of_the_test_realm_leaves_a_live_application_open(self):
         callbacks.add(client_id=self.client_id, redirect_uri=FIRST)
-        del self.site.conf["idpass_environments"]["live"]
+        applications.set_environment(client_id=self.client_id, environment="live", redirect_uri=SECOND)
+        repair = self.break_keycloak("find_clients", TimeoutError("t"), "test")
+        with self.assertRaises(self.site.ValidationError):
+            applications.disable(client_id=self.client_id)
+        repair()
+        # Nothing is closed halfway: the record and its own client still agree.
+        self.assertIs(self.client(environment="live")["enabled"], True)
+        self.assertFalse(self.row().get("disabled"))
+        self.close()
+        for environment in ("test", "live"):
+            self.assertIs(self.client(environment=environment)["enabled"], False)
+
+    def test_a_test_application_closes_while_the_live_realm_is_away(self):
+        callbacks.add(client_id=self.client_id, redirect_uri=FIRST)
+        self.break_keycloak("find_clients", TimeoutError("t"), "live")
         self.close()
         self.assertIs(self.client()["enabled"], False)
+
+    def test_a_stranger_does_not_wait_for_the_turn(self):
+        self.site.sign_in(OTHER_OWNER)
+        asked = []
+        sql = self.site.db.sql
+        self.site.db.sql = lambda *args: (asked.append(args), sql(*args))[1]
+        for call in (
+            lambda: callbacks.add(client_id=self.client_id, redirect_uri=FIRST),
+            lambda: applications.set_environment(client_id=self.client_id, environment="test"),
+            lambda: applications.disable(client_id=self.client_id),
+            lambda: client_sync.sync(client_id=self.client_id),
+        ):
+            with self.assertRaises(self.site.PermissionError):
+                call()
+        self.assertEqual(asked, [])
+
+    def test_a_lost_database_connection_takes_the_address_back(self):
+        class Lost(Exception):
+            """The driver's own error. Frappe does not translate it."""
+
+        callbacks.add(client_id=self.client_id, redirect_uri=FIRST)
+        before = self.client()
+        db = self.site.db
+        db.OperationalError = Lost
+        read, rollback = db.get_value, db.rollback
+        state = {"open": True}
+
+        def guarded(action):
+            def run(*args, **kwargs):
+                if not state["open"]:
+                    raise Lost("server has gone away")
+                return action(*args, **kwargs)
+
+            return run
+
+        def connect():
+            rollback()  # The database undoes the open transaction and drops the named lock.
+            self.site.turns.clear()
+            state["open"] = True
+
+        db.get_value, db.rollback = guarded(read), guarded(rollback)
+        db.close, db.connect = (lambda: None), connect
+        keycloak = self.site.keycloak["test"]
+        update = keycloak.update_client
+
+        def cut_after(*args):
+            update(*args)
+            keycloak.update_client = update
+            state["open"] = False
+
+        keycloak.update_client = cut_after
+        with self.assertRaises(self.site.ValidationError) as caught:
+            callbacks.add(client_id=self.client_id, redirect_uri=SECOND)
+        self.assertEqual(caught.exception.http_status_code, 503)
+        self.assertEqual((self.client(), self.saved()), (before, [FIRST]))
+        self.assertEqual(callbacks.add(client_id=self.client_id, redirect_uri=SECOND)["status"], "added")
+
+    def test_no_keycloak_call_starts_after_the_time_is_up(self):
+        opened = []
+        admin = client_sync.KeycloakClientAdmin(
+            "http://localhost", "r", "a", "s", until=client_sync.time.monotonic() - 1,
+            opener=type("Opener", (), {"open": lambda *a, **k: opened.append(a)})(),
+        )
+        with self.assertRaises(TimeoutError):
+            admin.find_clients(self.client_id)
+        self.assertEqual(opened, [])
 
     def test_no_record_lock_is_held_while_keycloak_answers(self):
         held = []
