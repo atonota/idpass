@@ -24,6 +24,7 @@ import unicodedata
 from collections.abc import Mapping
 
 from .environments import ConfigError
+from .locks import lock_and_refresh
 from .outage import error_type, temporary_failure
 
 _LOG = logging.getLogger("idpass_cloud")
@@ -645,11 +646,7 @@ class FrappeApplicationStore:
         )
 
     def lock_organization(self, organization: str) -> bool:
-        # SELECT ... FOR UPDATE inside the request transaction.
-        found = self._frappe.db.get_value(
-            ORGANIZATION_DOCTYPE, organization, "name", for_update=True
-        )
-        return found == organization
+        return lock_and_refresh(self._frappe, ORGANIZATION_DOCTYPE, organization) == organization
 
     def lock_application(self, client_id: str) -> bool:
         return bool(self._application_name(client_id, for_update=True))

@@ -1467,7 +1467,7 @@ Hesabı olmayan kişi 403 yanıtı alır. Yanıtta `idpass_error: "account_missi
 
 ## Ekip davetini kabul etme
 
-Kurum sahibi bir geliştiriciyi tek bir uygulamaya davet eder. idpass davet için e-posta göndermez. Kurum sahibi, sitenin `/idpass-invitations` adresini geliştiriciye kendisi iletir.
+Kurum sahibi bir geliştiriciyi tek bir uygulamaya davet eder. idpass davet için e-posta göndermez. Kurum sahibi, sitenin `/invitations` adresini geliştiriciye kendisi iletir. Eski `/idpass-invitations` adresi yeni adrese yönlenir.
 
 1. Geliştirici bu adresi açar ve davet edilen e-posta adresiyle giriş yapar.
 2. Geliştirici kendi davetlerini görür ve istediği daveti kabul eder.

@@ -23,6 +23,7 @@ import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from .locks import lock_and_refresh
 from .outage import error_type
 
 try:  # Frappe is only present on a real site. The core logic runs without it.
@@ -184,7 +185,7 @@ class FrappeOrganizationStore:
     def find(self, *, title: str, owner: Owner) -> dict | None:
         db = self._frappe.db
         # Lock the owner's user row so two parallel starts cannot both insert.
-        db.get_value("User", owner.user, "name", for_update=True)
+        lock_and_refresh(self._frappe, "User", owner.user)
         found = db.get_value(
             self._doctype,
             {"owner_subject": owner.subject, "owner_user": owner.user, "organization_name": title},

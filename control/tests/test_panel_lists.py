@@ -74,13 +74,18 @@ class OrganizationsTest(unittest.TestCase):
         store = Organizations()
         self.assertEqual(
             organizations(store=store),
-            {"organizations": [{"organization": "ORG-ADA", "organization_name": "Ada Yazılım", "can_manage": True}]},
+            {
+                "organizations": [
+                    {"organization": "ORG-ADA", "organization_name": "Ada Yazılım", "can_manage": True}
+                ],
+                "invitation_path": "/invitations",
+            },
         )
         self.assertEqual(store.asked, [["ORG-ADA"]])
 
     def test_a_person_without_an_organization_gets_an_empty_list(self):
         store = Organizations()
-        self.assertEqual(organizations(session=Session("bora@example.test"), store=store), {"organizations": []})
+        self.assertEqual(organizations(session=Session("bora@example.test"), store=store)["organizations"], [])
         self.assertEqual(store.asked, [])
 
     def test_a_foreign_row_fails_the_whole_answer(self):

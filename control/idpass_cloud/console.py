@@ -21,6 +21,7 @@ import re
 from collections.abc import Mapping
 
 from .outage import error_type
+from .team import INVITATIONS_ROUTE
 
 try:  # Frappe is only present on a real site. The core logic runs without it.
     import frappe as _frappe
@@ -177,6 +178,8 @@ def list_applications(body: object, *, session, access, store) -> dict:
 def list_organizations(body: object, *, session, access, store) -> dict:
     """Return the session user's own organizations with their visible names.
 
+    A panel shows `invitation_path` after the address of this site, so it need not know the path.
+
     access is the same as in list_applications().
     store.organizations_of(names: list[str]) -> list[{name, organization_name, owner_user}]
     """
@@ -216,7 +219,10 @@ def list_organizations(body: object, *, session, access, store) -> dict:
         }
     if len(found) != len(allowed):
         raise failed
-    return {"organizations": sorted(found.values(), key=lambda o: (o["organization_name"], o["organization"]))}
+    return {
+        "organizations": sorted(found.values(), key=lambda o: (o["organization_name"], o["organization"])),
+        "invitation_path": INVITATIONS_ROUTE,
+    }
 
 
 def _require_frappe(module):

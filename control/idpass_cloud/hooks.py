@@ -14,5 +14,8 @@ add_to_apps_screen = [
     }
 ]
 
+# The page had this address before. People may still have the old link.
+website_redirects = [{"source": "/idpass-invitations", "target": "/invitations"}]
+
 # A customer's panel server sends the person's own access token on a short list of endpoints.
 auth_hooks = ["idpass_cloud.panel_access.validate"]

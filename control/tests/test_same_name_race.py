@@ -1,0 +1,83 @@
+"""Two requests at the same time never save the same application or organization twice.
+
+The in-memory site keeps the rule of the real database: plain reads of one request show the data
+from its first read, until a commit. A locking read shows the newest data. The other request saves
+while this one waits for the lock. All data is made up (.example).
+"""
+
+from __future__ import annotations
+
+import pathlib
+import sys
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
+
+from control.idpass_cloud import applications, organizations
+from control.tests.test_id_p272 import OWNER_ADA, IsolatedFrappeSite, patched_frappe
+
+
+class SameNameRaceTest(unittest.TestCase):
+    def setUp(self):
+        self.site = IsolatedFrappeSite()
+        self.site.add_user(OWNER_ADA, subject="kc-sub-yaris-1")
+        patched = patched_frappe(self.site)
+        patched.__enter__()
+        self.addCleanup(patched.__exit__, None, None, None)
+        self.site.sign_in(OWNER_ADA)
+
+    def save_during_the_wait(self, locked_doctype, save):
+        """Run save() as the other request when this one asks for the lock."""
+        site, find, commit = self.site, self.site._find, self.site.db.commit
+        state = {"first_read": False, "unseen": [], "saved": False}
+
+        def plain_find(doctype, filters):
+            state["first_read"] = True
+            return [row for row in find(doctype, filters) if not any(row is new for new in state["unseen"])]
+
+        def get_value(doctype, filters, fields="name", as_dict=False, for_update=False):
+            if not for_update:
+                return IsolatedFrappeSite._get_value(site, doctype, filters, fields, as_dict)
+            site._find = find
+            try:
+                if doctype == locked_doctype and not state["saved"]:
+                    state["saved"] = True
+                    waited_with_old_data = state["first_read"]
+                    before = {name: list(rows) for name, rows in site.tables.items()}
+                    save()
+                    state["first_read"] = waited_with_old_data
+                    state["unseen"] = [
+                        row for name, rows in site.tables.items() for row in rows
+                        if waited_with_old_data and not any(row is old for old in before[name])
+                    ]
+                return IsolatedFrappeSite._get_value(site, doctype, filters, fields, as_dict)
+            finally:
+                site._find = plain_find
+
+        def end_the_picture():
+            state.update(first_read=False, unseen=[])
+            commit()
+
+        site._find, site.db.get_value, site.db.commit = plain_find, get_value, end_the_picture
+
+    def test_the_second_request_does_not_add_the_same_application_again(self):
+        organization = organizations.create_organization(organization_name="Ada")["name"]
+        request = {"organization": organization, "application_name": "Portal", "environment": "test"}
+        self.save_during_the_wait("Idpass Organization", lambda: applications.register(**request))
+        self.site.db.get_value("User", OWNER_ADA)  # The sign-in check reads before the endpoint runs.
+        with self.assertRaises(self.site.DuplicateEntryError):
+            applications.register(**request)
+        self.assertEqual(len(self.site.tables["Idpass Application"]), 1)
+
+    def test_the_second_request_gets_the_same_organization(self):
+        first = []
+        self.save_during_the_wait(
+            "User", lambda: first.append(organizations.create_organization(organization_name="Ada"))
+        )
+        second = organizations.create_organization(organization_name="Ada")
+        self.assertEqual((second["name"], second["created"]), (first[0]["name"], False))
+        self.assertEqual(len(self.site.tables["Idpass Organization"]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

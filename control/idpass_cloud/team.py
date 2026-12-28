@@ -41,6 +41,8 @@ CONNECTION_SCOPE = "connection"
 INVITED = "Invited"
 ACCEPTED = "Accepted"
 ENVIRONMENTS = ("test", "live")
+# The page where an invited person accepts. The folder in www has the same name.
+INVITATIONS_ROUTE = "/invitations"
 ORGANIZATION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,139}$")
 CLIENT_ID = re.compile(r"^idpass-[0-9a-f]{32}$")
 EMAIL = re.compile(

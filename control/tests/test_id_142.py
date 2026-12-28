@@ -189,7 +189,7 @@ class FakeFrappeDb:
     def __init__(self, on_write=lambda row: row):
         self.rows = []
         self.on_write = on_write
-        self.db = SimpleNamespace(get_value=self.get_value)
+        self.db = SimpleNamespace(get_value=self.get_value, commit=lambda: None)
 
     def get_doc(self, values):
         return FakeDoc(values, self)
