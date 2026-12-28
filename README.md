@@ -1475,4 +1475,8 @@ Kurum sahibi bir geliştiriciyi tek bir uygulamaya davet eder. idpass davet içi
 
 Kişi yalnız kendi davetini görür ve kabul eder. Kabul edilen yetki yalnız o uygulamanın bağlantısı içindir. Kapalı uygulamada davet kabul edilmez ve adres eklenmez. Geliştirici uygulamanın ortamını, aboneliğini ve ödemesini değiştiremez.
 
-Yeni adres önce idpass'ta kaydedilir. Adres, bağlantı ayarları giriş hizmetine gönderilince girişte çalışır. Bu işi `idpass_cloud.client_sync.sync` ucu yapar. Sayfa bu ucu çağırmaz.
+idpass yeni adresi önce giriş hizmetine gönderir. Giriş hizmeti adresi alırsa idpass adresi kaydeder. Bu yüzden listedeki yeni adres girişte hemen çalışır. Davet sayfası, `/idpass-app-settings` sayfası ve müşterinin paneli aynı yolu kullanır.
+
+Giriş hizmeti yanıt vermezse idpass adresi kaydetmez ve 503 yanıtı verir. Kişi aynı adresi yeniden ekler.
+
+Bu sürümden önce kaydedilmiş bir adres girişte çalışmayabilir. Bu durumda aynı adresi davet sayfasından ya da ayar sayfasından yeniden ekleyin.

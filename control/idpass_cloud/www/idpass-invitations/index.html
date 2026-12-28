@@ -146,6 +146,13 @@
     </section>
     {% endif %}
 
+    {% if accepted and not waiting %}
+    <section class="iiv-group" aria-labelledby="iiv-no-waiting">
+      <h2 id="iiv-no-waiting">Bekleyen davetiniz yok</h2>
+      <p>Yeni bir davet bekliyorsanız kurum sahibi başka bir e-posta adresi yazmış olabilir. Hangi adresi yazdığını kurum sahibine sorun.</p>
+    </section>
+    {% endif %}
+
     {% if accepted %}
     <section class="iiv-stack iiv-apps" aria-labelledby="iiv-accepted">
       <div class="iiv-group">
@@ -220,6 +227,8 @@
   // A fixed text, because the framework's own message may be English and may hold HTML.
   var REFUSED = "İşlem yapılamadı. Oturumunuz kapanmış ya da yetkiniz değişmiş olabilir. Sayfayı yenileyin.";
   var MAX_ADDRESS = 2048;
+  // The server refused the request, but the typed address itself is right.
+  var NOT_THE_VALUE = ["ApplicationClosed", "AddressLimit"];
   var TEXT = {
     accept: {
       sending: "Davet kabul ediliyor.",
@@ -234,8 +243,8 @@
   };
   var DONE = {
     accepted: "Daveti kabul ettiniz.",
-    added: "Yeni dönüş adresi kaydedildi. Adres girişte hemen çalışmayabilir. Çalışmazsa kurum sahibine sorun.",
-    exists: "Bu adres zaten kayıtlıydı. Listede bir şey değişmedi."
+    added: "Yeni dönüş adresi eklendi. Bu adres artık girişte çalışır.",
+    exists: "Bu adres zaten kayıtlı. Bu adres girişte çalışır."
   };
 
   // The mark holds only the kind of result and the application number. It is read once.
@@ -377,7 +386,7 @@
             return;
           }
           // Frappe answers 417 for a refused value.
-          var fieldIsWrong = Boolean(field) && response.status === 417 && data.exc_type !== "ApplicationClosed";
+          var fieldIsWrong = Boolean(field) && response.status === 417 && !(data && NOT_THE_VALUE.indexOf(data.exc_type) >= 0);
           fail(sentence(message || TEXT[kind].failed), fieldIsWrong, fieldIsWrong ? field : before);
         });
       }).catch(function () {

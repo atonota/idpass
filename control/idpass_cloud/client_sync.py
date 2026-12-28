@@ -18,12 +18,16 @@ Keycloak leaves the Frappe record unmarked, so the panel shows no success and th
 
 Standalone use: sync_application() takes injected session, access, store and keycloak.
 Production use: the sync() endpoint wires the real Frappe objects and the Keycloak admin API.
+
+save_with_client() is used by the endpoints that save a return address. It writes the address to
+Keycloak first and saves the record after that. No row lock is held while Keycloak answers.
 """
 
 from __future__ import annotations
 
 import http.client
 import json
+import logging
 import re
 import urllib.error
 import urllib.parse
@@ -39,6 +43,10 @@ if _frappe is None:
     BACKEND_ERRORS = (LookupError, OSError, RuntimeError, TypeError, ValueError)
 else:
     from .records import BACKEND_ERRORS
+
+from .environments import ConfigError
+
+_LOG = logging.getLogger("idpass_cloud")
 
 APPLICATION_DOCTYPE = "Idpass Application"
 REDIRECT_DOCTYPE = "Idpass Redirect URI"
@@ -68,6 +76,11 @@ REQUIRED_ATTRIBUTES = {
     "oauth2.device.authorization.grant.enabled": "false",
     "oidc.ciba.grant.enabled": "false",
 }
+# The person waits for these calls. The customer panel gives up after 5 seconds in total.
+SAVE_TIMEOUT = 3.0
+TURN_WAIT = 3
+MAX_SAVE_ROUNDS = 5
+MAX_PUSHES = 3
 SYNC_FAILED = "Keycloak kaydı tamamlanamadı. Kaydı yeniden deneyebilirsiniz."
 
 
@@ -170,6 +183,109 @@ def _apply(keycloak, desired: dict, expected_id) -> tuple[str, str]:
     if found is None or found["id"] != matched_id or not client_matches(found, desired):
         raise SyncFailed(SYNC_FAILED)
     return status, found["id"]
+
+
+def _push_redirects(keycloak, desired: dict, expected_id) -> str:
+    """Give Keycloak the return addresses of one application and read them back.
+
+    An application without a stored Keycloak id gets its complete client. For a known client only
+    the addresses are sent. Keycloak keeps every field that is not sent, so this call never opens
+    a closed client again and never undoes another setting.
+    """
+    if not expected_id:
+        return _apply(keycloak, desired, None)[1]
+    wanted = desired["redirectUris"]
+    # A separate sync() may write at the same moment. Then this list is sent again.
+    for attempt in range(MAX_PUSHES + 1):
+        found = _find_one(keycloak, desired["clientId"])
+        if found is None or found["id"] != expected_id or found.get("enabled") is not True:
+            raise SyncFailed(SYNC_FAILED)
+        redirects = found.get("redirectUris")
+        if isinstance(redirects, list) and sorted(redirects) == wanted:
+            return expected_id
+        if attempt < MAX_PUSHES:
+            keycloak.update_client(expected_id, {"clientId": desired["clientId"], "redirectUris": wanted})
+    raise SyncFailed(SYNC_FAILED)
+
+
+def _undo_push(store, keycloak, client_id: str, keycloak_id: str) -> None:
+    """Keycloak has an address that was not saved after all. Give it the saved state again."""
+    try:
+        record = store.read_locked(client_id)
+        store.release()
+        if record["disabled"] in (True, 1) or record["keycloak_id"] != keycloak_id:
+            # The application was closed, or the client was just created and belongs to no record
+            # yet. It must not stay open. The next successful save opens and links it.
+            keycloak.update_client(keycloak_id, {"clientId": client_id, "enabled": False})
+        else:
+            _push_redirects(
+                keycloak, desired_client(client_id, "", record["redirect_uris"]), keycloak_id
+            )
+    except (SyncFailed, *BACKEND_ERRORS, http.client.HTTPException) as error:
+        _LOG.error("Keycloak client differs from the record: %s %s", client_id, type(error).__name__)
+
+
+def save_with_client(client_id: str, save):
+    """Run save() so that its record and the Keycloak client of the application agree.
+
+    save() checks the person's right, locks the application and writes. It runs once as a trial to
+    learn the new addresses, and the trial is rolled back. Keycloak then gets these addresses.
+    After that save() runs again, with every check. It is committed only if the record has exactly
+    the addresses Keycloak was given. If the record changed in between, the next round starts.
+
+    A failure therefore saves nothing, and the person can repeat the same request.
+    """
+    if not isinstance(client_id, str) or not CLIENT_ID.fullmatch(client_id):
+        save()  # Refuses the request with its own message.
+        raise SyncFailed(SYNC_FAILED)
+    store = FrappeSyncStore()
+    # Two people adding at once must not overwrite each other's list at Keycloak. Only another
+    # address change of the same application waits here. No record is locked.
+    if not store.enter_turn(client_id):
+        raise SyncFailed(SYNC_FAILED)
+    try:
+        return _save_in_turn(store, client_id, save)
+    finally:
+        store.leave_turn(client_id)
+
+
+def _save_in_turn(store, client_id: str, save):
+    # Ends the read snapshot of the sign-in check. Every round must see the newest records.
+    store.commit()
+    result = save()
+    pushed = None
+    for _ in range(MAX_SAVE_ROUNDS):
+        record = store.read_locked(client_id)
+        wanted = (record["environment"], sorted(record["redirect_uris"]))
+        if not wanted[1]:
+            # Without an address nobody can sign in, so there is nothing to tell Keycloak.
+            return result
+        if pushed == wanted:
+            try:
+                store.mark_synced(client_id, keycloak_id)
+            except BACKEND_ERRORS:
+                raise SyncFailed(SYNC_FAILED) from None
+            store.commit()
+            return result
+        name, redirects = _clean_record(record, client_id, _registered_redirect)
+        store.release()
+
+        try:
+            keycloak = KeycloakClientAdmin.from_frappe(record["environment"], timeout=SAVE_TIMEOUT)
+            desired = desired_client(client_id, name.strip(), redirects)
+            keycloak_id = _push_redirects(keycloak, desired, record["keycloak_id"])
+        except (SyncFailed, *BACKEND_ERRORS, ConfigError, http.client.HTTPException) as error:
+            # The kind of error is enough to find the cause. The text could hold an address.
+            _LOG.warning("return addresses not sent to Keycloak: %s", type(error).__name__)
+            raise SyncFailed(SYNC_FAILED) from None
+        pushed = wanted
+        try:
+            result = save()
+        except Exception:
+            store.release()
+            _undo_push(store, keycloak, client_id, keycloak_id)
+            raise
+    raise SyncFailed(SYNC_FAILED)
 
 
 def _clean_record(record: object, client_id: str, validate_redirect_uri) -> tuple[str, list]:
@@ -350,7 +466,7 @@ class KeycloakClientAdmin:
             raise RuntimeError("Keycloak istemcisi güncellenemedi")
 
     @classmethod
-    def from_frappe(cls, environment, frappe_module=None):
+    def from_frappe(cls, environment, frappe_module=None, *, timeout: float = 10.0):
         from .environments import load_realms
 
         config = _require_frappe(frappe_module).conf.get("idpass_environments")
@@ -362,6 +478,7 @@ class KeycloakClientAdmin:
             settings["realm"],
             settings["admin_client_id"],
             settings["admin_client_secret"],
+            timeout=timeout,
         )
 
 
@@ -450,6 +567,38 @@ class FrappeSyncStore:
             "redirect_uris": list(redirects),
         }
 
+    def commit(self) -> None:
+        self._frappe.db.commit()
+
+    def release(self) -> None:
+        """Undo everything since the last commit and let go of the record locks."""
+        self._frappe.db.rollback()
+
+    def enter_turn(self, client_id: str) -> bool:
+        # MariaDB drops a named lock by itself when the connection ends.
+        answer = self._frappe.db.sql("select get_lock(%s, %s)", (client_id, TURN_WAIT))
+        return bool(answer) and answer[0][0] == 1
+
+    def leave_turn(self, client_id: str) -> None:
+        self._frappe.db.sql("select release_lock(%s)", (client_id,))
+
+    def read_locked(self, client_id: str) -> dict:
+        """The newest committed record, also when this request waited for another one."""
+        f = self._frappe
+        fields = ["name", "client_id", "application_name", "public_client", "environment", "keycloak_id", "disabled"]
+        try:
+            row = f.db.get_value(
+                APPLICATION_DOCTYPE, {"client_id": client_id}, fields, as_dict=True, for_update=True
+            )
+            if not row:
+                raise LookupError("application")
+            redirects = f.db.get_values(
+                REDIRECT_DOCTYPE, {"application": row["name"]}, "redirect_uri", for_update=True, pluck=True
+            )
+        except BACKEND_ERRORS:
+            raise SyncFailed(SYNC_FAILED) from None
+        return {**row, "redirect_uris": list(redirects or ())}
+
     def mark_synced(self, client_id: str, keycloak_id: str) -> None:
         self._frappe.db.set_value(APPLICATION_DOCTYPE, self._name(client_id), "keycloak_id", keycloak_id)
 
@@ -464,6 +613,8 @@ def _post_endpoint(fn):
 def sync(**body):
     """Frappe endpoint: idpass_cloud.client_sync.sync"""
     body.pop("cmd", None)
+    # The lists below must be read after the lock, not from the snapshot of the sign-in check.
+    _require_frappe(None).db.commit()
     try:
         return sync_application(
             body,

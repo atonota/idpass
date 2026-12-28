@@ -22,7 +22,7 @@ import secrets
 import unicodedata
 from collections.abc import Mapping
 
-from .outage import error_type
+from .outage import error_type, temporary_failure
 
 try:  # Frappe is only present on a real site. The core logic runs without it.
     import frappe as _frappe
@@ -737,15 +737,22 @@ def application(**body):
 @_post_endpoint
 def set_environment(**body):
     """Frappe endpoint: idpass_cloud.applications.set_environment"""
+    from .client_sync import SyncError, save_with_client
+
     body.pop("cmd", None)
     f = _require_frappe(None)
     try:
-        return set_application_environment(
-            body,
-            session=FrappeSessionUser(),
-            access=FrappeOrganizationAccess(),
-            store=FrappeApplicationStore(),
+        return save_with_client(
+            body.get("client_id"),
+            lambda: set_application_environment(
+                body,
+                session=FrappeSessionUser(),
+                access=FrappeOrganizationAccess(),
+                store=FrappeApplicationStore(),
+            ),
         )
+    except SyncError:
+        temporary_failure(f, "Ayarlar kaydedilemedi. Biraz bekleyin ve yeniden deneyin.")
     except (NotSignedIn, PermissionDenied) as error:
         f.throw(str(error), f.PermissionError)
     except Conflict as error:

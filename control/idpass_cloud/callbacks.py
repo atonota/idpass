@@ -5,7 +5,8 @@ a pattern such as https://*.example/geri could authorize another site. The addre
 completely before anything is written. A rejected address therefore leaves the saved list as it was.
 
 Only a signed-in user with Frappe write permission on the application may add an address.
-The address goes only to the allow list of that one client.
+The address goes only to the allow list of that one client. The endpoint also gives it to the
+sign-in service. It saves the address only if that worked, so a listed address works at sign-in.
 
 Standalone use: add_redirect_uri() takes injected session, access and store.
 Production use: the add() endpoint wires the real Frappe objects.
@@ -17,7 +18,7 @@ import re
 from collections.abc import Mapping
 from urllib.parse import urlsplit, urlunsplit
 
-from .outage import error_type
+from .outage import error_type, temporary_failure
 
 try:  # Frappe is only present on a real site. The core logic runs without it.
     import frappe as _frappe
@@ -46,6 +47,10 @@ class InvalidRequest(CallbackError):
 
 
 class InvalidRedirect(CallbackError):
+    pass
+
+
+class AddressLimit(InvalidRedirect):
     pass
 
 
@@ -180,7 +185,7 @@ def add_redirect_uri(body: object, *, session, access, store) -> dict:
         return {"client_id": client_id, "redirect_uri": uri, "status": "exists"}
 
     if len(before) >= 50:
-        raise InvalidRedirect("Bir uygulamaya en fazla 50 dönüş adresi ekleyebilirsiniz.")
+        raise AddressLimit("Bir uygulamaya en fazla 50 dönüş adresi ekleyebilirsiniz.")
 
     try:
         store.add_redirect(client_id, uri)
@@ -299,19 +304,26 @@ def _post_endpoint(fn):
 @_post_endpoint
 def add(**body):
     """Frappe endpoint: idpass_cloud.callbacks.add"""
+    from .client_sync import SyncError, save_with_client
+
     body.pop("cmd", None)
     try:
-        return add_redirect_uri(
-            body,
-            session=FrappeSessionUser(),
-            access=FrappeApplicationAccess(),
-            store=FrappeRedirectStore(),
+        return save_with_client(
+            body.get("client_id"),
+            lambda: add_redirect_uri(
+                body,
+                session=FrappeSessionUser(),
+                access=FrappeApplicationAccess(),
+                store=FrappeRedirectStore(),
+            ),
         )
+    except SyncError:
+        temporary_failure(_require_frappe(None), "Dönüş adresi eklenemedi")
     except (NotSignedIn, PermissionDenied) as error:
         _require_frappe(None).throw(str(error), _frappe.PermissionError)
-    except ApplicationClosed as error:
+    except (ApplicationClosed, AddressLimit) as error:
         # Still a 417. The name tells a page that the address itself is not wrong.
-        kind = type("ApplicationClosed", (_frappe.ValidationError,), {})
+        kind = type(type(error).__name__, (_frappe.ValidationError,), {})
         _require_frappe(None).throw(str(error), kind)
     except CallbackError as error:
         _require_frappe(None).throw(str(error), error_type(_frappe, error))

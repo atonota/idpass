@@ -140,6 +140,8 @@
   var form = document.getElementById("ia-settings");
   if (!form) return;
   var errorBox = document.getElementById("ias-form-error");
+  // The server may have saved the settings. Saving the same settings twice does no harm.
+  var UNKNOWN = "Sunucudan yanıt alamadık. Ayarların kaydedilip kaydedilmediğini bilmiyoruz. “Ayarları kaydet” düğmesine yeniden basın.";
 
   function serverMessage(data) {
     try {
@@ -169,11 +171,11 @@
           window.location.reload();
           return;
         }
-        errorBox.textContent = serverMessage(data) || "Ayarlar kaydedilemedi.";
+        errorBox.textContent = serverMessage(data) || UNKNOWN;
         button.disabled = false;
       });
     }).catch(function () {
-      errorBox.textContent = "Ayarlar kaydedilemedi.";
+      errorBox.textContent = UNKNOWN;
       button.disabled = false;
     });
   });
