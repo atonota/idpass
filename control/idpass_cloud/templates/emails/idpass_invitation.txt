@@ -1,12 +1,29 @@
+English text is below.
+
 {{ title }}
 
 {{ organization_name or "Bir kurum" }} sizi {% if application_name %}{{ application_name }} uygulaması{% else %}bir uygulama{% endif %} için davet etti.
 
 Daveti kabul ederseniz bu uygulamaya dönüş adresi ekleyebilirsiniz. Dönüş adresi, kişinin giriş yapınca döndüğü adrestir.
 
-1. Bu adresi açın: {{ address }}
+1. Bu adresi açın: {{ address }}?_lang=tr
 2. idpass hesabınız varsa şu e-posta adresiyle giriş yapın: {{ email }}
 3. idpass hesabınız yoksa aynı e-posta adresiyle yeni hesap açın. Size bir e-posta daha gelir. O e-postadaki düğmeye basın.
 4. Açılan sayfada “Daveti kabul et” düğmesine basın.
 
 Bu kurumu tanımıyorsanız bu e-postayı silin. Siz kabul etmeden size yetki verilmez.
+
+----------------------------------------
+
+You are invited to an app
+
+{{ organization_name or "An organization" }} invited you to {% if application_name %}the app {{ application_name }}{% else %}an app{% endif %}.
+
+If you accept the invitation, you can add a return address to this app. A return address is the address where a person lands after signing in.
+
+1. Open this address: {{ address }}?_lang=en
+2. If you have an idpass account, sign in with this email address: {{ email }}
+3. If you do not have an idpass account, create one with the same email address. You will get one more email. Press the button in that email.
+4. On the page that opens, press the “Accept the invitation” button.
+
+If you do not know this organization, delete this email. You get no rights until you accept.

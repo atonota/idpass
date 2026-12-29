@@ -1475,6 +1475,14 @@ Hesabı olmayan kişi 403 yanıtı alır. Yanıtta `idpass_error: "account_missi
 
 Kurum sahibi bir geliştiriciyi tek bir uygulamaya davet eder. idpass geliştiriciye bir e-posta gönderir. E-posta, sitenin `/invitations` adresini taşır. Eski `/idpass-invitations` adresi yeni adrese yönlenir.
 
+Sayfa ve e-posta Türkçe ve İngilizcedir. Sayfanın metinleri `control/idpass_cloud/invitation_texts.py` dosyasındadır. E-posta iki dili birlikte taşır. Sayfa dili şu sırayla seçer:
+
+1. Adresteki `_lang` alanı. Yalnız `tr` ve `en` geçerlidir.
+2. Kişinin kayıtlı dil ayarı.
+3. Tarayıcının ilk dil tercihi.
+
+Kayıtlı ya da tercih edilen dil Türkçe değilse sayfa İngilizce açılır. Hiçbiri bilinmiyorsa sayfa Türkçe açılır.
+
 1. Geliştirici e-postadaki düğmeye basar ve davet edilen e-posta adresiyle giriş yapar. Hesabı yoksa aynı adresle hesap açar.
 2. Geliştirici kendi davetlerini görür ve istediği daveti kabul eder.
 3. Kabulden sonra aynı sayfada uygulamanın dönüş adreslerini görür ve yeni adres ekler.

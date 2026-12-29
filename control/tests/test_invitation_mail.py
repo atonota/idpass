@@ -19,7 +19,7 @@ import jinja2
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from control.idpass_cloud import applications, invitation_mail, organizations, team
+from control.idpass_cloud import applications, invitation_mail, invitation_texts, organizations, team
 from control.tests.test_id_p272 import (
     OWNER_ADA,
     OWNER_BORA,
@@ -92,6 +92,42 @@ class InvitationMailTest(unittest.TestCase):
                     self.assertIn(part, text)
                 for secret in (self.client_id, OWNER_ADA):
                     self.assertNotIn(secret, text)
+
+    def test_the_mail_speaks_turkish_first_and_then_english(self):
+        self.invite()
+        (message,) = self.mails
+        self.assertEqual(message["subject"], "Uygulama daveti (App invitation)")
+        html, text = render(message, "html"), render(message, "txt")
+        for body in (html, text):
+            order = [
+                body.index(part)
+                for part in (
+                    "English text is below.",
+                    "Bir uygulama için davet edildiniz",
+                    PAGE + "?_lang=tr",
+                    "size yetki verilmez",
+                    "You are invited to an app",
+                    PAGE + "?_lang=en",
+                    "You get no rights until you accept",
+                )
+            ]
+            self.assertEqual(order, sorted(order))
+        self.assertRegex(html, r'<p lang="en"[^>]*>English text is below\.</p>')
+        english = html[html.index('<div lang="en"'):html.index("</div>")]
+        self.assertIn(">Open the invitation</a>", english)
+        self.assertNotRegex(english.replace("Ada Yazılım", ""), r"[çğıöşüÇĞİÖŞÜ]")
+        # The address to copy stands there once, with an explanation in each language.
+        self.assertEqual(html.count(f">{PAGE}</a>"), 1)
+        self.assertIn("If the button does not work", html)
+        self.assertIn("Düğme çalışmazsa", html)
+        self.assertIn("idpass sent this email.", html)
+
+    def test_the_mail_names_the_buttons_of_the_page(self):
+        self.invite()
+        for lang in ("tr", "en"):
+            button = "“" + invitation_texts.TEXTS[lang]["accept_button"] + "”"
+            for kind in ("html", "txt"):
+                self.assertIn(button, render(self.mails[0], kind))
 
     def test_names_are_only_text_in_the_mail(self):
         client_id = self.application(name='<a href="/sahte">Portal</a>')
@@ -249,6 +285,7 @@ class InvitationMailTest(unittest.TestCase):
                     self.assertNotIn("sahte", text.lower())
                     self.assertIn("Ada Yazılım", text)
                     self.assertIn("sizi bir uygulama için davet etti", text)
+                    self.assertIn("invited you to an app.", text)
                 self.mails.clear()
         for name in ("Ada A.Ş. Portal", "Portal 2.0", "Dr. Ada"):
             with self.subTest(name=name):
@@ -266,6 +303,15 @@ class InvitationMailTest(unittest.TestCase):
                 self.invite(client_id=self.application(name=name))
                 self.assertIn(shown, render(self.mails[-1], "txt"))
                 self.mails.clear()
+
+    def test_an_organization_name_with_a_web_address_is_left_out_in_both_languages(self):
+        self.site.tables["Idpass Organization"][0]["organization_name"] = "www.sahte.example"
+        self.invite()
+        for kind in ("html", "txt"):
+            text = render(self.mails[-1], kind)
+            self.assertNotIn("sahte", text)
+            self.assertIn("Bir kurum sizi", text)
+            self.assertIn("An organization invited you", text)
 
     def test_one_person_does_not_get_mail_without_end(self):
         for number in range(invitation_mail.DAILY_LIMIT_PER_PERSON):

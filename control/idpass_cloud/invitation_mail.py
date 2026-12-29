@@ -26,7 +26,9 @@ TEMPLATE = "idpass_invitation"
 FRAME = "templates/emails/idpass_frame.html"
 FRAME_WITHOUT_LOGO = "templates/emails/idpass_frame_without_logo.html"
 LOGO = pathlib.Path(__file__).parent / "templates/emails/idpass-logo.png"
-SUBJECT = "Bir uygulama için davet edildiniz"
+# The language of the person is not known yet, so the message carries both.
+SUBJECT = "Uygulama daveti (App invitation)"
+TITLE = "Bir uygulama için davet edildiniz"
 # A repeated invitation sends again, but not on every click.
 REPEAT_AFTER = datetime.timedelta(minutes=10)
 DAILY_LIMIT = 50
@@ -147,7 +149,7 @@ class FrappeInvitationMail:
                 subject=SUBJECT,
                 template=TEMPLATE,
                 args={
-                    "title": SUBJECT,
+                    "title": TITLE,
                     "application_name": _safe_name(app["application_name"]),
                     "organization_name": _safe_name(
                         f.db.get_value(team.ORGANIZATION_DOCTYPE, organization, "organization_name")

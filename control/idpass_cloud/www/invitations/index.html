@@ -60,6 +60,7 @@
   .idpass-invitations button { --iiv-focus: var(--iiv-accent-text); font: inherit; min-height: var(--iiv-touch); max-width: 100%; padding: var(--iiv-gap-small) var(--iiv-gap); border: 0; border-radius: var(--iiv-radius); background: var(--iiv-accent); color: var(--iiv-accent-text); justify-self: start; cursor: pointer; }
   .idpass-invitations button:disabled { opacity: 0.6; cursor: default; }
   .idpass-invitations a { color: var(--iiv-accent); display: inline-flex; align-items: center; justify-self: start; min-height: var(--iiv-touch); text-decoration: underline; }
+  .idpass-invitations .iiv-language { justify-self: end; justify-content: center; min-width: var(--iiv-touch); }
   .idpass-invitations .iiv-error { color: var(--iiv-error); }
   .idpass-invitations .iiv-notice { font-weight: 600; }
   /* An empty live region stays in the accessibility tree and takes no room. */
@@ -76,17 +77,22 @@
 {% endblock %}
 
 {% block page_content %}
-<main class="idpass-invitations" data-focus-mode="off">
+<main class="idpass-invitations" lang="{{ lang }}" data-focus-mode="off">
   <div class="iiv-stack iiv-page">
     <header class="iiv-stack">
+      {% if lang == "en" %}
+      <a class="iiv-language" href="/invitations?_lang=tr" lang="tr" hreflang="tr">Türkçe</a>
+      {% else %}
+      <a class="iiv-language" href="/invitations?_lang=en" lang="en" hreflang="en">English</a>
+      {% endif %}
       <h1 id="iiv-title">{{ title | e }}</h1>
       <div>
-        <div class="iiv-muted">Giriş yaptığınız hesap</div>
+        <div class="iiv-muted">{{ texts.account }}</div>
         <div>{{ account | e }}</div>
       </div>
       {% if waiting or accepted %}
       <noscript>
-        <p class="iiv-error">Tarayıcınızda JavaScript kapalı. Bu yüzden bu sayfadaki düğmeler çalışmaz. JavaScript ayarını açın. Sonra sayfayı yenileyin.</p>
+        <p class="iiv-error">{{ texts.no_script }}</p>
       </noscript>
       {% endif %}
     </header>
@@ -94,49 +100,49 @@
     {% if read_error %}
     <div class="iiv-group">
       <p class="iiv-error" role="alert">{{ read_error | e }}.</p>
-      <p>Davetinizin olup olmadığını şu an bilmiyoruz. Biraz bekleyin ve yeniden deneyin.</p>
-      <a href="/invitations">Yeniden dene</a>
+      <p>{{ texts.read_error_help }}</p>
+      <a href="/invitations?_lang={{ lang }}">{{ texts.retry }}</a>
     </div>
     {% elif not waiting and not accepted %}
     <section class="iiv-stack" aria-labelledby="iiv-none">
-      <h2 id="iiv-none">Bu hesap için davet yok</h2>
-      <p>Kurum sahibi sizi başka bir e-posta adresiyle davet etmiş olabilir. Hangi adresi yazdığını kurum sahibine sorun.</p>
-      <p>Adres farklıysa bu hesaptan çıkın. Sonra davet edilen adresle giriş yapın. Bu sayfayı yeniden açın.</p>
+      <h2 id="iiv-none">{{ texts.none_title }}</h2>
+      <p>{{ texts.none_other_address }}</p>
+      <p>{{ texts.switch_account }}</p>
     </section>
     {% endif %}
 
     {% if waiting %}
     <section class="iiv-stack" aria-labelledby="iiv-waiting">
-      <h2 id="iiv-waiting">Bekleyen davetler</h2>
+      <h2 id="iiv-waiting">{{ texts.waiting_title }}</h2>
       <div class="iiv-group">
-        <p>Daveti kabul ederseniz şunlar geçerli olur:</p>
+        <p>{{ texts.rights_intro }}</p>
         <ul class="iiv-rights">
-          <li>Uygulamaya dönüş adresi ekleyebilirsiniz. Dönüş adresi, kişinin giriş yapınca döndüğü adrestir.</li>
-          <li>Uygulamanın bağlantı ayarlarını görebilirsiniz.</li>
-          <li>Bu yetki yalnız davet edildiğiniz uygulamada geçerlidir.</li>
-          <li>Aboneliğe ve ödemelere dokunamazsınız.</li>
+          <li>{{ texts.right_add }}</li>
+          <li>{{ texts.right_see }}</li>
+          <li>{{ texts.right_scope }}</li>
+          <li>{{ texts.right_billing }}</li>
         </ul>
-        <p>Daveti istemiyorsanız hiçbir şey yapmanız gerekmez. Kabul ettiğiniz daveti bu sayfadan geri alamazsınız.</p>
+        <p>{{ texts.no_duty }}</p>
       </div>
       {% for item in waiting %}
       {% set id = "iiv-wait-" ~ loop.index %}
       <section class="iiv-stack iiv-panel" aria-labelledby="{{ id }}-name">
         <h3 id="{{ id }}-name">{{ item.application_name | e }}</h3>
         <div id="{{ id }}-about">
-          <p><strong>{{ item.organization_name | e }}</strong> sizi bu uygulama için davet etti.</p>
+          <p><strong>{{ item.organization_name | e }}</strong> {{ texts.invited_you }}</p>
           {% if item.environment == "live" %}
-          <p>Uygulama canlı ortamda. Bu ortamı gerçek kullanıcılar kullanır.</p>
+          <p>{{ texts.live_about }}</p>
           {% else %}
-          <p>Uygulama deneme ortamında. Bu ortam yalnız deneme içindir.</p>
+          <p>{{ texts.test_about }}</p>
           {% endif %}
         </div>
         {% if item.disabled %}
-        <p>Bu uygulama kapalı. Daveti şu an kabul edemezsiniz.</p>
+        <p>{{ texts.closed_accept }}</p>
         {% else %}
         {# The buttons start disabled. The script turns them on, because a plain post has no CSRF header. #}
         <form class="iiv-group" method="post" action="{{ accept_url | e }}" data-csrf="{{ csrf_token | e }}" data-kind="accept" autocomplete="off">
           <input type="hidden" name="client_id" value="{{ item.client_id | e }}">
-          <button type="submit" id="{{ id }}-button" aria-labelledby="{{ id }}-button {{ id }}-name" aria-describedby="{{ id }}-about {{ id }}-error" disabled>Daveti kabul et</button>
+          <button type="submit" id="{{ id }}-button" aria-labelledby="{{ id }}-button {{ id }}-name" aria-describedby="{{ id }}-about {{ id }}-error" disabled>{{ texts.accept_button }}</button>
           <p class="iiv-live" role="status"></p>
           <p class="iiv-error" id="{{ id }}-error" role="alert"></p>
         </form>
@@ -148,18 +154,18 @@
 
     {% if accepted and not waiting %}
     <section class="iiv-group" aria-labelledby="iiv-no-waiting">
-      <h2 id="iiv-no-waiting">Bekleyen davetiniz yok</h2>
-      <p>Yeni bir davet bekliyorsanız kurum sahibi başka bir e-posta adresi yazmış olabilir. Hangi adresi yazdığını kurum sahibine sorun.</p>
-      <p>Adres farklıysa bu hesaptan çıkın. Sonra davet edilen adresle giriş yapın. Bu sayfayı yeniden açın.</p>
+      <h2 id="iiv-no-waiting">{{ texts.no_waiting_title }}</h2>
+      <p>{{ texts.no_waiting_help }}</p>
+      <p>{{ texts.switch_account }}</p>
     </section>
     {% endif %}
 
     {% if accepted %}
     <section class="iiv-stack iiv-apps" aria-labelledby="iiv-accepted">
       <div class="iiv-group">
-        <h2 id="iiv-accepted">Kabul ettiğiniz davetler</h2>
+        <h2 id="iiv-accepted">{{ texts.accepted_title }}</h2>
         {% if not waiting %}
-        <p>Bu uygulamalara dönüş adresi ekleyebilirsiniz. Dönüş adresi, kişinin giriş yapınca döndüğü adrestir.</p>
+        <p>{{ texts.accepted_help }}</p>
         {% endif %}
       </div>
       {% for item in accepted %}
@@ -167,15 +173,15 @@
       <section class="iiv-stack" aria-labelledby="{{ id }}-name" data-client-id="{{ item.client_id | e }}">
         <h3 id="{{ id }}-name">{{ item.application_name | e }}</h3>
         {% if item.disabled %}
-        <p>Bu uygulama kapalı. Uygulama kapalıyken dönüş adresi ekleyemezsiniz.</p>
+        <p>{{ texts.closed_address }}</p>
         {% endif %}
         <dl class="iiv-group">
-          <div><dt>Kurum</dt><dd>{{ item.organization_name | e }}</dd></div>
-          <div><dt>Ortam</dt><dd>{% if item.environment == "live" %}Canlı{% else %}Deneme{% endif %}</dd></div>
-          <div><dt>Uygulama numarası</dt><dd class="iiv-code">{{ item.client_id | e }}</dd></div>
+          <div><dt>{{ texts.organization }}</dt><dd>{{ item.organization_name | e }}</dd></div>
+          <div><dt>{{ texts.environment }}</dt><dd>{% if item.environment == "live" %}{{ texts.live }}{% else %}{{ texts.test }}{% endif %}</dd></div>
+          <div><dt>{{ texts.app_number }}</dt><dd class="iiv-code">{{ item.client_id | e }}</dd></div>
         </dl>
         <div class="iiv-group">
-          <h4>Kayıtlı dönüş adresleri</h4>
+          <h4>{{ texts.saved_addresses }}</h4>
           {% if item.redirect_uris %}
           <ul class="iiv-addresses iiv-group">
             {% for uri in item.redirect_uris %}
@@ -183,22 +189,22 @@
             {% endfor %}
           </ul>
           {% else %}
-          <p>Bu uygulamada henüz dönüş adresi yok.</p>
+          <p>{{ texts.no_addresses }}</p>
           {% endif %}
         </div>
         {% if not item.disabled %}
         <form class="iiv-stack iiv-panel" method="post" action="{{ address_url | e }}" data-csrf="{{ csrf_token | e }}" data-kind="address" autocomplete="off">
           <input type="hidden" name="client_id" value="{{ item.client_id | e }}">
           <div class="iiv-group">
-            <label id="{{ id }}-label" for="{{ id }}-address">Yeni dönüş adresi</label>
+            <label id="{{ id }}-label" for="{{ id }}-address">{{ texts.new_address }}</label>
             {# No maxlength: the browser would cut a long pasted address without a word. #}
             <input id="{{ id }}-address" type="url" name="redirect_uri" required autocomplete="off" autocapitalize="none" spellcheck="false" inputmode="url" aria-labelledby="{{ id }}-label {{ id }}-name" aria-describedby="{{ id }}-hint {{ id }}-warning {{ id }}-error">
             <p class="iiv-error" id="{{ id }}-error" role="alert"></p>
-            <p class="iiv-muted" id="{{ id }}-hint">Adresin tamamını yazın. Adres şuna benzer: https://site.example/giris</p>
+            <p class="iiv-muted" id="{{ id }}-hint">{{ texts.address_hint }}</p>
           </div>
-          <p id="{{ id }}-warning">Eklediğiniz adresi bu sayfadan silemezsiniz. Göndermeden önce adresi denetleyin.</p>
+          <p id="{{ id }}-warning">{{ texts.address_warning }}</p>
           <div class="iiv-group">
-            <button type="submit" id="{{ id }}-button" aria-labelledby="{{ id }}-button {{ id }}-name" disabled>Adresi ekle</button>
+            <button type="submit" id="{{ id }}-button" aria-labelledby="{{ id }}-button {{ id }}-name" disabled>{{ texts.address_button }}</button>
             <p class="iiv-live" role="status"></p>
           </div>
         </form>
@@ -224,29 +230,11 @@
 
   var MARK = "idpass-invitations-done";
   var DRAFTS = "idpass-invitations-drafts";
-  var RETRY = "Biraz bekleyin ve yeniden deneyin. Sorun sürerse kurum sahibine haber verin.";
-  // A fixed text, because the framework's own message may be English and may hold HTML.
-  var REFUSED = "İşlem yapılamadı. Oturumunuz kapanmış ya da yetkiniz değişmiş olabilir. Sayfayı yenileyin.";
+  // JSON made on the server, safe inside a script element.
+  var T = {{ script_texts }};
   var MAX_ADDRESS = 2048;
   // The server refused the request, but the typed address itself is right.
   var NOT_THE_VALUE = ["ApplicationClosed", "AddressLimit"];
-  var TEXT = {
-    accept: {
-      sending: "Davet kabul ediliyor.",
-      failed: "Davet kabul edilemedi. Sayfayı yenileyin ve yeniden deneyin.",
-      unknown: "Sunucudan yanıt alamadık. Davetin kabul edilip edilmediğini bilmiyoruz. Sayfayı yenileyin. Davet hâlâ bekliyorsa yeniden kabul edin."
-    },
-    address: {
-      sending: "Adres ekleniyor.",
-      failed: "Dönüş adresi eklenemedi. Sayfayı yenileyin ve yeniden deneyin.",
-      unknown: "Sunucudan yanıt alamadık. Adresin eklenip eklenmediğini bilmiyoruz. Sayfayı yenileyin. Adres listede yoksa “Adresi ekle” düğmesine yeniden basın."
-    }
-  };
-  var DONE = {
-    accepted: "Daveti kabul ettiniz.",
-    added: "Yeni dönüş adresi eklendi. Bu adres artık girişte çalışır.",
-    exists: "Bu adres zaten kayıtlı. Bu adres girişte çalışır."
-  };
 
   var notice = null;
   // An old "it works" text next to a new error would mislead.
@@ -264,7 +252,7 @@
     } catch (ignored) {}
     if (!mark) return;
     var parts = mark.split(":");
-    if (!Object.prototype.hasOwnProperty.call(DONE, parts[0])) return;
+    if (!Object.prototype.hasOwnProperty.call(T.done, parts[0])) return;
     var heading = document.getElementById("iiv-title");
     root.querySelectorAll("[data-client-id]").forEach(function (section) {
       if (section.dataset.clientId === parts[1]) heading = section.querySelector("h3");
@@ -272,7 +260,7 @@
     notice = document.createElement("p");
     notice.className = "iiv-notice iiv-panel";
     notice.tabIndex = -1;
-    notice.textContent = DONE[parts[0]];
+    notice.textContent = T.done[parts[0]];
     heading.insertAdjacentElement("afterend", notice);
     notice.focus();
     if ("scrollRestoration" in history) {
@@ -287,6 +275,12 @@
       if (list.length) return JSON.parse(list[0]).message || "";
     } catch (ignored) {}
     return "";
+  }
+
+  // The server answers in Turkish. The English page never shows a message that it cannot translate.
+  function translated(message) {
+    if (!T.server) return message;
+    return Object.prototype.hasOwnProperty.call(T.server, message) ? T.server[message] : "";
   }
 
   function sentence(text) { return /[.!?]$/.test(text) ? text : text + "."; }
@@ -318,6 +312,8 @@
     } catch (ignored) {}
   }
 
+  root.querySelector(".iiv-language").addEventListener("click", function () { keepDrafts(null); });
+
   function reloadWith(result, clientId, sentField) {
     keepDrafts(sentField);
     try {
@@ -343,7 +339,7 @@
     var button = form.querySelector("button[type=submit]");
     var errorBox = form.querySelector(".iiv-error");
     var status = form.querySelector(".iiv-live");
-    // The page shows its own Turkish message next to the field, not the browser bubble.
+    // The page shows its own message next to the field, not the browser bubble.
     form.noValidate = true;
 
     function fail(message, fieldIsWrong, focusTarget) {
@@ -367,11 +363,11 @@
       if (field) {
         field.removeAttribute("aria-invalid");
         var address = field.value.trim();
-        if (!address) return fail("Dönüş adresini yazın.", true, field);
-        if (address.length > MAX_ADDRESS) return fail("Adres çok uzun. Adres en çok 2048 karakter olabilir.", true, field);
+        if (!address) return fail(T.empty, true, field);
+        if (address.length > MAX_ADDRESS) return fail(T.too_long, true, field);
       }
       var body = new URLSearchParams(new FormData(form));
-      status.textContent = TEXT[kind].sending;
+      status.textContent = T[kind].sending;
       setBusy(true);
       fetch(form.action, {
         method: "POST",
@@ -387,21 +383,23 @@
             reloadWith(kind === "accept" ? "accepted" : stored === "exists" ? "exists" : "added", body.get("client_id"), field);
             return;
           }
-          if ([400, 401, 403].indexOf(response.status) >= 0) return fail(REFUSED, false, before);
-          var message = data ? serverMessage(data) : "";
-          if (message && response.status === 503) return fail(sentence(message) + " " + RETRY, false, before);
-          if (response.ok || (!message && response.status >= 500)) {
+          // A fixed text, because the framework's own message may be in another language and may hold HTML.
+          if ([400, 401, 403].indexOf(response.status) >= 0) return fail(T.refused, false, before);
+          var sent = data ? serverMessage(data) : "";
+          var message = translated(sent);
+          if (message && response.status === 503) return fail(sentence(message) + " " + T.retry, false, before);
+          if (response.ok || (!sent && response.status >= 500)) {
             // A gateway page or a broken answer does not tell whether the work was done.
-            fail(TEXT[kind].unknown, false, before);
+            fail(T[kind].unknown, false, before);
             return;
           }
           // Frappe answers 417 for a refused value. Without a reason the address is not marked as wrong.
           var fieldIsWrong = Boolean(field && message) && response.status === 417 && NOT_THE_VALUE.indexOf(data.exc_type) < 0;
-          fail(sentence(message || TEXT[kind].failed), fieldIsWrong, fieldIsWrong ? field : before);
+          fail(sentence(message || T[kind].failed), fieldIsWrong, fieldIsWrong ? field : before);
         });
       }).catch(function () {
         // The request may have reached the server. It is never sent again by itself.
-        fail(TEXT[kind].unknown, false, before);
+        fail(T[kind].unknown, false, before);
       });
     });
   });
