@@ -39,6 +39,8 @@ jobs:
             !${{ runner.temp }}/trial-m2/repository/dev/idpass
             !**/*.lastUpdated
           key: maven-${{ runner.os }}-${{ runner.arch }}-v1-${{ hashFiles('tests/id-193.test.mjs', 'tests/id-199.test.mjs', 'tests/id-p319.test.mjs') }}
+      # Code files have at most 999 lines. Files in scripts/line-limit-baseline.json may only shrink.
+      - run: node scripts/line-limit.mjs
       - run: node --test tests/*.test.mjs
         env:
           IDPASS_P319_M2_VOLUME: ${{ runner.temp }}/trial-m2
