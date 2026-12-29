@@ -10,6 +10,12 @@ Bağlantı yalnız `frappe.boot.lang` değerini okur. Dönüş adresini uygulama
 Dil desteklenmiyorsa istemci Türkçe kullanır. Sunucu oturumu ayrıca doğrular.
 Frappe kullanmayan uygulamalar doğrudan `Idpass` sınıfıyla çalışabilir.
 
+### Sitenin saat dilimi
+
+`idpass_cloud` kurulurken ve güncellenirken sitenin saat dilimine bakar. Alan boşsa `Europe/Istanbul` yazar. Dolu alanı değiştirmez. Alan boş kalırsa Frappe, Hindistan saatini kullanır. Bu durumda kayıtlar 2,5 saat ileri görünür. Başka bir saat dilimi için “System Settings” sayfasındaki “Time Zone” alanını değiştirin.
+
+Var olan bir sitede alan boşsa güncelleme saati geri alır. Eski kayıtların saati değişmez. Daha önce çalışmış zamanlanmış işler en çok 2,5 saat bekler, sonra kendiliğinden sürer.
+
 ## Kullanım
 
 Uygulamanızda keycloak-js 26 ile her istemci için ayrı bir Keycloak nesnesi oluşturun. Dönüş adresini uygulama ayarından okuyun. Kullanıcı girdisinden almayın.

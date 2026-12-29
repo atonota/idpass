@@ -19,3 +19,7 @@ website_redirects = [{"source": "/idpass-invitations", "target": "/invitations"}
 
 # A customer's panel server sends the person's own access token on a short list of endpoints.
 auth_hooks = ["idpass_cloud.panel_access.validate"]
+
+# Frappe falls back to its own time zone when the site has none. Both steps fill only an empty value.
+after_install = "idpass_cloud.site_setup.ensure_time_zone"
+after_migrate = "idpass_cloud.site_setup.ensure_time_zone"

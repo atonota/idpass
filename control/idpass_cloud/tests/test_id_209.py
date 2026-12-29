@@ -15,7 +15,7 @@ def test_one_module_and_one_protected_app():
     assert entry["name"] == hooks.app_name == "idpass_cloud"
     assert entry["route"] == "/desk/installed-applications"
     assert entry["has_permission"] == "idpass_cloud.can_manage"
-    assert not hasattr(hooks, "after_install")
+    assert hooks.after_install == "idpass_cloud.site_setup.ensure_time_zone"
 
 
 def test_app_requires_an_authenticated_manager_with_desk_permission():
