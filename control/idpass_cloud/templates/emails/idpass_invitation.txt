@@ -1,0 +1,12 @@
+{{ title }}
+
+{{ organization_name }} sizi {{ application_name }} uygulaması için davet etti.
+
+Daveti kabul ederseniz bu uygulamanın giriş bağlantısını ayarlayabilirsiniz.
+
+1. Bu adresi açın: {{ address }}
+2. Şu e-posta adresiyle giriş yapın: {{ email }}
+3. Hesabınız yoksa aynı e-posta adresiyle yeni hesap açın.
+4. Daveti okuyun ve kabul edin.
+
+Bu kurumu tanımıyorsanız bu e-postayı silin. Siz kabul etmeden size yetki verilmez.

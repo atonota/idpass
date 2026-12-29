@@ -1,0 +1,184 @@
+"""The invited person gets one e-mail with the address of the page /invitations.
+
+Frappe is not installed here. The isolated in-memory site from test_id_p272 plays Frappe and keeps
+its outgoing mail in a table, so nothing is sent. All data is made up (.example).
+"""
+
+from __future__ import annotations
+
+import datetime
+import pathlib
+import sys
+import unittest
+
+import jinja2
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+from control.idpass_cloud import applications, invitation_mail, organizations, team
+from control.tests.test_id_p272 import (
+    OWNER_ADA,
+    OWNER_BORA,
+    SYSTEM_ADMIN,
+    IsolatedFrappeSite,
+    patched_frappe,
+)
+
+TEMPLATES = ROOT / "control" / "idpass_cloud" / "templates" / "emails"
+DEV = "gelistirici@ada.example"
+PAGE = "https://hesap.example/invitations"
+DEVELOPER = "Idpass Application Developer"
+
+
+def render(message, kind):
+    # Frappe does not autoescape e-mail templates. The template must escape.
+    env = jinja2.Environment(
+        loader=jinja2.FileSystemLoader(str(TEMPLATES)), autoescape=False, undefined=jinja2.StrictUndefined
+    )
+    text = env.get_template(f"{message['template']}.{kind}").render(**message["args"])
+    if kind == "txt":
+        return text
+    # Frappe puts the finished text into the frame as a value.
+    frame = env.get_template(pathlib.Path(message["wrapper"]).name)
+    return frame.render(title=message["subject"], content=text)
+
+
+class InvitationMailTest(unittest.TestCase):
+    def setUp(self):
+        self.site = IsolatedFrappeSite()
+        for index, user in enumerate((OWNER_ADA, OWNER_BORA, DEV)):
+            self.site.add_user(user, subject=f"kc-sub-posta-{index}")
+        self.site.add_user(SYSTEM_ADMIN, subject="kc-sub-posta-sys", roles=("System Manager",))
+        patched = patched_frappe(self.site)
+        patched.__enter__()
+        self.addCleanup(patched.__exit__, None, None, None)
+        self.client_id = self.application()
+
+    def application(self, name="Portal", company="Ada Yazılım"):
+        self.site.sign_in(OWNER_ADA)
+        rows = self.site.tables["Idpass Organization"]
+        organization = (
+            rows[0]["name"] if rows else organizations.create_organization(organization_name=company)["name"]
+        )
+        return applications.register(organization=organization, application_name=name)["client_id"]
+
+    def invite(self, email=DEV, client_id=None, owner=OWNER_ADA):
+        self.site.sign_in(owner)
+        return team.invite(client_id=client_id or self.client_id, email=email)
+
+    def later(self, **time):
+        self.site.now += datetime.timedelta(**time)
+
+    @property
+    def mails(self):
+        return self.site.tables["Email Queue"]
+
+    def test_the_invited_person_gets_the_page_address(self):
+        self.assertEqual(self.invite("  Gelistirici@ADA.example ")["status"], "Invited")
+        (message,) = self.mails
+        self.assertEqual(message["recipients"], [DEV])
+        self.assertEqual(message["reference_doctype"], DEVELOPER)
+        self.assertEqual(message["reference_name"], self.site.tables[DEVELOPER][0]["name"])
+        # Another person's names must not decide what stands in the subject line.
+        self.assertNotIn("Portal", message["subject"])
+        for kind in ("html", "txt"):
+            with self.subTest(kind=kind):
+                text = render(message, kind)
+                for part in (PAGE, "Portal", "Ada Yazılım", DEV):
+                    self.assertIn(part, text)
+                for secret in (self.client_id, OWNER_ADA):
+                    self.assertNotIn(secret, text)
+
+    def test_names_are_only_text_in_the_mail(self):
+        client_id = self.application(name='<a href="https://sahte.example">Portal</a>')
+        self.invite(client_id=client_id)
+        html = render(self.mails[0], "html")
+        self.assertNotIn('<a href="https://sahte.example">', html)
+        self.assertIn("&lt;a href=", html)
+
+    def test_a_name_never_runs_as_a_template(self):
+        client_id = self.application(name="{{ 7 * 191 }}")
+        self.invite(client_id=client_id)
+        # With raw_html, Frappe runs the finished message as a template a second time.
+        self.assertFalse(self.mails[0].get("raw_html"))
+        for kind in ("html", "txt"):
+            self.assertIn("{{ 7 * 191 }}", render(self.mails[0], kind))
+
+    def test_nobody_but_the_owner_can_make_the_service_send(self):
+        for user in (OWNER_BORA, DEV, SYSTEM_ADMIN, "Guest"):
+            with self.subTest(user=user), self.assertRaises(self.site.PermissionError):
+                self.invite("baskasi@ada.example", owner=user)
+        with self.assertRaises(self.site.PermissionError):
+            self.invite(client_id="idpass-" + "f" * 32)
+        self.assertEqual(self.mails, [])
+
+    def test_a_repeated_invitation_sends_again_only_after_a_while(self):
+        self.invite()
+        self.later(minutes=9)
+        self.assertEqual(self.invite()["status"], "Invited")
+        self.assertEqual(len(self.mails), 1)
+        self.later(minutes=2)
+        self.invite()
+        self.assertEqual(len(self.mails), 2)
+        self.assertEqual(len(self.site.tables[DEVELOPER]), 1)
+
+    def test_a_mail_that_could_not_leave_is_replaced_at_once(self):
+        self.invite()
+        self.mails[0]["status"] = "Error"
+        self.invite()
+        self.assertEqual(len(self.mails), 2)
+
+    def test_an_accepted_invitation_sends_nothing_more(self):
+        self.invite()
+        self.site.sign_in(DEV)
+        team.accept(client_id=self.client_id)
+        self.later(days=1)
+        self.assertEqual(self.invite()["status"], "Accepted")
+        self.assertEqual(len(self.mails), 1)
+
+    def test_a_closed_application_invites_nobody(self):
+        self.site.tables["Idpass Application"][0]["disabled"] = 1
+        with self.assertRaisesRegex(self.site.ValidationError, "kapalı"):
+            self.invite()
+        self.assertEqual((self.mails, self.site.tables[DEVELOPER]), ([], []))
+
+    def test_without_a_mail_the_request_fails(self):
+        def no_account(**_message):
+            raise self.site.OutgoingEmailError("no account")
+
+        def refuse(**_message):
+            return []  # Frappe: the person refuses every mail of this site.
+
+        for sendmail in (no_account, refuse):
+            with self.subTest(sendmail=sendmail.__name__):
+                self.site.sendmail = sendmail
+                with self.assertRaisesRegex(self.site.ValidationError, "e-postası gönderilemedi") as caught:
+                    self.invite()
+                # Frappe undoes the saved invitation when a request ends with an error.
+                self.assertEqual(caught.exception.http_status_code, 503)
+
+    def test_the_address_never_comes_from_the_request(self):
+        for host in (None, "http://hesap.example"):
+            with self.subTest(host=host):
+                self.site.conf.pop("host_name", None)
+                if host:
+                    self.site.conf["host_name"] = host
+                with self.assertLogs("idpass_cloud", "WARNING") as logs:
+                    with self.assertRaises(self.site.ValidationError):
+                        self.invite()
+                self.assertIn("host_name", "".join(logs.output))
+                self.assertEqual(self.mails, [])
+
+    def test_one_owner_cannot_send_without_end(self):
+        for number in range(invitation_mail.DAILY_LIMIT):
+            self.invite(f"kisi{number}@ada.example")
+        with self.assertRaises(self.site.RateLimitExceededError):
+            self.invite()
+        self.later(days=1, minutes=1)
+        self.assertEqual(self.invite()["status"], "Invited")
+        self.assertEqual(len(self.mails), invitation_mail.DAILY_LIMIT + 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

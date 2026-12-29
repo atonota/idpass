@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import datetime
 import importlib
 import json
 import pathlib
@@ -111,6 +112,14 @@ class _QueryTimeoutError(_FrappeError):
     pass
 
 
+class _RateLimitExceededError(_ValidationError):
+    pass
+
+
+class _OutgoingEmailError(Exception):
+    pass
+
+
 class IsolatedFrappeSite:
     """In-memory Frappe 16 stand-in enforcing the real DocType JSON permission rules."""
 
@@ -121,6 +130,8 @@ class IsolatedFrappeSite:
     DoesNotExistError = _DoesNotExistError
     QueryDeadlockError = _QueryDeadlockError
     QueryTimeoutError = _QueryTimeoutError
+    RateLimitExceededError = _RateLimitExceededError
+    OutgoingEmailError = _OutgoingEmailError
 
     def __init__(self):
         self.session = types.SimpleNamespace(user="Guest")
@@ -135,7 +146,10 @@ class IsolatedFrappeSite:
             "Idpass Redirect URI": [],
             "Idpass Application Developer": [],
             "Idpass API Key": [],
+            "Email Queue": [],
         }
+        self.now = datetime.datetime(2026, 12, 29, 9, 0)
+        self.utils = types.SimpleNamespace(now_datetime=lambda: self.now, get_url=self._get_url)
         self._seq = 0
         self.db = types.SimpleNamespace(
             get_value=self._get_value,
@@ -144,7 +158,9 @@ class IsolatedFrappeSite:
             commit=self._commit,
             rollback=self._rollback,
             sql=self._sql,
+            count=lambda doctype, filters: len(self._find(doctype, filters)),
         )
+        self.conf["host_name"] = "https://hesap.example"
         self._committed = None
         self.turns: set[str] = set()  # Applications whose turn a request holds.
         self.keycloak = {name: MemoryRealmKeycloak("kc-" + name) for name in REALM_CONFIG}
@@ -158,6 +174,25 @@ class IsolatedFrappeSite:
         assert query.startswith("select release_lock("), query
         self.turns.remove(values[0])
         return ((1,),)
+
+    def _get_url(self, uri: str, allow_header_override: bool = True) -> str:
+        # Without the setting, Frappe takes the address from the request. Here a person sent a false one.
+        return self.conf.get("host_name", "https://sahte.example" if allow_header_override else "http://site") + uri
+
+    def sendmail(self, **message) -> dict:
+        """Frappe only puts the message in its queue. Nothing leaves this test."""
+        row = {
+            "name": self._next_name("EMAIL"),
+            "owner": self.session.user,
+            "creation": self.now,
+            "status": "Not Sent",
+            **message,
+        }
+        self.tables["Email Queue"].append(row)
+        return row
+
+    def clear_messages(self) -> None:
+        pass
 
     def _commit(self) -> None:
         self._committed = copy.deepcopy(self.tables)
@@ -238,6 +273,12 @@ class IsolatedFrappeSite:
             actual = row.get(key)
             if isinstance(expected, list) and len(expected) == 2 and expected[0] == "in":
                 if actual not in expected[1]:
+                    return False
+            elif isinstance(expected, list) and len(expected) == 2 and expected[0] == ">":
+                if not actual > expected[1]:
+                    return False
+            elif isinstance(expected, list) and len(expected) == 2 and expected[0] == "!=":
+                if actual == expected[1]:
                     return False
             elif actual != expected:
                 return False

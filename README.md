@@ -1467,11 +1467,22 @@ Hesabı olmayan kişi 403 yanıtı alır. Yanıtta `idpass_error: "account_missi
 
 ## Ekip davetini kabul etme
 
-Kurum sahibi bir geliştiriciyi tek bir uygulamaya davet eder. idpass davet için e-posta göndermez. Kurum sahibi, sitenin `/invitations` adresini geliştiriciye kendisi iletir. Eski `/idpass-invitations` adresi yeni adrese yönlenir.
+Kurum sahibi bir geliştiriciyi tek bir uygulamaya davet eder. idpass geliştiriciye bir e-posta gönderir. E-posta, sitenin `/invitations` adresini taşır. Eski `/idpass-invitations` adresi yeni adrese yönlenir.
 
-1. Geliştirici bu adresi açar ve davet edilen e-posta adresiyle giriş yapar.
+1. Geliştirici e-postadaki düğmeye basar ve davet edilen e-posta adresiyle giriş yapar. Hesabı yoksa aynı adresle hesap açar.
 2. Geliştirici kendi davetlerini görür ve istediği daveti kabul eder.
 3. Kabulden sonra aynı sayfada uygulamanın dönüş adreslerini görür ve yeni adres ekler.
+
+E-posta kaybolursa kurum sahibi aynı kişiyi yeniden davet eder. Yeni e-posta, son e-postadan en az 10 dakika sonra gider. Kurum sahibi `/invitations` adresini kendisi de iletebilir. Bir kişi bir günde en çok 50 davet e-postası gönderebilir. Kapalı uygulamaya davet gönderilmez.
+
+E-postanın gitmesi için sitede şu ayarlar gerekir:
+
+1. `host_name` ayarına sitenin tam adresini yazın. Adres `https://` ile başlamalıdır.
+2. Siteye varsayılan bir giden e-posta hesabı ekleyin.
+3. Zamanlanmış işleri açık tutun. E-postayı sıradan bu işler gönderir.
+4. Giriş ayarında yeni hesap açmaya izin verin.
+
+İlk iki ayardan biri eksikse davet isteği 503 yanıtı alır. idpass bu durumda daveti de kaydetmez.
 
 Kişi yalnız kendi davetini görür ve kabul eder. Kabul edilen yetki yalnız o uygulamanın bağlantısı içindir. Kapalı uygulamada davet kabul edilmez ve adres eklenmez. Geliştirici uygulamanın ortamını, aboneliğini ve ödemesini değiştiremez.
 

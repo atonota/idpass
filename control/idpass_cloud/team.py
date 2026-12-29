@@ -68,6 +68,10 @@ class PermissionDenied(TeamError):
     pass
 
 
+class TooManyInvitations(TeamError):
+    pass
+
+
 class SaveFailed(TeamError):
     temporary = True
 
@@ -129,13 +133,15 @@ def _is_owner(access, user: str, organization: str) -> bool:
         return False
 
 
-def invite_developer(body: object, *, session, access, store) -> dict:
+def invite_developer(body: object, *, session, access, store, mail) -> dict:
     """The organization owner invites a developer to manage one application's connection.
 
     session.current_user() -> str
     access.is_owner(user, organization) -> bool
     store.application_organization(client_id) -> str | None
     store.save_invitation(client_id=, organization=, email=, scope=) -> {client_id, email, scope, status}
+    mail.send(client_id=, organization=, email=) puts the message in the queue. If it cannot, the
+    whole request fails, so that no invitation stays that nobody hears about.
     """
     body = _fields(body, frozenset({"client_id", "email"}))
     client_id = _client_id(body["client_id"])
@@ -164,6 +170,11 @@ def invite_developer(body: object, *, session, access, store) -> dict:
         or record.get("status") not in (INVITED, ACCEPTED)
     ):
         raise SaveFailed("Davet kaydedilemedi")
+    if record["status"] == INVITED:
+        try:
+            mail.send(client_id=client_id, organization=organization, email=email)
+        except BACKEND_ERRORS:
+            raise SaveFailed("Davet e-postası gönderilemedi. Davet kaydedilmedi") from None
     return {
         "client_id": client_id,
         "email": email,
@@ -406,6 +417,9 @@ class FrappeTeamStore:
         row = self._application(client_id)
         if not row or row.get("organization") != organization:
             raise LookupError("application")
+        if row.get("disabled"):
+            # accept_invitation() refuses it too, so the message would lead nowhere.
+            raise InvalidRequest("Bu uygulama kapalı. Davet gönderemezsiniz")
         existing = f.db.get_value(
             DEVELOPER_DOCTYPE,
             {"application": row["name"], "user": email},
@@ -589,6 +603,8 @@ def _call(fn, body, **deps):
         return fn(body, **deps)
     except (NotSignedIn, PermissionDenied) as error:
         f.throw(str(error), f.PermissionError)
+    except TooManyInvitations as error:
+        f.throw(str(error), f.RateLimitExceededError)
     except TeamError as error:
         f.throw(str(error), error_type(f, error))
 
@@ -596,12 +612,15 @@ def _call(fn, body, **deps):
 @_endpoint(["POST"])
 def invite(**body):
     """Frappe endpoint: idpass_cloud.team.invite"""
+    from .invitation_mail import FrappeInvitationMail
+
     return _call(
         invite_developer,
         body,
         session=FrappeSessionUser(),
         access=FrappeTeamAccess(),
         store=FrappeTeamStore(),
+        mail=FrappeInvitationMail(),
     )
 
 

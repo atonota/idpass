@@ -1,0 +1,36 @@
+{#- The frame of every e-mail of this app. Mail programs load no outside style, so the style is inline.
+The colors and sizes are those of theme/email/html/template.ftl. "content" is finished, escaped HTML.
+The fixed table layout lets a very long name break, so the message still fits a phone. -#}
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="supported-color-schemes" content="light">
+<title>{{ title | e }}</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f4f5f7;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f4f5f7;table-layout:fixed;">
+<tr>
+<td align="center" style="padding:24px 12px 32px 12px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;table-layout:fixed;">
+<tr>
+<td style="padding:0 8px 16px 8px;font-family:Outfit, 'Segoe UI', Helvetica, Arial, sans-serif;font-size:18px;line-height:24px;font-weight:600;color:#1b1f24;">
+<span style="display:inline-block;width:8px;height:8px;border:4px solid #ffffff;border-radius:50%;background-color:#00aacc;vertical-align:middle;box-shadow:0 0 0 3px #1b1f24;"></span><span style="vertical-align:middle;">&nbsp;&nbsp;idpass</span>
+</td>
+</tr>
+<tr>
+<td style="padding:28px 20px 28px 20px;background-color:#ffffff;border-radius:16px;font-family:Outfit, 'Segoe UI', Helvetica, Arial, sans-serif;font-size:16px;line-height:24px;color:#1b1f24;overflow-wrap:break-word;">
+{{ content }}
+</td>
+</tr>
+<tr>
+<td style="padding:16px 8px 0 8px;font-family:Outfit, 'Segoe UI', Helvetica, Arial, sans-serif;font-size:14px;line-height:22px;color:#4b5563;">Bu e-postayı idpass gönderdi.</td>
+</tr>
+</table>
+</td>
+</tr>
+</table>
+</body>
+</html>

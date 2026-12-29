@@ -86,8 +86,16 @@ def invite_and_accept(store, access, client_id=PORTAL):
         session=Session(OWNER),
         access=access,
         store=store,
+        mail=Mail(),
     )
     accept_invitation({"client_id": client_id}, session=Session(DEV), store=store)
+
+
+class Mail:
+    """The message itself is tested in test_invitation_mail.py."""
+
+    def send(self, *, client_id, organization, email):
+        pass
 
 
 class Id207Test(unittest.TestCase):
@@ -152,6 +160,7 @@ class Id207Test(unittest.TestCase):
             session=Session(OWNER),
             access=access,
             store=store,
+            mail=Mail(),
         )
         self.assertEqual(
             result,
@@ -211,6 +220,7 @@ class Id207Test(unittest.TestCase):
                 session=Session(DEV),
                 access=access,
                 store=store,
+                mail=Mail(),
             )
         self.assertNotIn((PORTAL, "baska@ada.example"), store.grants)
 
@@ -224,6 +234,7 @@ class Id207Test(unittest.TestCase):
                     session=Session("sahip@bora.example"),
                     access=access,
                     store=store,
+                    mail=Mail(),
                 )
             self.assertEqual(
                 str(caught.exception), "Bu uygulamaya geliştirici davet edemezsiniz"
@@ -241,7 +252,7 @@ class Id207Test(unittest.TestCase):
         ]:
             with self.assertRaises(InvalidRequest):
                 invite_developer(
-                    body, session=Session(OWNER), access=Access(), store=store
+                    body, session=Session(OWNER), access=Access(), store=store, mail=Mail()
                 )
         self.assertEqual(store.grants, {})
 
@@ -252,6 +263,7 @@ class Id207Test(unittest.TestCase):
             session=Session(OWNER),
             access=access,
             store=store,
+            mail=Mail(),
         )
         with self.assertRaises(PermissionDenied):
             accept_invitation(
@@ -276,6 +288,7 @@ class Id207Test(unittest.TestCase):
             session=Session(OWNER),
             access=access,
             store=store,
+            mail=Mail(),
         )
         accept_invitation({"client_id": PORTAL}, session=Session(DEV), store=store)
         self.assertTrue(can_manage_connection(DEV, PORTAL, access=access, store=store))
@@ -306,6 +319,7 @@ class Id207Test(unittest.TestCase):
                 session=Session(OWNER),
                 access=Access(),
                 store=store,
+                mail=Mail(),
             )
 
     def test_guest_is_rejected(self):
