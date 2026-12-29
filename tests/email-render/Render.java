@@ -92,7 +92,7 @@ public class Render {
         m.put("linkExpiration", 720);
         m.put("requiredActions", List.of("UPDATE_PASSWORD", "CONFIGURE_TOTP", "VERIFY_EMAIL"));
         m.put("newEmail", "yeni.adres@ornek.test");
-        m.put("code", "482915");
+        m.put("code", "002915");
         m.put("identityProviderDisplayName", "Google");
         m.put("identityProviderContext", Map.of("username", "ayse.yilmaz"));
         m.put("organization", Map.of("name", "Örnek Kurum"));
