@@ -91,10 +91,10 @@ class InvitationMailTest(unittest.TestCase):
                     self.assertNotIn(secret, text)
 
     def test_names_are_only_text_in_the_mail(self):
-        client_id = self.application(name='<a href="https://sahte.example">Portal</a>')
+        client_id = self.application(name='<a href="/sahte">Portal</a>')
         self.invite(client_id=client_id)
         html = render(self.mails[0], "html")
-        self.assertNotIn('<a href="https://sahte.example">', html)
+        self.assertNotIn('<a href="/sahte">', html)
         self.assertIn("&lt;a href=", html)
 
     def test_a_name_never_runs_as_a_template(self):
@@ -143,20 +143,63 @@ class InvitationMailTest(unittest.TestCase):
             self.invite()
         self.assertEqual((self.mails, self.site.tables[DEVELOPER]), ([], []))
 
-    def test_without_a_mail_the_request_fails(self):
-        def no_account(**_message):
-            raise self.site.OutgoingEmailError("no account")
+    def no_account(self, **_message):
+        raise self.site.OutgoingEmailError("no account")
 
-        def refuse(**_message):
-            return []  # Frappe: the person refuses every mail of this site.
+    def test_without_a_mail_no_invitation_stays(self):
+        self.site.sendmail = self.no_account
+        with self.assertRaisesRegex(self.site.ValidationError, "e-postası gönderilemedi") as caught:
+            self.invite()
+        self.assertEqual(caught.exception.http_status_code, 503)
+        # Frappe does this when a request ends with an error. A commit after the save would break it.
+        self.site.db.rollback()
+        self.assertEqual(self.site.tables[DEVELOPER], [])
 
-        for sendmail in (no_account, refuse):
-            with self.subTest(sendmail=sendmail.__name__):
-                self.site.sendmail = sendmail
-                with self.assertRaisesRegex(self.site.ValidationError, "e-postası gönderilemedi") as caught:
-                    self.invite()
-                # Frappe undoes the saved invitation when a request ends with an error.
-                self.assertEqual(caught.exception.http_status_code, 503)
+    def test_a_failed_repeat_does_not_deny_the_earlier_invitation(self):
+        self.invite()
+        self.later(minutes=11)
+        self.site.sendmail = self.no_account
+        with self.assertRaises(self.site.ValidationError) as caught:
+            self.invite()
+        self.site.db.rollback()
+        self.assertEqual(self.site.tables[DEVELOPER][0]["status"], "Invited")
+        self.assertNotIn("kaydedilmedi", str(caught.exception))
+
+    def test_a_person_who_refuses_mail_is_not_a_temporary_failure(self):
+        self.site.sendmail = lambda **_message: []  # Frappe drops a person who refused its mail.
+        with self.assertRaisesRegex(self.site.ValidationError, "başka bir e-posta adresini") as caught:
+            self.invite()
+        self.assertIs(type(caught.exception), self.site.ValidationError)
+
+    def test_a_name_that_carries_a_web_address_is_not_in_the_mail(self):
+        # Mail programs turn a bare address into a link, and the sender is genuine.
+        for name in (
+            "Hemen girin: https://sahte.example/giris",
+            "sahte.example",
+            "WWW.sahte",
+            "sahte。example",
+            "Yazın: kisi@sahte.example",
+        ):
+            with self.subTest(name=name):
+                self.invite(client_id=self.application(name=name))
+                for kind in ("html", "txt"):
+                    text = render(self.mails[-1], kind)
+                    self.assertNotIn("sahte", text.lower())
+                    self.assertIn("Ada Yazılım", text)
+                    self.assertIn("sizi bir uygulama için davet etti", text)
+                self.mails.clear()
+        for name in ("Ada A.Ş. Portal", "Portal 2.0", "Dr. Ada"):
+            with self.subTest(name=name):
+                self.invite(client_id=self.application(name=name))
+                self.assertIn(name, render(self.mails[-1], "txt"))
+                self.mails.clear()
+
+    def test_one_person_does_not_get_mail_without_end(self):
+        for number in range(invitation_mail.DAILY_LIMIT_PER_PERSON):
+            self.invite(client_id=self.application(name=f"Portal {number}"))
+        with self.assertRaises(self.site.RateLimitExceededError):
+            self.invite()
+        self.invite("baskasi@ada.example")
 
     def test_the_address_never_comes_from_the_request(self):
         for host in (None, "http://hesap.example"):

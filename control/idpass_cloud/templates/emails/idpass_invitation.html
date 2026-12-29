@@ -2,13 +2,13 @@
 {%- set text = font ~ "font-size:16px;line-height:24px;color:#1b1f24;" -%}
 {%- set quiet = font ~ "font-size:14px;line-height:22px;color:#4b5563;" -%}
 <h1 style="margin:0 0 12px 0;{{ font }}font-size:24px;line-height:30px;font-weight:600;color:#1b1f24;">{{ title | e }}</h1>
-<p style="margin:0 0 16px 0;{{ text }}"><strong>{{ organization_name | e }}</strong> sizi <strong>{{ application_name | e }}</strong> uygulaması için davet etti.</p>
-<p style="margin:0 0 16px 0;{{ text }}">Daveti kabul ederseniz bu uygulamanın giriş bağlantısını ayarlayabilirsiniz.</p>
+<p style="margin:0 0 16px 0;{{ text }}">{% if organization_name %}<strong>{{ organization_name | e }}</strong>{% else %}Bir kurum{% endif %} sizi {% if application_name %}<strong>{{ application_name | e }}</strong> uygulaması{% else %}bir uygulama{% endif %} için davet etti.</p>
+<p style="margin:0 0 16px 0;{{ text }}">Daveti kabul ederseniz bu uygulamaya dönüş adresi ekleyebilirsiniz. Dönüş adresi, kişinin giriş yapınca döndüğü adrestir.</p>
 <ol style="margin:0 0 16px 0;padding:0 0 0 24px;{{ text }}">
-<li style="margin:0 0 8px 0;">Aşağıdaki düğmeye basın.</li>
-<li style="margin:0 0 8px 0;">Şu e-posta adresiyle giriş yapın: <strong>{{ email | e }}</strong></li>
-<li style="margin:0 0 8px 0;">Hesabınız yoksa aynı e-posta adresiyle yeni hesap açın.</li>
-<li style="margin:0;">Daveti okuyun ve kabul edin.</li>
+<li style="margin:0 0 8px 0;">“Daveti aç” düğmesine basın.</li>
+<li style="margin:0 0 8px 0;">idpass hesabınız varsa şu e-posta adresiyle giriş yapın: <strong>{{ email | e }}</strong></li>
+<li style="margin:0 0 8px 0;">idpass hesabınız yoksa aynı e-posta adresiyle yeni hesap açın. Size bir e-posta daha gelir. O e-postadaki düğmeye basın.</li>
+<li style="margin:0;">Açılan sayfada “Daveti kabul et” düğmesine basın.</li>
 </ol>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 20px 0;">
 <tr>
@@ -17,6 +17,6 @@
 </td>
 </tr>
 </table>
-<p style="margin:0 0 24px 0;{{ text }}">Bu kurumu tanımıyorsanız bu e-postayı silin. Siz kabul etmeden size yetki verilmez.</p>
+<p style="margin:0 0 24px 0;{{ text }}">Bu kurumu tanımıyorsanız bu <span style="white-space:nowrap;">e-postayı</span> silin. Siz kabul etmeden size yetki verilmez.</p>
 <p style="margin:0 0 4px 0;{{ quiet }}">Düğme çalışmazsa bu adresi kopyalayın ve tarayıcınıza yapıştırın.</p>
 <p style="margin:0;{{ quiet }}overflow-wrap:break-word;"><a href="{{ address | e }}" style="color:#4b5563;text-decoration:none;">{{ address | e }}</a></p>

@@ -1,11 +1,11 @@
 """Tell an invited person by e-mail where to accept.
 
 The message goes through Frappe's own outgoing mail queue, in the same transaction as the
-invitation. If the message cannot be queued, the request fails and Frappe undoes the invitation too,
-so "invited" always means that a message is on its way.
+invitation. If the message cannot be queued, the request fails and Frappe undoes a new invitation too.
 
-The names in the message are written by the inviting organization. They are plain text there, and the
-subject line does not carry them. A sender limit keeps the service from becoming a mass mailer.
+Anybody can open an organization, so its names are not trusted. They are plain text in the message,
+the subject line does not carry them, and a name with a web address in it is left out. The limits per
+sender and per person keep the service from becoming a mass mailer.
 
 The site needs a default outgoing mail account and "host_name" with an https address in its settings.
 """
@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import datetime
 import logging
+import re
+import unicodedata
 
 from . import team
 
@@ -25,6 +27,13 @@ SUBJECT = "Bir uygulama için davet edildiniz"
 # A repeated invitation sends again, but not on every click.
 REPEAT_AFTER = datetime.timedelta(minutes=10)
 DAILY_LIMIT = 50
+DAILY_LIMIT_PER_PERSON = 10
+# Mail programs make a link of these even without a tag: "https://", "www.", "@" and "name.example".
+WEB_ADDRESS = re.compile(r"://|www\.|@|[^\W_][.。][^\W\d_]{2,}", re.IGNORECASE)
+
+
+def _safe_name(name: str) -> str | None:
+    return None if WEB_ADDRESS.search(unicodedata.normalize("NFKC", name)) else name
 
 
 class FrappeInvitationMail:
@@ -67,6 +76,18 @@ class FrappeInvitationMail:
                 f"Bir günde en çok {DAILY_LIMIT} davet e-postası gönderebilirsiniz. Yarın yeniden deneyin"
             )
 
+        of_person = f.get_all(team.DEVELOPER_DOCTYPE, filters={"user": email}, pluck="name")
+        received = f.db.count(
+            QUEUE_DOCTYPE,
+            {
+                **queued,
+                "reference_name": ["in", of_person],
+                "creation": [">", now - datetime.timedelta(days=1)],
+            },
+        )
+        if received >= DAILY_LIMIT_PER_PERSON:
+            raise team.TooManyInvitations("Bu kişiye bugün çok sayıda davet e-postası gitti. Yarın yeniden deneyin")
+
         # The Host header of the request must not choose the address in somebody's mail.
         address = f.utils.get_url(team.INVITATIONS_ROUTE, allow_header_override=False)
         if not address.startswith("https://"):
@@ -79,9 +100,9 @@ class FrappeInvitationMail:
                 template=TEMPLATE,
                 args={
                     "title": SUBJECT,
-                    "application_name": app["application_name"],
-                    "organization_name": f.db.get_value(
-                        team.ORGANIZATION_DOCTYPE, organization, "organization_name"
+                    "application_name": _safe_name(app["application_name"]),
+                    "organization_name": _safe_name(
+                        f.db.get_value(team.ORGANIZATION_DOCTYPE, organization, "organization_name")
                     ),
                     "email": email,
                     "address": address,
@@ -101,4 +122,5 @@ class FrappeInvitationMail:
             # Frappe's own hint is for the site administrator, not for the person who invites.
             f.clear_messages()
         if not message:
-            raise RuntimeError("mail")
+            # Frappe drops a person who once refused the mail of this site. Trying again changes nothing.
+            raise team.InvalidRequest("Bu adrese e-posta gönderemiyoruz. Kişinin başka bir e-posta adresini yazın")

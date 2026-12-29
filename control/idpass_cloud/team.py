@@ -141,7 +141,7 @@ def invite_developer(body: object, *, session, access, store, mail) -> dict:
     store.application_organization(client_id) -> str | None
     store.save_invitation(client_id=, organization=, email=, scope=) -> {client_id, email, scope, status}
     mail.send(client_id=, organization=, email=) puts the message in the queue. If it cannot, the
-    whole request fails, so that no invitation stays that nobody hears about.
+    whole request fails, so that no new invitation stays that nobody hears about. An earlier one stays.
     """
     body = _fields(body, frozenset({"client_id", "email"}))
     client_id = _client_id(body["client_id"])
@@ -174,7 +174,7 @@ def invite_developer(body: object, *, session, access, store, mail) -> dict:
         try:
             mail.send(client_id=client_id, organization=organization, email=email)
         except BACKEND_ERRORS:
-            raise SaveFailed("Davet e-postası gönderilemedi. Davet kaydedilmedi") from None
+            raise SaveFailed("Davet e-postası gönderilemedi. Biraz sonra yeniden deneyin") from None
     return {
         "client_id": client_id,
         "email": email,

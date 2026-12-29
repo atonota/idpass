@@ -1473,7 +1473,7 @@ Kurum sahibi bir geliştiriciyi tek bir uygulamaya davet eder. idpass geliştiri
 2. Geliştirici kendi davetlerini görür ve istediği daveti kabul eder.
 3. Kabulden sonra aynı sayfada uygulamanın dönüş adreslerini görür ve yeni adres ekler.
 
-E-posta kaybolursa kurum sahibi aynı kişiyi yeniden davet eder. Yeni e-posta, son e-postadan en az 10 dakika sonra gider. Kurum sahibi `/invitations` adresini kendisi de iletebilir. Bir kişi bir günde en çok 50 davet e-postası gönderebilir. Kapalı uygulamaya davet gönderilmez.
+E-posta kaybolursa kurum sahibi aynı kişiyi yeniden davet eder. Yeni e-posta, son e-postadan en az 10 dakika sonra gider. Kurum sahibi `/invitations` adresini kendisi de iletebilir. Bir kişi bir günde en çok 50 davet e-postası gönderebilir. Bir kişiye bir günde en çok 10 davet e-postası gider. Kurum ya da uygulama adında web adresi varsa e-posta bu adı yazmaz. Kapalı uygulamaya davet gönderilmez.
 
 E-postanın gitmesi için sitede şu ayarlar gerekir:
 
@@ -1481,8 +1481,10 @@ E-postanın gitmesi için sitede şu ayarlar gerekir:
 2. Siteye varsayılan bir giden e-posta hesabı ekleyin.
 3. Zamanlanmış işleri açık tutun. E-postayı sıradan bu işler gönderir.
 4. Giriş ayarında yeni hesap açmaya izin verin.
+5. Giriş hizmetinde e-posta doğrulamasını açık tutun. Yoksa başkası bu adresle hesap açabilir.
+6. Sitede `mute_emails` ayarını kapalı tutun. Bu ayar açıksa e-posta sırada kalır.
 
-İlk iki ayardan biri eksikse davet isteği 503 yanıtı alır. idpass bu durumda daveti de kaydetmez.
+İlk iki ayardan biri eksikse davet isteği 503 yanıtı alır. idpass bu durumda yeni daveti de kaydetmez. Daha önce kaydedilen davet geçerli kalır.
 
 Kişi yalnız kendi davetini görür ve kabul eder. Kabul edilen yetki yalnız o uygulamanın bağlantısı içindir. Kapalı uygulamada davet kabul edilmez ve adres eklenmez. Geliştirici uygulamanın ortamını, aboneliğini ve ödemesini değiştiremez.
 
