@@ -1,0 +1,239 @@
+/* Login theme secondary screens: recovery codes, logout scopes, alerts, authenticator choices, passkeys and QR tooltip. */
+
+/* Make room for an entire recovery code before adding another column. */
+.at-html #kc-recovery-codes-list {
+  column-count: auto;
+  column-width: var(--at-recovery-code-column);
+  column-gap: var(--at-space-lg);
+}
+
+.at-html #kc-recovery-codes-list > li {
+  break-inside: avoid;
+}
+
+/*
+ * Sign-out scope (G-163). The three choices are a plain list. Space and a heading separate them.
+ * No card or border is drawn around a choice.
+ */
+.at-html .at-logout-scopes {
+  display: grid;
+  gap: var(--at-space-xl);
+  margin: var(--at-space-lg) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.at-html .at-logout-scope {
+  display: grid;
+  gap: var(--at-space-xs);
+  margin: 0;
+}
+
+.at-html .at-logout-scope-title {
+  margin: 0;
+  font-size: var(--at-font-h3);
+  font-weight: var(--at-font-weight-lg);
+  color: var(--at-color-text);
+}
+
+.at-html .at-logout-scope-text {
+  margin: 0;
+  font-size: var(--at-font-body);
+}
+
+.at-html .at-logout-scope .form-actions,
+.at-html .at-logout-scope #at-form-buttons {
+  margin: 0;
+}
+
+.at-html .at-logout-scope .at-c-button {
+  margin-block-start: var(--at-space-xs);
+  white-space: normal;
+}
+
+/* ---------- İleti kutusu ---------- */
+
+.at-html .at-c-alert {
+  --at-c-alert--BoxShadow: none;
+  background: var(--at-color-tint);
+  border: 0;
+  border-radius: var(--at-radius);
+  box-shadow: none;
+  color: var(--at-color-text);
+  padding: var(--at-space-sm) var(--at-space-md);
+}
+
+.at-html .at-c-alert.at-m-danger {
+  background: var(--at-color-error-tint);
+}
+
+.at-html .at-c-alert.at-m-warning {
+  background: var(--at-color-warn-tint);
+}
+
+.at-html .at-c-alert.at-m-success {
+  background: var(--at-color-ok-tint);
+}
+
+.at-html .at-c-alert__icon,
+.at-html .at-c-alert__title {
+  color: var(--at-color-text);
+  font-size: var(--at-font-body);
+  font-weight: var(--at-font-weight-md);
+}
+
+.at-html .at-c-alert.at-m-danger .at-c-alert__icon {
+  color: var(--at-color-error);
+}
+
+/* ---------- Giriş yolu seçenekleri ve bağlantı listesi ---------- */
+
+.at-choice-list,
+.at-link-list {
+  display: grid;
+  gap: var(--at-space-sm);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.at-choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--at-space-sm);
+  inline-size: 100%;
+  min-block-size: var(--at-hit-target);
+  padding: var(--at-space-sm);
+  background: var(--at-color-bg-panel-alt);
+  border: 0;
+  border-radius: var(--at-radius);
+  color: var(--at-color-text);
+  cursor: pointer;
+  font-family: var(--at-font-ui);
+  font-size: var(--at-font-body);
+  text-align: start;
+  transition: background-color var(--at-motion-duration-mid) var(--at-motion-easing-standard);
+}
+
+.at-choice:hover {
+  background: var(--at-color-bg-button-hover);
+}
+
+.at-choice__text {
+  display: grid;
+  gap: var(--at-space-xxs);
+}
+
+.at-choice__title {
+  font-weight: var(--at-font-weight-lg);
+}
+
+.at-choice__help {
+  color: var(--at-color-text-quiet);
+  font-size: var(--at-font-min);
+}
+
+.at-choice__icon {
+  display: grid;
+  place-items: center;
+  inline-size: 2rem;
+  font-size: var(--at-font-h3);
+}
+
+.at-link-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--at-space-xs);
+}
+
+.at-html .at-link-line a,
+.at-html .at-link-list a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--at-hit-target);
+}
+
+/* ---------- Kayıtlı geçiş anahtarı listesi ---------- */
+
+.at-html .at-c-data-list {
+  /* Temel tema üstüne gelinen satırın komşusuna tek kenar çizgisi ekler. Bu çizgi kapatılır. */
+  --at-c-data-list__item--BorderBottomWidth: 0;
+  --at-c-data-list__item--m-clickable--hover--item--BorderTopWidth: 0;
+  --at-c-data-list__item--before--BackgroundColor: transparent;
+  border: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--at-space-xs);
+}
+
+.at-html .at-c-data-list__item {
+  background: var(--at-color-bg-panel-alt);
+  border: 0;
+  border-radius: var(--at-radius);
+  box-shadow: none;
+}
+
+.at-html .at-c-data-list__item::before {
+  content: none;
+}
+
+.at-html .at-c-data-list__item-row {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--at-space-sm);
+  inline-size: 100%;
+  padding: var(--at-space-xs) var(--at-space-sm);
+}
+
+.at-html .at-c-data-list__cell {
+  margin: 0;
+  padding: 0;
+}
+
+.at-html .at-c-data-list__cell.at-m-no-fill {
+  flex: 1 1 8rem;
+  min-inline-size: 0;
+  padding-block: var(--at-space-xs);
+}
+
+.at-html .at-c-data-list__item-action:empty {
+  display: none;
+}
+
+.at-html .at-c-data-list__cell.at-m-icon .at-c-icon {
+  color: var(--at-color-text);
+}
+
+.at-html .select-auth-box-headline {
+  font-weight: var(--at-font-weight-lg);
+}
+
+/* ---------- Ayırıcı, QR kodu, ipucu ---------- */
+
+.at-login-divider {
+  color: var(--at-color-text-quiet);
+  font-size: var(--at-font-min);
+}
+
+.kc-qr-code img {
+  border: var(--at-border-width) solid var(--at-color-line);
+  border-radius: var(--at-radius);
+  box-shadow: none;
+  max-inline-size: 100%;
+  block-size: auto;
+}
+
+/* İpucu düğmenin üstünde açılır. Böylece sayfayı yana taşırmaz. */
+.kc-login-tooltip .kc-tooltip-text {
+  inset: auto 0 calc(100% + var(--at-space-xxs)) auto;
+  border-radius: var(--at-radius);
+  font-size: var(--at-font-min);
+  padding: var(--at-space-xxs) var(--at-space-xs);
+  transition: opacity var(--at-motion-duration-mid) var(--at-motion-easing-standard);
+}
+
+.kc-login-tooltip .kc-tooltip-text::after {
+  content: none;
+}

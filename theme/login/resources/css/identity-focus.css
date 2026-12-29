@@ -1,0 +1,90 @@
+/* Login theme keyboard focus indicators and startup/reduced-motion transition rules (paired with js/identity-focus.js). */
+
+/* ---------- Odak ---------- */
+
+/*
+ * Çevreleyen odak halkası yoktur. Tarayıcının ve temel temanın halkası kapatılır.
+ * Yerine tek bir gösterge gelir: öğenin altında, köşelere değmeyen düz bir çizgi.
+ * Gösterge yalnız klavye kipi açıkken ve :focus-visible iken görünür.
+ * Betik yüklenmezse (data-at-js yoksa) gösterge :focus-visible ile yine görünür.
+ */
+.at-html :is(a, button, input, select, textarea, summary, [tabindex]):focus,
+.at-html :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 0;
+}
+
+/* Kutu biçimli kontroller: düğme, seçenek ve kendi başına duran alan */
+:is(html[data-at-focus="keyboard"], html:not([data-at-js])).at-html
+  :is(button, [class*="c-button"], [role="button"], summary, [tabindex]:not(a, input, select, textarea)):focus-visible,
+:is(html[data-at-focus="keyboard"], html:not([data-at-js])).at-html
+  :is(input:not([type="checkbox"], [type="radio"]), select, textarea):not(.at-c-form-control > *):focus-visible {
+  box-shadow: var(--at-focus-bar);
+}
+
+/* Sarmalayıcı içindeki alan: çizgi sarmalayıcının altına gelir. Kural ayrıdır, çünkü :has() her tarayıcıda yoktur. */
+:is(html[data-at-focus="keyboard"], html:not([data-at-js])).at-html
+  .at-c-form-control:has(> :is(input, select, textarea):focus-visible) {
+  box-shadow: var(--at-focus-bar);
+}
+
+/*
+ * Onay kutusu ve seçenek düğmesi: etiket metninin altında kalın çizgi.
+ * WebKit yerel onay kutusuna gölge çizmez. Bu yüzden gösterge etikettedir.
+ * İlk kural kutuyu saran etiketi, ikinci kural kutudan sonra gelen etiketi kapsar.
+ */
+:is(html[data-at-focus="keyboard"], html:not([data-at-js])).at-html
+  label:has(input:is([type="checkbox"], [type="radio"]):focus-visible),
+:is(html[data-at-focus="keyboard"], html:not([data-at-js])).at-html
+  input:is([type="checkbox"], [type="radio"]):focus-visible + label {
+  text-decoration-line: underline;
+  text-decoration-thickness: var(--at-focus-indicator-size);
+  text-decoration-color: var(--at-focus-indicator-color);
+  text-underline-offset: var(--at-focus-underline-offset);
+}
+
+/* Metin bağlantıları: kalın alt çizgi */
+:is(html[data-at-focus="keyboard"], html:not([data-at-js])).at-html a:not([class*="c-button"]):focus-visible {
+  text-decoration-line: underline;
+  text-decoration-thickness: var(--at-focus-indicator-size);
+  text-decoration-color: var(--at-focus-indicator-color);
+  text-underline-offset: var(--at-focus-underline-offset);
+}
+
+@media (forced-colors: active) {
+  :is(html[data-at-focus="keyboard"], html:not([data-at-js])).at-html
+    :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid CanvasText;
+  }
+}
+
+/* ---------- Hareket ---------- */
+
+/* Temel temadan gelen bütün geçişler de onaylı eğriyi kullanır. */
+.at-html *,
+.at-html *::before,
+.at-html *::after {
+  transition-timing-function: var(--at-motion-easing-standard);
+  animation-timing-function: var(--at-motion-easing-standard);
+}
+
+/*
+ * Açılışta renk geçişi çalışmaz (AJA-1293). Koyu tema sınıfı sayfa çizildikten sonra gelebilir.
+ * identity-focus.js açılış bitince html öğesine data-at-motion işaretini koyar. Ondan önce süre sıfırdır.
+ * JavaScript kapalıysa işaret gelmez. O zaman renkler geçişsiz değişir, hover ve odak yine görünür.
+ */
+:root:not([data-at-motion]) *,
+:root:not([data-at-motion]) *::before,
+:root:not([data-at-motion]) *::after {
+  /* !important: temel temanın satır içi ve bileşen geçişleri de açılışta durmalıdır. */
+  transition-duration: var(--at-motion-duration-instant) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .at-html *,
+  .at-html *::before,
+  .at-html *::after {
+    /* !important: reduced motion must win over every transition in the base theme. */
+    transition-duration: var(--at-motion-duration-instant) !important;
+    animation-duration: var(--at-motion-duration-instant) !important;
+  }
+}
