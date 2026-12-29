@@ -28,6 +28,8 @@ SUBJECT = "Bir uygulama için davet edildiniz"
 REPEAT_AFTER = datetime.timedelta(minutes=10)
 DAILY_LIMIT = 50
 DAILY_LIMIT_PER_PERSON = 10
+# A mail server can report an error and still deliver, so failed messages have a limit too.
+DAILY_TRIES_PER_PERSON = 30
 # Mail programs make a link of these even without a tag: "https://", "www.", "@" and "name.example".
 WEB_ADDRESS = re.compile(r"://|www\.|@|[^\W_][.。][^\W\d_]{2,}", re.IGNORECASE)
 
@@ -92,23 +94,24 @@ class FrappeInvitationMail:
         )
         if sent >= DAILY_LIMIT:
             raise team.TooManyInvitations(
-                f"Bir günde en çok {DAILY_LIMIT} davet e-postası gönderebilirsiniz. 24 saat sonra yeniden deneyin",
+                f"24 saatte en çok {DAILY_LIMIT} davet e-postası gönderebilirsiniz. 24 saat sonra yeniden deneyin",
                 "invitation_sender_limit",
             )
 
         of_person = f.get_all(team.DEVELOPER_DOCTYPE, filters={"user": email}, pluck="name")
-        received = f.db.count(
-            QUEUE_DOCTYPE,
-            {
-                **queued,
-                "reference_name": ["in", of_person],
-                "status": ["!=", "Error"],  # The person never got these.
-                "creation": [">", now - datetime.timedelta(days=1)],
-            },
-        )
-        if received >= DAILY_LIMIT_PER_PERSON:
+        for_person = {
+            **queued,
+            "reference_name": ["in", of_person],
+            "creation": [">", now - datetime.timedelta(days=1)],
+        }
+        # A message that did not leave most likely never reached the person.
+        likely_received = f.db.count(QUEUE_DOCTYPE, {**for_person, "status": ["!=", "Error"]})
+        if (
+            likely_received >= DAILY_LIMIT_PER_PERSON
+            or f.db.count(QUEUE_DOCTYPE, for_person) >= DAILY_TRIES_PER_PERSON
+        ):
             raise team.TooManyInvitations(
-                "Bu kişiye bugün çok sayıda davet e-postası gitti. 24 saat sonra yeniden deneyin",
+                "Son 24 saatte bu kişi için çok sayıda davet e-postası hazırlandı. 24 saat sonra yeniden deneyin",
                 "invitation_person_limit",
             )
 

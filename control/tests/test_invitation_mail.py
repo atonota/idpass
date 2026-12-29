@@ -146,12 +146,29 @@ class InvitationMailTest(unittest.TestCase):
         self.assertEqual((self.mails, self.site.tables[DEVELOPER]), ([], []))
 
     def test_nothing_in_the_mail_loads_from_outside(self):
-        outside = r"""<(?:img|link|script|iframe)\b|url\(|@import|\bsrc\s*=|background\s*="""
-        for bad in ('<img src="https://a.example/x.png">', "<style>@import 'x'</style>", "background:url(x)"):
+        # Only a link the person clicks may carry an address.
+        outside = re.compile(
+            r"<(?!a\s)[^>]*[\s:]href\s*=|\s(?:src|srcset|poster|data|background|action)\s*="
+            r"|url\(|image-set\(|@import|<(?:img|link|script|iframe|embed|object)\b",
+            re.IGNORECASE,
+        )
+        for bad in (
+            '<IMG SRC="https://a.example/x.png">',
+            '<svg><image href="https://a.example/x.png"/></svg>',
+            '<svg><use xlink:href="https://a.example/x.svg#a"/></svg>',
+            '<video poster="https://a.example/x.png">',
+            "<style>@import 'x'</style>",
+            '<p style="background:URL(x)">',
+            '<p style="background:image-set(\'x\' 1x)">',
+        ):
             self.assertRegex(bad, outside)
+        self.assertNotRegex('<a style="color:red" href="https://a.example">', outside)
         self.invite()
         html = render(self.mails[-1], "html")
         self.assertNotRegex(html, outside)
+        for path in (pathlib.Path(team.__file__).parent / "templates/emails").glob("*.html"):
+            with self.subTest(template=path.name):
+                self.assertNotRegex(path.read_text(encoding="utf-8"), outside)
         # Mail programs may remove the drawn mark. The name beside it is text, and is read only once.
         self.assertRegex(html, r'<svg [^>]*aria-hidden="true"')
         self.assertIn("idpass", re.sub(r"<svg.*?</svg>", "", html, flags=re.DOTALL))

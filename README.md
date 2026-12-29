@@ -1473,7 +1473,7 @@ Kurum sahibi bir geliştiriciyi tek bir uygulamaya davet eder. idpass geliştiri
 2. Geliştirici kendi davetlerini görür ve istediği daveti kabul eder.
 3. Kabulden sonra aynı sayfada uygulamanın dönüş adreslerini görür ve yeni adres ekler.
 
-E-posta kaybolursa kurum sahibi aynı kişiyi yeniden davet eder. Yeni e-posta, son e-postadan en az 10 dakika sonra gider. Kurum sahibi `/invitations` adresini kendisi de iletebilir. Bir kişi bir günde en çok 50 davet e-postası gönderebilir. Bir kişiye bir günde en çok 10 davet e-postası gider. Kurum ya da uygulama adında web adresi varsa e-posta bu adı yazmaz. Kapalı uygulamaya davet gönderilmez.
+E-posta kaybolursa kurum sahibi aynı kişiyi yeniden davet eder. Yeni e-posta, son e-postadan en az 10 dakika sonra gider. Son e-posta gidemediyse yenisi hemen sıraya girer. Kurum sahibi `/invitations` adresini kendisi de iletebilir. Bir kişi 24 saatte en çok 50 davet e-postası gönderebilir. Gidemeyen e-postalar da bu sayıya girer. Bir kişiye 24 saatte en çok 10 davet e-postası gider. Gidemeyen e-postalar bu sayıya girmez. Gidemeyenlerle birlikte sınır 30 olur. Kurum ya da uygulama adında web adresi varsa e-posta bu adı yazmaz. Kapalı uygulamaya davet gönderilmez.
 
 E-postanın gitmesi için sitede şu ayarlar gerekir:
 
