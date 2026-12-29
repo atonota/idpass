@@ -58,16 +58,39 @@ async function startServer() {
   origin = 'http://127.0.0.1:' + server.address().port
 }
 
+// Chromium creates the file first and writes its two lines later. A busy machine can need more than ten seconds.
+async function connect(portFile) {
+  for (let i = 0; i < 600; i++) {
+    const [port, path] = existsSync(portFile) ? readFileSync(portFile, 'utf8').trim().split('\n') : []
+    if (path) {
+      const socket = new WebSocket(`ws://127.0.0.1:${port}${path}`)
+      await new Promise((done, fail) => { socket.onopen = done; socket.onerror = () => fail(new Error('Chromium bağlantısı açılmadı.')) })
+      return socket
+    }
+    await new Promise(done => setTimeout(done, 50))
+  }
+  throw new Error('Chromium 30 saniyede açılmadı.')
+}
+
 // A real Chromium driven over the DevTools protocol. No extra package is needed.
 async function launchChrome() {
   const profile = mkdtempSync(join(tmpdir(), 'id-p294-chrome-'))
   const proc = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
     '--no-first-run', '--no-default-browser-check', 'about:blank'], {stdio: 'ignore'})
-  const portFile = join(profile, 'DevToolsActivePort')
-  for (let i = 0; i < 200 && !existsSync(portFile); i++) await new Promise(done => setTimeout(done, 50))
-  const [port, path] = readFileSync(portFile, 'utf8').trim().split('\n')
-  const socket = new WebSocket(`ws://127.0.0.1:${port}${path}`)
-  await new Promise((done, fail) => { socket.onopen = done; socket.onerror = fail })
+  const gone = new Promise(done => { proc.once('exit', done); proc.once('error', done) })
+  const stop = async () => {
+    proc.kill('SIGKILL')
+    await gone
+    rmSync(profile, {recursive: true, force: true, maxRetries: 5})
+  }
+  let socket
+  try {
+    socket = await connect(join(profile, 'DevToolsActivePort'))
+  } catch (error) {
+    // A Chromium that stays open keeps this process alive, and the run ends only at the job's time limit.
+    await stop()
+    throw error
+  }
   let next = 0
   const waiting = new Map()
   socket.onmessage = ({data}) => {
@@ -80,7 +103,8 @@ async function launchChrome() {
   }
   const send = (method, params = {}, sessionId) => new Promise((done, fail) => {
     const id = ++next
-    waiting.set(id, {done, fail})
+    const timer = setTimeout(() => { waiting.delete(id); fail(new Error(`Chromium yanıt vermedi: ${method}`)) }, 30_000)
+    waiting.set(id, {done: value => { clearTimeout(timer); done(value) }, fail: error => { clearTimeout(timer); fail(error) }})
     socket.send(JSON.stringify({id, method, params, sessionId}))
   })
   return {
@@ -96,9 +120,7 @@ async function launchChrome() {
     },
     async close() {
       socket.close()
-      proc.kill()
-      await new Promise(done => proc.once('exit', done))
-      rmSync(profile, {recursive: true, force: true})
+      await stop()
     },
   }
 }
