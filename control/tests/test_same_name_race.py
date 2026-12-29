@@ -111,6 +111,24 @@ class SameNameRaceTest(unittest.TestCase):
                 del mails[:]
                 del self.site.tables["Idpass Application Developer"][:]
 
+    def test_an_invitation_keeps_its_lock_until_the_mail_is_queued(self):
+        organization = organizations.create_organization(organization_name="Ada")["name"]
+        app = applications.register(organization=organization, application_name="Portal", environment="test")
+        site, calls = self.site, []
+        get_value, commit, sendmail = site.db.get_value, site.db.commit, site.sendmail
+
+        def read(doctype, *args, for_update=False, **options):
+            if for_update:
+                calls.append(doctype)
+            return get_value(doctype, *args, for_update=for_update, **options)
+
+        site.db.get_value = read
+        site.db.commit = lambda: (calls.append("commit"), commit())
+        site.sendmail = lambda **message: (calls.append("mail"), sendmail(**message))[1]
+        team.invite(client_id=app["client_id"], email="yeni@deneme.example")
+        # A commit in between would let the next request count before this mail is there.
+        self.assertEqual(calls, ["commit", "DocType", "Idpass Application", "mail"])
+
     def test_the_second_request_gets_the_same_organization(self):
         first = []
         self.save_during_the_wait(

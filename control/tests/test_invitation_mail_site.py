@@ -97,7 +97,12 @@ class InvitationMailSiteTest(unittest.TestCase):
             self.invite_together(("DAILY_LIMIT_PER_PERSON", 1), lambda _number: f"bir-{tag}@davet.example"), refused
         )
         frappe.db.rollback()  # See what the threads have saved.
-        sent = frappe.db.count("Email Queue", {"owner": OWNER})
+        # The same messages that invitation_mail counts, also on a site that was used on an earlier day.
+        day = frappe.utils.add_days(frappe.utils.now_datetime(), -1)
+        sent = frappe.db.count(
+            "Email Queue",
+            {"owner": OWNER, "reference_doctype": "Idpass Application Developer", "creation": [">", day]},
+        )
         self.assertEqual(
             self.invite_together(("DAILY_LIMIT", sent + 1), lambda number: f"kisi{number}-{tag}@davet.example"), refused
         )
