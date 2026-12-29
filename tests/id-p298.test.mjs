@@ -7,7 +7,7 @@
 // Neither a Node virtual authenticator nor Chromium CDP WebAuthn counts as physical phone verification:
 // real iOS/Android phone acceptance (node sdk/mobile/trial.mjs IP-P03 <ios|android> --guide) remains separate.
 import assert from 'node:assert/strict'
-import {execFileSync, spawn, spawnSync} from 'node:child_process'
+import {execFileSync, spawnSync} from 'node:child_process'
 import {createPublicKey, generateKeyPairSync, randomBytes, randomUUID, sign, verify} from 'node:crypto'
 import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs'
 import {createServer} from 'node:http'
@@ -17,6 +17,7 @@ import test from 'node:test'
 import {fileURLToPath} from 'node:url'
 import {Idpass} from '@atonota/idpass'
 import {KEYCLOAK_IMAGE} from '../cluster.mjs'
+import {openChromium} from './chromium.mjs'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const shippedRealm = JSON.parse(readFileSync(join(ROOT, 'keycloak.json'), 'utf8'))
@@ -620,37 +621,8 @@ window.trialReady = auth.start()
   // 3. Start real Chromium via CDP.
   const profile = join(work, 'chrome')
   mkdirSync(profile)
-  const proc = spawn(chromeBinary, [
-    '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
-    '--no-first-run', '--no-default-browser-check', 'about:blank',
-  ], {stdio: 'ignore'})
-  live.chromeProc = proc
-  const portFile = join(profile, 'DevToolsActivePort')
-  await waitFor(() => existsSync(portFile), 'Chromium DevToolsActivePort')
-  const [cPort, cPath] = readFileSync(portFile, 'utf8').trim().split('\n')
-  const socket = new WebSocket(`ws://127.0.0.1:${cPort}${cPath}`)
-  await new Promise((done, fail) => { socket.onopen = done; socket.onerror = fail })
-  live.socket = socket
-
-  let seq = 0
-  const pending = new Map()
-  const listeners = new Set()
-  socket.onmessage = ({data}) => {
-    const msg = JSON.parse(data)
-    if (!msg.id) {
-      for (const fn of listeners) fn(msg)
-      return
-    }
-    const entry = pending.get(msg.id)
-    pending.delete(msg.id)
-    if (msg.error) entry.fail(new Error(msg.error.message))
-    else entry.done(msg.result)
-  }
-  const cdp = (method, params = {}, sessionId) => new Promise((done, fail) => {
-    const id = ++seq
-    pending.set(id, {done, fail})
-    socket.send(JSON.stringify({id, method, params, sessionId}))
-  })
+  live.browser = await openChromium({binary: chromeBinary, profile})
+  const {send: cdp, on} = live.browser
 
   live.openDeviceContext = async promptLabel => {
     const {browserContextId} = await cdp('Target.createBrowserContext')
@@ -670,12 +642,11 @@ window.trialReady = auth.start()
         automaticPresenceSimulation: true,
       },
     })
-    const onDialog = msg => {
+    const stopDialogs = on(msg => {
       if (msg.sessionId === sessionId && msg.method === 'Page.javascriptDialogOpening') {
         call('Page.handleJavaScriptDialog', {accept: true, promptText: promptLabel}).catch(() => {})
       }
-    }
-    listeners.add(onDialog)
+    })
     const evalJs = async expression => {
       const {result, exceptionDetails} = await call('Runtime.evaluate', {
         expression,
@@ -691,7 +662,7 @@ window.trialReady = auth.start()
       evalJs,
       url: () => evalJs('location.href'),
       close: async () => {
-        listeners.delete(onDialog)
+        stopDialogs()
         await cdp('Target.disposeBrowserContext', {browserContextId}).catch(() => {})
       },
     }
@@ -710,8 +681,7 @@ window.trialReady = auth.start()
 
 test.after(async () => {
   if (!live) return
-  try { live.socket?.close() } catch {}
-  try { live.chromeProc?.kill() } catch {}
+  await live.browser?.close()
   try { live.server?.close() } catch {}
   spawnSync('docker', ['rm', '-f', live.container], {stdio: 'ignore'})
   rmSync(live.work, {recursive: true, force: true})

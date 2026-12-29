@@ -3,12 +3,13 @@
 // Two trial apps open one after the other in the same tab. Only local trial data is used.
 // IDPASS_CHROME  optional Chromium path. Without a Chromium the browser tests are skipped, not passed.
 import assert from 'node:assert/strict'
-import {execFileSync, spawn} from 'node:child_process'
-import {cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync} from 'node:fs'
+import {execFileSync} from 'node:child_process'
+import {cpSync, existsSync, mkdtempSync, readdirSync, rmSync} from 'node:fs'
 import {homedir, tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {after, before, test} from 'node:test'
 import {fileURLToPath, pathToFileURL} from 'node:url'
+import {openChromium} from './chromium.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 
@@ -58,55 +59,11 @@ async function startServer() {
   origin = 'http://127.0.0.1:' + server.address().port
 }
 
-// Chromium creates the file first and writes its two lines later. A busy machine can need more than ten seconds.
-async function connect(portFile) {
-  for (let i = 0; i < 600; i++) {
-    const [port, path] = existsSync(portFile) ? readFileSync(portFile, 'utf8').trim().split('\n') : []
-    if (path) {
-      const socket = new WebSocket(`ws://127.0.0.1:${port}${path}`)
-      await new Promise((done, fail) => { socket.onopen = done; socket.onerror = () => fail(new Error('Chromium bağlantısı açılmadı.')) })
-      return socket
-    }
-    await new Promise(done => setTimeout(done, 50))
-  }
-  throw new Error('Chromium 30 saniyede açılmadı.')
-}
-
 // A real Chromium driven over the DevTools protocol. No extra package is needed.
 async function launchChrome() {
   const profile = mkdtempSync(join(tmpdir(), 'id-p294-chrome-'))
-  const proc = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
-    '--no-first-run', '--no-default-browser-check', 'about:blank'], {stdio: 'ignore'})
-  const gone = new Promise(done => { proc.once('exit', done); proc.once('error', done) })
-  const stop = async () => {
-    proc.kill('SIGKILL')
-    await gone
-    rmSync(profile, {recursive: true, force: true, maxRetries: 5})
-  }
-  let socket
-  try {
-    socket = await connect(join(profile, 'DevToolsActivePort'))
-  } catch (error) {
-    // A Chromium that stays open keeps this process alive, and the run ends only at the job's time limit.
-    await stop()
-    throw error
-  }
-  let next = 0
-  const waiting = new Map()
-  socket.onmessage = ({data}) => {
-    const message = JSON.parse(data)
-    const entry = message.id && waiting.get(message.id)
-    if (!entry) return
-    waiting.delete(message.id)
-    if (message.error) entry.fail(new Error(message.error.message))
-    else entry.done(message.result)
-  }
-  const send = (method, params = {}, sessionId) => new Promise((done, fail) => {
-    const id = ++next
-    const timer = setTimeout(() => { waiting.delete(id); fail(new Error(`Chromium yanıt vermedi: ${method}`)) }, 30_000)
-    waiting.set(id, {done: value => { clearTimeout(timer); done(value) }, fail: error => { clearTimeout(timer); fail(error) }})
-    socket.send(JSON.stringify({id, method, params, sessionId}))
-  })
+  const browser = await openChromium({binary: chrome, profile})
+  const {send} = browser
   return {
     async open(url) {
       const {targetId} = await send('Target.createTarget', {url})
@@ -118,10 +75,7 @@ async function launchChrome() {
         return result.value
       }
     },
-    async close() {
-      socket.close()
-      await stop()
-    },
+    close: browser.close,
   }
 }
 

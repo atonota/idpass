@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {execFileSync, spawn, spawnSync} from 'node:child_process'
+import {execFileSync, spawnSync} from 'node:child_process'
 import {randomBytes} from 'node:crypto'
 import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs'
 import {createServer} from 'node:https'
@@ -8,6 +8,7 @@ import {homedir, tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {KEYCLOAK_IMAGE} from '../cluster.mjs'
+import {openChromium} from './chromium.mjs'
 
 // ID-P322 (IP-P27): the packed @atonota/idpass is installed into a clean TypeScript project.
 // The project type checks the sdk/typescript sample, compiles it and opens it in a real Chromium.
@@ -185,32 +186,8 @@ function serve(dir, tls) {
 async function launchChrome(work) {
   const profile = join(work, 'chrome')
   mkdirSync(profile)
-  const proc = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
-    '--ignore-certificate-errors', '--no-first-run', '--no-default-browser-check', 'about:blank'], {stdio: 'ignore'})
-  const portFile = join(profile, 'DevToolsActivePort')
-  await until(() => existsSync(portFile), 'Chromium')
-  const [port, path] = readFileSync(portFile, 'utf8').trim().split('\n')
-  const socket = new WebSocket(`ws://127.0.0.1:${port}${path}`)
-  await new Promise((done, fail) => { socket.onopen = done; socket.onerror = fail })
-  let next = 0
-  const waiting = new Map()
-  const events = new Set()
-  socket.onmessage = ({data}) => {
-    const message = JSON.parse(data)
-    if (!message.id) {
-      for (const listener of events) listener(message)
-      return
-    }
-    const entry = waiting.get(message.id)
-    waiting.delete(message.id)
-    if (message.error) entry.fail(new Error(message.error.message))
-    else entry.done(message.result)
-  }
-  const send = (method, params = {}, sessionId) => new Promise((done, fail) => {
-    const id = ++next
-    waiting.set(id, {done, fail})
-    socket.send(JSON.stringify({id, method, params, sessionId}))
-  })
+  const browser = await openChromium({binary: chrome, profile, args: ['--ignore-certificate-errors']})
+  const {send} = browser
   return {
     // Each person gets a fresh browser profile with its own cookies and storage.
     async tab() {
@@ -229,7 +206,7 @@ async function launchChrome(work) {
         // Changes the body of every response whose address matches the pattern.
         async rewrite(urlPattern, change) {
           const changed = []
-          events.add(async message => {
+          browser.on(async message => {
             if (message.sessionId !== sessionId || message.method !== 'Fetch.requestPaused') return
             const {requestId, request, responseStatusCode, responseHeaders} = message.params
             if (request.method !== 'POST' || responseStatusCode === undefined) {
@@ -252,11 +229,7 @@ async function launchChrome(work) {
         close: () => send('Target.disposeBrowserContext', {browserContextId}).catch(() => {}),
       }
     },
-    async close() {
-      socket.close()
-      proc.kill()
-      await new Promise(done => proc.once('exit', done))
-    },
+    close: browser.close,
   }
 }
 
