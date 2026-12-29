@@ -72,7 +72,7 @@ class SalesDocumentTest(unittest.TestCase):
         self.assertEqual(doc["balance"], "72.00")
 
         html = render(doc)
-        for text in ("Satış belgesi", "Deneme Kurum", "72.00 USD", "Tutarlara KDV dahil değildir.", "2026-12",
+        for text in ("Satış belgesi", "Deneme Kurum", "72.00 USD", "Bu bölümdeki tutarlara vergi dahil değildir.", "2026-12",
                      "Bu belge e-fatura yerine geçmez."):
             self.assertIn(text, html)
 

@@ -41,7 +41,7 @@ class Refunds:
         if row["name"] in self.failures:
             return False
         self.failures[row["name"]] = {"settled_at": None, "settled_by": None, "settled_cents": 0,
-                                      "settlement_reference": None, **row}
+                                      "settlement_reference": None, "tax_cents": 0, "settled_tax_cents": 0, **row}
         return True
 
     def settle_failure(self, name, values):

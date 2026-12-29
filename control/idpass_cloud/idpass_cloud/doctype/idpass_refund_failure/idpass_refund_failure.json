@@ -9,6 +9,7 @@
   "invoice",
   "organization",
   "amount_cents",
+  "tax_cents",
   "currency",
   "payment_intent",
   "failure_reason",
@@ -18,6 +19,7 @@
   "settled_at",
   "settled_by",
   "settled_cents",
+  "settled_tax_cents",
   "settlement_reference",
   "reported_by",
   "report_reference"
@@ -52,7 +54,16 @@
    "non_negative": 1,
    "in_list_view": 1,
    "read_only": 1,
-   "description": "Amount owed in cents."
+   "description": "Amount owed in cents, without tax."
+  },
+  {
+   "fieldname": "tax_cents",
+   "label": "Tax Cents",
+   "fieldtype": "Long Int",
+   "non_negative": 1,
+   "read_only": 1,
+   "default": "0",
+   "description": "Tax in the failed refund. The debt is the amount and the tax."
   },
   {
    "fieldname": "currency",
@@ -132,7 +143,16 @@
    "default": "0",
    "non_negative": 1,
    "read_only": 1,
-   "description": "Money returned outside the payment provider, in cents. Zero if other records of the invoice carry it."
+   "description": "Money returned outside the payment provider, in cents, without tax. Zero if other records of the invoice carry it."
+  },
+  {
+   "fieldname": "settled_tax_cents",
+   "label": "Settled Tax Cents",
+   "fieldtype": "Long Int",
+   "non_negative": 1,
+   "read_only": 1,
+   "default": "0",
+   "description": "Tax part of the money sent outside the provider."
   },
   {
    "fieldname": "settlement_reference",

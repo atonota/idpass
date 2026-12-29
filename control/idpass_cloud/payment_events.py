@@ -223,10 +223,10 @@ def _stripe_moment(value: object, now: datetime) -> str:
 
 
 def _keep_refund(refund_id: str, amount: int, currency: str, intent: str, charge, details: dict, *,
-                 invoices, entitlements, refunds, now: datetime, log, made: str) -> dict:
+                 invoices, entitlements, refunds, now: datetime, log, made: str, tax: int | None = 0) -> dict:
     """One verified refund of any provider is kept once and lowers the paid balance once.
 
-    made is when the provider created the refund.
+    made is when the provider created the refund. amount excludes tax. tax None: the notice did not say it.
     """
     def kept(reason):
         if log is not None:
@@ -251,10 +251,13 @@ def _keep_refund(refund_id: str, amount: int, currency: str, intent: str, charge
     result = refunds.record_once({
         "name": refund_id, "invoice": invoice["name"], "organization": invoice["organization"],
         "amount_cents": amount, "currency": invoice["currency"], "payment_intent": intent, "charge": charge,
-        "created_at": made, "refunded_at": _moment_text(now),
+        "tax_cents": tax or 0, "tax_known": int(tax is not None), "created_at": made, "refunded_at": _moment_text(now),
     })
     if not isinstance(result, Mapping) or result.get("created") is not True:
         return _result("duplicate")
+    if tax is None and log is not None:
+        # The refund counts. If it fails later, a person must read the tax from Paddle's page.
+        log("refund-tax-unknown", details)
     if not _count_refunds(invoice, invoices=invoices, entitlements=entitlements, refunds=refunds, now=now):
         # An earlier refund may have failed and its notice is still on the way. The row waits for it.
         return kept("refund-too-large")
@@ -427,16 +430,20 @@ def _apply_paddle_refund(event: Mapping, data: Mapping, *, invoices, entitlement
     amount = _cents(totals.get("subtotal")) if isinstance(totals, Mapping) else None
     if not isinstance(refund_id, str) or not PADDLE_ADJUSTMENT.fullmatch(refund_id) \
             or not isinstance(transaction, str) or not PADDLE_TRANSACTION.fullmatch(transaction) \
-            or not isinstance(currency, str) or not amount:
+            or not isinstance(currency, str) or amount is None \
+            or not (amount or _cents(totals.get("tax"))):  # A refund may return the tax alone.
         return _result("rejected", "bad-event")
     details = {"event": event.get("event_id"), "refund": refund_id, "payment_intent": transaction, "amount": amount}
+    tax = _cents(totals.get("tax"))
+    if tax is not None and _cents(totals.get("total")) != amount + tax:
+        tax = None
     try:
         moment = datetime.fromisoformat(data.get("created_at"))
         made = _moment_text(moment if moment.tzinfo is not None else now)
     except (TypeError, ValueError):
         made = _moment_text(now)
     return _keep_refund(refund_id, amount, currency, transaction, None, details, invoices=invoices,
-                        entitlements=entitlements, refunds=refunds, now=now, log=log, made=made)
+                        entitlements=entitlements, refunds=refunds, now=now, log=log, made=made, tax=tax)
 
 
 def handle_webhook(raw: bytes, signature: str, *, secret: str, invoices, entitlements,
