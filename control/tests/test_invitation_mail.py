@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime
 import pathlib
+import re
 import sys
 import unittest
 import unittest.mock
@@ -144,6 +145,17 @@ class InvitationMailTest(unittest.TestCase):
             self.invite()
         self.assertEqual((self.mails, self.site.tables[DEVELOPER]), ([], []))
 
+    def test_nothing_in_the_mail_loads_from_outside(self):
+        outside = r"""<(?:img|link|script|iframe)\b|url\(|@import|\bsrc\s*=|background\s*="""
+        for bad in ('<img src="https://a.example/x.png">', "<style>@import 'x'</style>", "background:url(x)"):
+            self.assertRegex(bad, outside)
+        self.invite()
+        html = render(self.mails[-1], "html")
+        self.assertNotRegex(html, outside)
+        # Mail programs may remove the drawn mark. The name beside it is text, and is read only once.
+        self.assertRegex(html, r'<svg [^>]*aria-hidden="true"')
+        self.assertIn("idpass", re.sub(r"<svg.*?</svg>", "", html, flags=re.DOTALL))
+
     def no_account(self, **_message):
         raise self.site.OutgoingEmailError("no account")
 
@@ -201,6 +213,10 @@ class InvitationMailTest(unittest.TestCase):
         with self.assertRaises(self.site.RateLimitExceededError):
             self.invite()
         self.invite("baskasi@ada.example")
+        # A mail that did not leave did not reach the person.
+        for row in self.mails:
+            row["status"] = "Error"
+        self.invite()
 
     def reason(self, **request):
         """The panel cannot show our text. It needs a fixed word for every refusal."""
@@ -242,8 +258,10 @@ class InvitationMailTest(unittest.TestCase):
         self.mails[-1]["status"] = "Error"
         self.assertIs(failed(), True)
         self.later(minutes=1)
-        self.invite()  # The newer mail counts.
+        self.invite()  # The newer mail counts, in whatever order the rows come.
+        self.mails.reverse()
         self.assertIs(failed(), False)
+        self.mails.reverse()
         self.mails[-1]["status"] = "Error"
         self.site.tables[DEVELOPER][0]["status"] = "Accepted"
         self.assertIs(failed(), False)

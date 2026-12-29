@@ -310,8 +310,10 @@ class IsolatedFrappeSite:
         for row in self._find(doctype, name):
             row.update(updates)
 
-    def get_all(self, doctype: str, filters=None, fields=None, pluck: str | None = None, **_kwargs) -> list:
+    def get_all(self, doctype: str, filters=None, fields=None, pluck: str | None = None, order_by=None, **_kwargs) -> list:
         rows = self._find(doctype, filters or {})
+        if order_by == "creation asc":
+            rows.sort(key=lambda row: str(row.get("creation") or ""))
         if pluck is not None:
             return [row.get(pluck) for row in rows]
         if fields is not None:

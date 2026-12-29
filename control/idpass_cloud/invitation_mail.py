@@ -59,7 +59,7 @@ class FrappeInvitationMail:
     def send(self, *, client_id: str, organization: str, email: str) -> bool:
         """Queue the message of one waiting invitation. The caller has checked the owner.
 
-        False means that a message went out just before, so no second one follows.
+        False means that a message was queued or sent just before, so no second one follows.
         """
         f = self._frappe
         app = f.db.get_value(
@@ -92,7 +92,7 @@ class FrappeInvitationMail:
         )
         if sent >= DAILY_LIMIT:
             raise team.TooManyInvitations(
-                f"Bir günde en çok {DAILY_LIMIT} davet e-postası gönderebilirsiniz. Yarın yeniden deneyin",
+                f"Bir günde en çok {DAILY_LIMIT} davet e-postası gönderebilirsiniz. 24 saat sonra yeniden deneyin",
                 "invitation_sender_limit",
             )
 
@@ -102,12 +102,13 @@ class FrappeInvitationMail:
             {
                 **queued,
                 "reference_name": ["in", of_person],
+                "status": ["!=", "Error"],  # The person never got these.
                 "creation": [">", now - datetime.timedelta(days=1)],
             },
         )
         if received >= DAILY_LIMIT_PER_PERSON:
             raise team.TooManyInvitations(
-                "Bu kişiye bugün çok sayıda davet e-postası gitti. Yarın yeniden deneyin",
+                "Bu kişiye bugün çok sayıda davet e-postası gitti. 24 saat sonra yeniden deneyin",
                 "invitation_person_limit",
             )
 

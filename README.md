@@ -1496,7 +1496,7 @@ Davet isteği reddedilirse yanıtta `idpass_error` alanı nedeni yazar:
 | `invitation_mail_refused` | 417 | Kişi bu sitenin e-postalarını almıyor. |
 | `application_disabled` | 417 | Uygulama kapalı. |
 
-Başarılı yanıttaki `email_queued` alanı yeni e-posta sıraya girince `true` olur. Son 10 dakikada e-posta gittiyse `false` olur. Davet listesindeki `email_failed` alanı, son e-posta gidemediyse `true` olur.
+Başarılı yanıttaki `email_queued` alanı yeni e-posta sıraya girince `true` olur. Son 10 dakikada bir e-posta hazırlandıysa `false` olur. O e-posta gitmiş ya da hâlâ sırada olabilir. Davet listesindeki `email_failed` alanı, son e-posta gidemediyse `true` olur.
 
 Kişi yalnız kendi davetini görür ve kabul eder. Kabul edilen yetki yalnız o uygulamanın bağlantısı içindir. Kapalı uygulamada davet kabul edilmez ve adres eklenmez. Geliştirici uygulamanın ortamını, aboneliğini ve ödemesini değiştiremez.
 

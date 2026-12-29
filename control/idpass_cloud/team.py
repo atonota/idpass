@@ -147,7 +147,7 @@ def invite_developer(body: object, *, session, access, store, mail) -> dict:
     access.is_owner(user, organization) -> bool
     store.application_organization(client_id) -> str | None
     store.save_invitation(client_id=, organization=, email=, scope=) -> {client_id, email, scope, status}
-    mail.send(client_id=, organization=, email=) -> bool    False if a message went out just before
+    mail.send(client_id=, organization=, email=) -> bool    False if one was queued or sent just before
 
     It puts the message in the queue. If it cannot, the
     whole request fails, so that no new invitation stays that nobody hears about. An earlier one stays.

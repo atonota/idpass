@@ -1,5 +1,7 @@
 {#- The frame of every e-mail of this app. Mail programs load no outside style, so the style is inline.
 The colors and sizes are those of theme/email/html/template.ftl. "content" is finished, escaped HTML.
+The mark is inline SVG. Some mail programs remove it, so the brand name is real text beside it.
+Nothing in a message may load from outside. test_invitation_mail.py checks this.
 The fixed table layout lets a very long name break, so the message still fits a phone. -#}
 <!DOCTYPE html>
 <html lang="tr">
@@ -17,7 +19,7 @@ The fixed table layout lets a very long name break, so the message still fits a 
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;table-layout:fixed;">
 <tr>
 <td style="padding:0 8px 16px 8px;font-family:Outfit, 'Segoe UI', Helvetica, Arial, sans-serif;font-size:18px;line-height:24px;font-weight:600;color:#1b1f24;">
-<span style="display:inline-block;width:8px;height:8px;border:4px solid #ffffff;border-radius:50%;background-color:#00aacc;vertical-align:middle;box-shadow:0 0 0 3px #1b1f24;"></span><span style="vertical-align:middle;">&nbsp;&nbsp;idpass</span>
+<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 22 22" aria-hidden="true" style="vertical-align:middle;"><circle cx="11" cy="11" r="9.5" fill="#ffffff" stroke="#1b1f24" stroke-width="3"/><circle cx="11" cy="11" r="4" fill="#00aacc"/></svg><span style="vertical-align:middle;">&nbsp;&nbsp;idpass</span>
 </td>
 </tr>
 <tr>
