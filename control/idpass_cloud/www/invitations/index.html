@@ -76,6 +76,9 @@
 </style>
 {% endblock %}
 
+{# The footer of the site has nothing to say here. Without this an empty strip stays under the page. #}
+{% block footer %}{% endblock %}
+
 {% block page_content %}
 <main class="idpass-invitations" lang="{{ lang }}" data-focus-mode="off">
   <div class="iiv-stack iiv-page">
@@ -89,6 +92,7 @@
       <div>
         <div class="iiv-muted">{{ texts.account }}</div>
         <div>{{ account | e }}</div>
+        <a href="/invitations?_lang={{ lang }}&amp;_account=other">{{ texts.switch_account }}</a>
       </div>
       {% if waiting or accepted %}
       <noscript>
@@ -107,7 +111,6 @@
     <section class="iiv-stack" aria-labelledby="iiv-none">
       <h2 id="iiv-none">{{ texts.none_title }}</h2>
       <p>{{ texts.none_other_address }}</p>
-      <p>{{ texts.switch_account }}</p>
     </section>
     {% endif %}
 
@@ -156,7 +159,6 @@
     <section class="iiv-group" aria-labelledby="iiv-no-waiting">
       <h2 id="iiv-no-waiting">{{ texts.no_waiting_title }}</h2>
       <p>{{ texts.no_waiting_help }}</p>
-      <p>{{ texts.switch_account }}</p>
     </section>
     {% endif %}
 

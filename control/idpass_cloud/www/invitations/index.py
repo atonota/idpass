@@ -1,7 +1,7 @@
 """Customer page /invitations: a person sees and accepts their own developer invitations.
 
-The person comes from the signed-in Frappe session only. The page reads only the language from the
-request, so nobody can ask for another person's invitations. Unknown fields have no effect, because the
+The person comes from the signed-in Frappe session only. The page reads only the language and
+the wish to use another account from the request, so nobody can ask for another person's invitations. Unknown fields have no effect, because the
 link is forwarded by hand and mail tools may add fields to it. team.my_invitations() reads the list.
 
 GET never writes. The accept form posts to the existing idpass_cloud.team.accept endpoint. After
@@ -13,7 +13,6 @@ stays closed to an invited developer, because it also changes the environment.
 from __future__ import annotations
 
 import re
-from urllib.parse import quote
 
 try:
     import frappe as _frappe
@@ -21,9 +20,9 @@ except ImportError:  # pragma: no cover - depends on the environment
     _frappe = None
 
 try:  # Frappe site: the app package is importable as idpass_cloud.
-    from idpass_cloud import invitation_texts as _texts, team as _team
+    from idpass_cloud import invitation_texts as _texts, sign_in as _sign_in, team as _team
 except ImportError:  # Repository tests import the app from the repository root.
-    from control.idpass_cloud import invitation_texts as _texts, team as _team
+    from control.idpass_cloud import invitation_texts as _texts, sign_in as _sign_in, team as _team
 
 no_cache = 1
 ROUTE = _team.INVITATIONS_ROUTE
@@ -64,14 +63,15 @@ def get_context(context):
     if getattr(f.request, "method", "GET") not in ("GET", "HEAD"):
         f.throw(texts["bad_request"], f.ValidationError)
 
+    asked = _asked_language(f)
+    back = f"{ROUTE}?_lang={asked}" if asked else ROUTE
+    if f.form_dict.get("_account") == "other":
+        _sign_in.send_guest(f, back, context.lang, other_account=True)
     session = _team.FrappeSessionUser(f)
     try:
         context.account = session.current_user()
     except _team.NotSignedIn:
-        asked = _asked_language(f)
-        back = f"{ROUTE}?_lang={asked}" if asked else ROUTE
-        f.local.flags.redirect_location = "/login?redirect-to=" + quote(back, safe="")
-        raise f.Redirect from None
+        _sign_in.send_guest(f, back, context.lang)
 
     context.title = texts["title"]
     context.script_texts = _texts.script_json(context.lang)

@@ -20,7 +20,6 @@ browser reloads this page, so the screen always shows the choice stored on the s
 from __future__ import annotations
 
 from collections.abc import Mapping
-from urllib.parse import quote
 
 try:
     import frappe as _frappe
@@ -28,9 +27,9 @@ except ImportError:  # pragma: no cover - depends on the environment
     _frappe = None
 
 try:  # Frappe site: the app package is importable as idpass_cloud.
-    from idpass_cloud import applications as _applications, console as _console
+    from idpass_cloud import applications as _applications, console as _console, sign_in as _sign_in
 except ImportError:  # Repository tests import the app from the repository root.
-    from control.idpass_cloud import applications as _applications, console as _console
+    from control.idpass_cloud import applications as _applications, console as _console, sign_in as _sign_in
 
 no_cache = 1
 ROUTE = "/idpass-app-settings"
@@ -40,8 +39,7 @@ FORM_FIELDS = frozenset({"client_id"})
 
 def _login_redirect(f, client_id):
     target = ROUTE if client_id is None else f"{ROUTE}?client_id={client_id}"
-    f.local.flags.redirect_location = "/login?redirect-to=" + quote(target, safe="")
-    raise f.Redirect
+    _sign_in.send_guest(f, target)
 
 
 def _read_form(f) -> dict:

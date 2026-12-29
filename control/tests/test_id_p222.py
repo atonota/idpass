@@ -58,6 +58,8 @@ class FakeFrappe:
         self.session = SimpleNamespace(user=user)
         self.local = SimpleNamespace(flags=SimpleNamespace(redirect_location=None))
         self.sessions = SimpleNamespace(get_csrf_token=lambda: "deneme-csrf")
+        # This site has no connection to the identity service, so a guest gets the page of Frappe.
+        self.db = SimpleNamespace(get_value=lambda doctype, *_args, **_kwargs: None)
 
     def get_all(self, doctype, filters=None, pluck=None, fields=None):
         if doctype == console.MEMBER_DOCTYPE:
@@ -193,7 +195,7 @@ class IdP222Test(unittest.TestCase):
         with mock.patch.object(console, "_frappe", fake):
             with self.assertRaises(Redirect):
                 page.get_context(SimpleNamespace())
-        self.assertEqual(fake.local.flags.redirect_location, "/login?redirect-to=/idpass-apps")
+        self.assertEqual(fake.local.flags.redirect_location, "/login?redirect-to=%2Fidpass-apps")
 
     def test_id_p222_d_names_are_escaped(self):
         table = Table()

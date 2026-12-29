@@ -10,7 +10,7 @@ application number on the screen is the one stored on the server.
 
 from __future__ import annotations
 
-from ... import console
+from ... import console, sign_in
 
 no_cache = 1
 ROUTE = "/idpass-apps"
@@ -23,8 +23,7 @@ def get_context(context):
         session = console.FrappeSessionUser()
         session.current_user()
     except console.NotSignedIn:
-        f.local.flags.redirect_location = "/login?redirect-to=" + ROUTE
-        raise f.Redirect
+        sign_in.send_guest(f, ROUTE)
 
     context.no_cache = 1
     context.title = "Uygulamalarım"
@@ -39,8 +38,7 @@ def get_context(context):
             store=console.FrappeApplicationList(),
         )
     except console.NotSignedIn:
-        f.local.flags.redirect_location = "/login?redirect-to=" + ROUTE
-        raise f.Redirect
+        sign_in.send_guest(f, ROUTE)
     except console.ConsoleError as error:
         # One bad row fails the whole read. Nothing from it is shown.
         context.organizations = []
