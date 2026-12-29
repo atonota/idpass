@@ -1,11 +1,1 @@
-{
-  "config-audit.mjs": 1247,
-  "control/idpass_cloud/payments.py": 1317,
-  "headless.mjs": 5499,
-  "logout.mjs": 1727,
-  "sdk/flutter/example/setup.mjs": 1305,
-  "tests/id-62.test.mjs": 1399,
-  "tests/id-67.test.mjs": 1071,
-  "theme/login/resources/css/identity.css": 1184,
-  "upgrade.mjs": 1273
-}
+{}
