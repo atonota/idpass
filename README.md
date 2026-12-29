@@ -1467,11 +1467,36 @@ Hesabı olmayan kişi 403 yanıtı alır. Yanıtta `idpass_error: "account_missi
 
 ## Ekip davetini kabul etme
 
-Kurum sahibi bir geliştiriciyi tek bir uygulamaya davet eder. idpass davet için e-posta göndermez. Kurum sahibi, sitenin `/invitations` adresini geliştiriciye kendisi iletir. Eski `/idpass-invitations` adresi yeni adrese yönlenir.
+Kurum sahibi bir geliştiriciyi tek bir uygulamaya davet eder. idpass geliştiriciye bir e-posta gönderir. E-posta, sitenin `/invitations` adresini taşır. Eski `/idpass-invitations` adresi yeni adrese yönlenir.
 
-1. Geliştirici bu adresi açar ve davet edilen e-posta adresiyle giriş yapar.
+1. Geliştirici e-postadaki düğmeye basar ve davet edilen e-posta adresiyle giriş yapar. Hesabı yoksa aynı adresle hesap açar.
 2. Geliştirici kendi davetlerini görür ve istediği daveti kabul eder.
 3. Kabulden sonra aynı sayfada uygulamanın dönüş adreslerini görür ve yeni adres ekler.
+
+E-posta kaybolursa kurum sahibi aynı kişiyi yeniden davet eder. Yeni e-posta, son e-postadan en az 10 dakika sonra gider. Son e-posta gidemediyse yenisi hemen sıraya girer. Kurum sahibi `/invitations` adresini kendisi de iletebilir. Bir kişi 24 saatte en çok 50 davet e-postası gönderebilir. Gidemeyen e-postalar da bu sayıya girer. Bir kişiye 24 saatte en çok 10 davet e-postası gider. Gidemeyen e-postalar bu sayıya girmez. Gidemeyenlerle birlikte sınır 30 olur. Kurum ya da uygulama adında web adresi varsa e-posta bu adı yazmaz. “Ltd.Şti.” gibi kısaltmalar web adresi sayılmaz. E-posta noktadan sonra boşluk bırakır. Kapalı uygulamaya davet gönderilmez.
+
+E-postanın gitmesi için sitede şu ayarlar gerekir:
+
+1. `host_name` ayarına sitenin tam adresini yazın. Adres `https://` ile başlamalıdır.
+2. Siteye varsayılan bir giden e-posta hesabı ekleyin.
+3. Zamanlanmış işleri açık tutun. E-postayı sıradan bu işler gönderir.
+4. Giriş ayarında yeni hesap açmaya izin verin.
+5. Giriş hizmetinde e-posta doğrulamasını açık tutun. Yoksa başkası bu adresle hesap açabilir.
+6. Sitede `mute_emails` ayarını kapalı tutun. Bu ayar açıksa e-posta sırada kalır.
+
+İlk iki ayardan biri eksikse davet isteği 503 yanıtı alır. idpass bu durumda yeni daveti de kaydetmez. Daha önce kaydedilen davet geçerli kalır.
+
+Davet isteği reddedilirse yanıtta `idpass_error` alanı nedeni yazar:
+
+| `idpass_error` | Yanıt | Neden |
+| --- | --- | --- |
+| `invitation_mail_failed` | 503 | E-posta gönderilemedi. |
+| `invitation_sender_limit` | 429 | Davet eden kişinin günlük sınırı doldu. |
+| `invitation_person_limit` | 429 | Davet edilen kişinin günlük sınırı doldu. |
+| `invitation_mail_refused` | 417 | Kişi bu sitenin e-postalarını almıyor. |
+| `application_disabled` | 417 | Uygulama kapalı. |
+
+Başarılı yanıttaki `email_queued` alanı yeni e-posta sıraya girince `true` olur. Son 10 dakikada bir e-posta hazırlandıysa `false` olur. O e-posta gitmiş ya da hâlâ sırada olabilir. Davet listesindeki `email_failed` alanı, son e-posta gidemediyse `true` olur.
 
 Kişi yalnız kendi davetini görür ve kabul eder. Kabul edilen yetki yalnız o uygulamanın bağlantısı içindir. Kapalı uygulamada davet kabul edilmez ve adres eklenmez. Geliştirici uygulamanın ortamını, aboneliğini ve ödemesini değiştiremez.
 

@@ -1,0 +1,12 @@
+{{ title }}
+
+{{ organization_name or "Bir kurum" }} sizi {% if application_name %}{{ application_name }} uygulaması{% else %}bir uygulama{% endif %} için davet etti.
+
+Daveti kabul ederseniz bu uygulamaya dönüş adresi ekleyebilirsiniz. Dönüş adresi, kişinin giriş yapınca döndüğü adrestir.
+
+1. Bu adresi açın: {{ address }}
+2. idpass hesabınız varsa şu e-posta adresiyle giriş yapın: {{ email }}
+3. idpass hesabınız yoksa aynı e-posta adresiyle yeni hesap açın. Size bir e-posta daha gelir. O e-postadaki düğmeye basın.
+4. Açılan sayfada “Daveti kabul et” düğmesine basın.
+
+Bu kurumu tanımıyorsanız bu e-postayı silin. Siz kabul etmeden size yetki verilmez.

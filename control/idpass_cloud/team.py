@@ -53,7 +53,14 @@ MAX_EMAIL_LENGTH = 254
 
 
 class TeamError(Exception):
-    """Base error. The message is safe to show to the user."""
+    """Base error. The message is safe to show to the user.
+
+    `reason` is a fixed word for a caller that shows its own text, such as the panel.
+    """
+
+    def __init__(self, message: str, reason: str | None = None):
+        super().__init__(message)
+        self.reason = reason
 
 
 class InvalidRequest(TeamError):
@@ -65,6 +72,10 @@ class NotSignedIn(TeamError):
 
 
 class PermissionDenied(TeamError):
+    pass
+
+
+class TooManyInvitations(TeamError):
     pass
 
 
@@ -129,13 +140,17 @@ def _is_owner(access, user: str, organization: str) -> bool:
         return False
 
 
-def invite_developer(body: object, *, session, access, store) -> dict:
+def invite_developer(body: object, *, session, access, store, mail) -> dict:
     """The organization owner invites a developer to manage one application's connection.
 
     session.current_user() -> str
     access.is_owner(user, organization) -> bool
     store.application_organization(client_id) -> str | None
     store.save_invitation(client_id=, organization=, email=, scope=) -> {client_id, email, scope, status}
+    mail.send(client_id=, organization=, email=) -> bool    False if one was queued or sent just before
+
+    It puts the message in the queue. If it cannot, the
+    whole request fails, so that no new invitation stays that nobody hears about. An earlier one stays.
     """
     body = _fields(body, frozenset({"client_id", "email"}))
     client_id = _client_id(body["client_id"])
@@ -164,18 +179,27 @@ def invite_developer(body: object, *, session, access, store) -> dict:
         or record.get("status") not in (INVITED, ACCEPTED)
     ):
         raise SaveFailed("Davet kaydedilemedi")
+    queued = False
+    if record["status"] == INVITED:
+        try:
+            queued = mail.send(client_id=client_id, organization=organization, email=email)
+        except BACKEND_ERRORS:
+            raise SaveFailed(
+                "Davet e-postası gönderilemedi. Biraz sonra yeniden deneyin", "invitation_mail_failed"
+            ) from None
     return {
         "client_id": client_id,
         "email": email,
         "scope": CONNECTION_SCOPE,
         "status": record["status"],
+        "email_queued": queued,
     }
 
 
 def list_invitations(body: object, *, session, access, store) -> dict:
     """The organization owner sees who is invited to one application.
 
-    store.invitations_of(client_id, organization) -> list[{client_id, organization, user, status}]
+    store.invitations_of(client_id, organization) -> list[{client_id, organization, user, status, email_failed}]
     """
     body = _fields(body, frozenset({"client_id"}))
     client_id = _client_id(body["client_id"])
@@ -201,7 +225,13 @@ def list_invitations(body: object, *, session, access, store) -> dict:
             or row.get("status") not in (INVITED, ACCEPTED)
         ):
             raise failed
-        invitations.append({"email": row["user"], "status": row["status"]})
+        invitations.append(
+            {
+                "email": row["user"],
+                "status": row["status"],
+                "email_failed": row["status"] == INVITED and row.get("email_failed") is True,
+            }
+        )
     return {"client_id": client_id, "invitations": sorted(invitations, key=lambda i: i["email"])}
 
 
@@ -406,6 +436,9 @@ class FrappeTeamStore:
         row = self._application(client_id)
         if not row or row.get("organization") != organization:
             raise LookupError("application")
+        if row.get("disabled"):
+            # accept_invitation() refuses it too, so the message would lead nowhere.
+            raise InvalidRequest("Bu uygulama kapalı. Davet gönderemezsiniz", "application_disabled")
         existing = f.db.get_value(
             DEVELOPER_DOCTYPE,
             {"application": row["name"], "user": email},
@@ -441,13 +474,15 @@ class FrappeTeamStore:
         }
 
     def invitations_of(self, client_id: str, organization: str) -> list:
-        return list(
-            self._frappe.get_all(
-                DEVELOPER_DOCTYPE,
-                filters={"client_id": client_id, "organization": organization},
-                fields=["client_id", "organization", "user", "status"],
-            )
+        from .invitation_mail import failed_mails
+
+        rows = self._frappe.get_all(
+            DEVELOPER_DOCTYPE,
+            filters={"client_id": client_id, "organization": organization},
+            fields=["name", "client_id", "organization", "user", "status"],
         )
+        failed = failed_mails(self._frappe, [row["name"] for row in rows])
+        return [{**row, "email_failed": row["name"] in failed} for row in rows]
 
     def invitations_for(self, user: str) -> list:
         f = self._frappe
@@ -590,18 +625,25 @@ def _call(fn, body, **deps):
     except (NotSignedIn, PermissionDenied) as error:
         f.throw(str(error), f.PermissionError)
     except TeamError as error:
+        if error.reason:
+            f.local.response["idpass_error"] = error.reason
+        if isinstance(error, TooManyInvitations):
+            f.throw(str(error), f.RateLimitExceededError)
         f.throw(str(error), error_type(f, error))
 
 
 @_endpoint(["POST"])
 def invite(**body):
     """Frappe endpoint: idpass_cloud.team.invite"""
+    from .invitation_mail import FrappeInvitationMail
+
     return _call(
         invite_developer,
         body,
         session=FrappeSessionUser(),
         access=FrappeTeamAccess(),
         store=FrappeTeamStore(),
+        mail=FrappeInvitationMail(),
     )
 
 
