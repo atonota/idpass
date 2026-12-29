@@ -1,0 +1,209 @@
+/* Login theme layout: page frame, card container, brand header, attempted account and reset-password order. */
+
+/* ---------- Sayfa ve kart ---------- */
+
+.at-html body {
+  background: var(--at-color-bg-layout);
+  color: var(--at-color-text);
+  font-family: var(--at-font-ui);
+  font-size: var(--at-font-body);
+  line-height: var(--at-line-height);
+  min-height: 100dvh;
+  height: auto;
+  overflow-wrap: break-word;
+}
+
+.at-c-login {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  min-height: 100dvh;
+  padding: var(--at-space-lg) var(--at-space-md);
+  padding-inline: max(var(--at-space-md), env(safe-area-inset-left)) max(var(--at-space-md), env(safe-area-inset-right));
+}
+
+.at-c-login__container {
+  display: block;
+  width: 100%;
+  max-width: var(--at-form-max-width);
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+}
+
+@media (min-width: 30rem) and (min-height: 40rem) {
+  .at-c-login {
+    align-items: center;
+  }
+}
+
+.at-brand,
+#at-header-wrapper.at-brand {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--at-space-xs);
+  padding: 0;
+  margin: 0 0 var(--at-space-lg);
+  /* !important: without it the base theme colours the brand name and the contrast test fails. */
+  color: var(--at-color-text) !important;
+  font-size: var(--at-font-h2);
+  font-weight: var(--at-font-weight-lg);
+  letter-spacing: 0;
+  line-height: var(--at-line-height-tight);
+  text-align: start;
+  text-transform: none;
+}
+
+.at-brand__mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  inline-size: var(--at-brand-mark-size);
+  block-size: var(--at-brand-mark-size);
+  border-radius: var(--at-radius);
+  background: var(--at-primary-bg);
+  color: var(--at-primary-text);
+}
+
+/* Application logo (ID-70). It takes the place of the base mark and keeps its size. */
+.at-brand__logo {
+  flex: none;
+  display: block;
+  inline-size: var(--at-brand-mark-size);
+  block-size: var(--at-brand-mark-size);
+  object-fit: contain;
+}
+
+.at-brand__name {
+  min-inline-size: 0;
+}
+
+.at-c-login__main {
+  background: var(--at-color-bg-panel);
+  border-radius: var(--at-radius);
+  box-shadow: var(--at-shadow-card);
+  margin: 0;
+}
+
+.at-c-login__main {
+  padding: var(--at-card-padding-block) var(--at-card-padding-inline);
+}
+
+.at-c-login__main-header {
+  display: block;
+  border: 0;
+  padding: 0 0 var(--at-space-md);
+}
+
+.at-c-login__main-header .at-c-title {
+  color: var(--at-color-text);
+  font-size: var(--at-font-h1);
+  font-weight: var(--at-font-weight-lg);
+  line-height: var(--at-line-height-tight);
+}
+
+.at-c-login__main-body {
+  padding: 0;
+}
+
+.at-c-login__main-footer {
+  padding: 0;
+  margin: 0;
+}
+
+.at-c-login__main-footer-band {
+  background: transparent;
+  border: 0;
+  padding: var(--at-space-md) 0 0;
+  text-align: start;
+}
+
+.at-c-login__main-footer-band:first-child {
+  margin-block-start: var(--at-space-xs);
+}
+
+.at-c-login__main-footer-band-item {
+  padding: 0;
+}
+
+/* ---------- Girişi başlatan adres ---------- */
+
+.at-attempted {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 var(--at-space-md);
+  background: var(--at-color-bg-panel-alt);
+  border-radius: var(--at-radius);
+  padding: var(--at-space-xs) var(--at-space-sm);
+}
+
+.at-attempted__text {
+  display: grid;
+  min-inline-size: 0;
+}
+
+.at-attempted__label {
+  color: var(--at-color-text-quiet);
+  font-size: var(--at-font-min);
+}
+
+.at-attempted__value {
+  color: var(--at-color-text);
+  font-weight: var(--at-font-weight-md);
+  min-inline-size: 0;
+}
+
+.at-html a.at-attempted__restart {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--at-hit-target);
+  font-size: var(--at-font-min);
+}
+
+/* Temel tema bu boşluğu yalnız geniş ekranda verir. Dar ekranda da bölümler ayrı durur. */
+.at-html .at-u-mb-md-on-md {
+  /* !important: the base theme sets this with a utility class that uses !important. */
+  margin-block-end: var(--at-space-md) !important;
+}
+
+/* Parola sıfırlamada açıklama formun üstünde görünür. Açıklamada odaklanan öğe yoktur. */
+[data-page-id="login-login-reset-password"] .at-c-login__main-body {
+  display: flex;
+  flex-direction: column;
+}
+
+[data-page-id="login-login-reset-password"] .at-c-login__main-body > .at-c-login__main-footer {
+  order: -1;
+  margin-block-end: var(--at-space-md);
+}
+
+[data-page-id="login-login-reset-password"] .at-c-login__main-footer-band {
+  margin: 0;
+  padding: 0;
+}
+
+.at-html .at-intro {
+  color: var(--at-color-text-quiet);
+  margin-block-end: var(--at-space-md);
+}
+
+/* Bazı temel şablonlarda etiket alanına değer. Etiket ile alan arasına boşluk konur. */
+.at-html .at-c-form__group > .at-c-form__label {
+  display: block;
+  margin-block-end: var(--at-space-xxs);
+}
+
+/* Boş alt bölüm yer tutmaz. */
+.at-c-login__main-footer:empty,
+.at-c-login__main-footer:not(:has(*)) {
+  display: none;
+}
+
+.at-html .at-u-mt-md-on-md,
+.at-html #authenticateWebAuthnButton {
+  /* !important: the base theme sets this with a utility class that uses !important. */
+  margin-block-start: var(--at-space-sm) !important;
+}
