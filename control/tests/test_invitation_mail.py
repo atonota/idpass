@@ -230,9 +230,18 @@ class InvitationMailTest(unittest.TestCase):
         with self.assertRaises(self.site.RateLimitExceededError):
             self.invite()
         self.invite("baskasi@ada.example")
-        # A mail that did not leave did not reach the person.
+        # A mail that did not leave most likely never reached the person.
         for row in self.mails:
             row["status"] = "Error"
+        self.invite()
+        # Failed mails have their own limit, whoever sent them.
+        self.mails[-1]["status"] = "Error"
+        for row in self.mails:
+            row["owner"] = OWNER_BORA
+        tries = sum(row["recipients"] == [DEV] for row in self.mails)
+        with unittest.mock.patch.object(invitation_mail, "DAILY_TRIES_PER_PERSON", tries):
+            with self.assertRaises(self.site.RateLimitExceededError):
+                self.invite()
         self.invite()
 
     def reason(self, **request):
