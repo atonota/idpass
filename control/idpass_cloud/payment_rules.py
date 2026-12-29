@@ -23,6 +23,7 @@ else:
 
 INVOICE_DOCTYPE = "Idpass Invoice"
 REFUND_DOCTYPE = "Idpass Refund"
+REFUND_FAILURE_DOCTYPE = "Idpass Refund Failure"
 # The approved price list (docs/kararlar/ip-u01-satis-kosullari.md). Prices exclude VAT.
 PRICE_VERSION = "2026-12"
 ADDON_DOCTYPE = "Idpass Addon Subscription"
@@ -32,7 +33,7 @@ PLAN = "monthly"
 OPEN, PAID = "Open", "Paid"
 ALLOWED_FIELDS = frozenset({"organization", "quote_id"})
 PAID_EVENTS = frozenset({"checkout.session.completed", "checkout.session.async_payment_succeeded"})
-REFUND_EVENTS = frozenset({"refund.created", "refund.updated"})
+REFUND_EVENTS = frozenset({"refund.created", "refund.updated", "refund.failed"})
 ADDONS = (("branding", "branding_cents"), ("connections", "connection_cents"))
 TEST_KEY = re.compile(r"^sk_test_[A-Za-z0-9]+$")
 WEBHOOK_SECRET = re.compile(r"^whsec_[A-Za-z0-9_]+$")
@@ -62,12 +63,13 @@ PADDLE_REFUND_EVENTS = frozenset({"adjustment.created", "adjustment.updated"})
 CHECKOUT_MIN = timedelta(minutes=31)
 CHECKOUT_MAX = timedelta(hours=24)
 LOGGED = frozenset({"unknown-invoice", "session-mismatch", "amount-mismatch", "period-overlap", "late-payment",
-                    "unknown-payment", "refund-mismatch", "refund-too-large"})
+                    "unknown-payment", "refund-mismatch", "refund-too-large",
+                    "refund-failed", "refund-canceled", "refund-reversed"})
 MAX_BODY_BYTES = 64 * 1024
 INVOICE_FIELDS = ("name", "organization", "quote_id", "currency", "usage_cents", "branding_cents",
                   "connection_cents", "total_cents", "status", "checkout_session", "checkout_url",
                   "checkout_expires_at", "payment_key", "paid_at", "period_end", "opened_by",
-                  "payment_intent", "refunded_cents", "price_version")
+                  "payment_intent", "refunded_cents", "price_version", "month_released_at")
 CENT_FIELDS = ("usage_cents", "branding_cents", "connection_cents", "total_cents")
 
 
@@ -156,8 +158,46 @@ def _clean_invoice(row: object) -> dict:
 
 
 def fully_refunded(row: Mapping) -> bool:
-    """A paid invoice whose refunds reach its total. It no longer pays for its month."""
-    return row["status"] == PAID and row["total_cents"] > 0 and row["refunded_cents"] >= row["total_cents"]
+    """A paid invoice whose refunds reach its total. It no longer pays for its month.
+
+    A refund that fails later lowers the refunded total again. month_released_at keeps the month free then.
+    """
+    return row["status"] == PAID and row["total_cents"] > 0 \
+        and (bool(row["month_released_at"]) or row["refunded_cents"] >= row["total_cents"])
+
+
+def refund_owed(row: Mapping) -> bool:
+    """The invoice was given back, but a part of the money has not reached the customer."""
+    return fully_refunded(row) and row["refunded_cents"] < row["total_cents"]
+
+
+def owed_cents(row: Mapping, failures) -> int:
+    """Open failed refunds of the invoice. The seller never owes more than the money it still holds."""
+    held = row["total_cents"] - row["refunded_cents"]
+    return min(held, sum(item["amount_cents"] for item in failures if not item["settled_at"]))
+
+
+def refund_totals(total: int, rows, failures) -> tuple[int, bool]:
+    """(money that reached the customer, whether the refunds ever reached the total).
+
+    Both come from all rows and the provider's own times, not from the order in which notices arrive.
+    """
+    failed = {item["name"]: item for item in failures}
+    steps = []
+    for row in rows:
+        made = row["created_at"] or row["refunded_at"]
+        failure = failed.get(row["name"])
+        if failure is not None:
+            # A late success notice without a usable time must not count after its own failure.
+            made = min(made, failure["created_at"])
+            steps.append((max(made, failure["failed_at"]), 1, -row["amount_cents"]))
+        steps.append((made, 0, row["amount_cents"]))
+    steps += [(item["settled_at"], 0, item["settled_cents"]) for item in failures if item["settled_at"]]
+    running, reached = 0, False
+    for _at, _order, amount in sorted(steps):
+        running += amount
+        reached = reached or running >= total
+    return running, reached
 
 
 def _covers_month(row: Mapping) -> bool:

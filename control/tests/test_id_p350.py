@@ -117,6 +117,9 @@ class Invoices:
     def set_refunded(self, name, cents):
         self.rows[name]["refunded_cents"] = cents
 
+    def release_month(self, name, at):
+        self.rows[name]["month_released_at"] = at
+
     def lock_organization(self, organization):
         self.locks.append(organization)
 
@@ -480,6 +483,10 @@ class Db:
         if isinstance(fields, str):
             return row.get(fields)
         return {f: row.get(f) for f in fields}
+
+    def get_values(self, kind, filters, fields, as_dict=False, for_update=False):
+        return [{f: key if f == "name" else row.get(f) for f in fields} for key, row in self.rows.get(kind, {}).items()
+                if all(row.get(f) == v for f, v in filters.items())]
 
     def set_value(self, kind, name, field, value=None):
         self.rows[kind][name].update(field if isinstance(field, dict) else {field: value})

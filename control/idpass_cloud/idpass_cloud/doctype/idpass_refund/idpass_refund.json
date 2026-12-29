@@ -12,6 +12,7 @@
   "currency",
   "payment_intent",
   "charge",
+  "created_at",
   "refunded_at"
  ],
  "fields": [
@@ -22,7 +23,8 @@
    "options": "Idpass Invoice",
    "reqd": 1,
    "read_only": 1,
-   "description": "Paid invoice that the refund returns money for."
+   "description": "Paid invoice that the refund returns money for.",
+   "search_index": 1
   },
   {
    "fieldname": "organization",
@@ -67,6 +69,14 @@
    "length": 255,
    "read_only": 1,
    "description": "Stripe charge that was refunded."
+  },
+  {
+   "fieldname": "created_at",
+   "label": "Created At",
+   "fieldtype": "Data",
+   "length": 32,
+   "read_only": 1,
+   "description": "Moment the provider created the refund, in UTC."
   },
   {
    "fieldname": "refunded_at",

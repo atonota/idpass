@@ -35,6 +35,7 @@ from .payment_rules import (
     _moment_text,
     add_month,
     fully_refunded,
+    refund_totals,
 )
 
 
@@ -167,12 +168,14 @@ def _keep_payment(name: str, session_id: str, amount: int, currency: str, intent
 
 
 def _apply_refund(event: Mapping, *, invoices, entitlements, refunds, now: datetime, log) -> dict:
-    """Keep one succeeded Stripe refund once and lower the paid balance once.
+    """Keep one succeeded Stripe refund once and lower the paid balance once. Keep one failed refund once.
 
     invoices.find_by_payment_intent(payment_intent, for_update=True) -> row | None
     invoices.set_refunded(name, cents)
     refunds.record_once(row) -> {"created": bool, "refund": row}
-    refunds.for_invoice(name) -> [row]
+    invoices.release_month(name, at)                    keeps the month free after a full refund fails
+    refunds.history(name) -> ([refund], [failure])      every committed row of the invoice, read with a lock
+    refunds.record_failure_once(row) -> bool
     entitlements.close_for_invoice(name, now) -> list   ends the open add-ons of the invoice at now
 
     A full refund ends the add-ons the invoice opened. A partial refund leaves them open.
@@ -191,16 +194,40 @@ def _apply_refund(event: Mapping, *, invoices, entitlements, refunds, now: datet
             or not isinstance(intent, str) or not PAYMENT_INTENT.fullmatch(intent) \
             or (charge is not None and (not isinstance(charge, str) or not CHARGE.fullmatch(charge))):
         return _result("rejected", "bad-event")
+    details = {"event": event.get("id"), "refund": refund_id, "payment_intent": intent, "amount": amount}
+    # The status decides, not the event name. Stripe also reports a failure as refund.updated.
+    if refund.get("status") == "failed":
+        reason = refund.get("failure_reason")
+        reason = reason if isinstance(reason, str) and re.fullmatch(r"[a-z_]{1,64}", reason) else None
+        return _keep_failure(refund_id, amount, currency, intent, reason, details, invoices=invoices,
+                             entitlements=entitlements, refunds=refunds, now=now, log=log,
+                             made=_stripe_moment(refund.get("created"), now),
+                             failed=_stripe_moment(event.get("created"), now))
+    if refund.get("status") == "canceled":
+        # Somebody at the seller stopped this refund. A person checks it. The records stay as they are.
+        if log is not None:
+            log("refund-canceled", details)
+        return _result("kept", "refund-canceled")
     if refund.get("status") != "succeeded":
         return _result("ignored")
-    details = {"event": event.get("id"), "refund": refund_id, "payment_intent": intent, "amount": amount}
     return _keep_refund(refund_id, amount, currency, intent, charge, details, invoices=invoices,
-                        entitlements=entitlements, refunds=refunds, now=now, log=log)
+                        entitlements=entitlements, refunds=refunds, now=now, log=log,
+                        made=_stripe_moment(refund.get("created"), now))
+
+
+def _stripe_moment(value: object, now: datetime) -> str:
+    """Stripe's Unix time. A notice without a usable time counts from now."""
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 < value <= now.timestamp():
+        return _moment_text(now)
+    return _moment_text(datetime.fromtimestamp(value, UTC))
 
 
 def _keep_refund(refund_id: str, amount: int, currency: str, intent: str, charge, details: dict, *,
-                 invoices, entitlements, refunds, now: datetime, log) -> dict:
-    """One verified refund of any provider is kept once and lowers the paid balance once."""
+                 invoices, entitlements, refunds, now: datetime, log, made: str) -> dict:
+    """One verified refund of any provider is kept once and lowers the paid balance once.
+
+    made is when the provider created the refund.
+    """
     def kept(reason):
         if log is not None:
             log(reason, details)
@@ -212,29 +239,86 @@ def _keep_refund(refund_id: str, amount: int, currency: str, intent: str, charge
     invoice = _clean_invoice(found)
     if invoice["status"] != PAID or invoice["currency"] != currency.upper():
         return kept("refund-mismatch")
-    # The invoice row comes from a locking read, so its refunded total holds every committed refund.
-    # The refund rows below are a plain read and may miss a refund another request just committed.
-    refunded = invoice["refunded_cents"]
-    if any(row["name"] == refund_id for row in refunds.for_invoice(invoice["name"])):
-        _close_if_refunded(invoice, refunded, entitlements, now)
+    rows, failures = refunds.history(invoice["name"])
+    if any(row["name"] == refund_id for row in rows):
+        _close_if_refunded(invoice, invoice["refunded_cents"], entitlements, now)
         return _result("duplicate")
-    if refunded + amount > invoice["total_cents"]:
+    failure = next((row for row in failures if row["name"] == refund_id), None)
+    if failure is not None and failure["amount_cents"] != amount:
+        return kept("refund-mismatch")
+    if amount > invoice["total_cents"]:
         return kept("refund-too-large")
     result = refunds.record_once({
         "name": refund_id, "invoice": invoice["name"], "organization": invoice["organization"],
         "amount_cents": amount, "currency": invoice["currency"], "payment_intent": intent, "charge": charge,
-        "refunded_at": _moment_text(now),
+        "created_at": made, "refunded_at": _moment_text(now),
     })
     if not isinstance(result, Mapping) or result.get("created") is not True:
         return _result("duplicate")
-    invoices.set_refunded(invoice["name"], refunded + amount)
-    _close_if_refunded(invoice, refunded + amount, entitlements, now)
-    return _result("refunded")
+    if not _count_refunds(invoice, invoices=invoices, entitlements=entitlements, refunds=refunds, now=now):
+        # An earlier refund may have failed and its notice is still on the way. The row waits for it.
+        return kept("refund-too-large")
+    # A refund whose failure notice came first moved no money.
+    return _result("refunded") if failure is None else _result("refunded", "refund-failed")
+
+
+def _count_refunds(invoice: Mapping, *, invoices, entitlements, refunds, now: datetime) -> bool:
+    """Write the refunded total of the invoice from all its rows. False: the rows pass the payment.
+
+    A full refund ends the add-ons and frees the month. That stays true when a refund fails later.
+    """
+    name, total = invoice["name"], invoice["total_cents"]
+    refunded, reached = refund_totals(total, *refunds.history(name))
+    if refunded > total:
+        return False
+    given_back = reached or fully_refunded(invoice)
+    if given_back and refunded < total and not invoice["month_released_at"]:
+        invoices.release_month(name, _moment_text(now))
+    invoices.set_refunded(name, refunded)
+    if given_back:
+        # The refund and the closed rights share one transaction. If closing fails, Frappe rolls both back.
+        entitlements.close_for_invoice(name, now)
+    return True
+
+
+def _keep_failure(refund_id: str, amount: int, currency: str, intent: str, reason: str | None, details: dict, *,
+                  invoices, entitlements, refunds, now: datetime, log, made: str, failed: str) -> dict:
+    """The provider could not return the money. It stays owed to the customer until a person settles it.
+
+    The refund row never changes. The failure row stands next to it and the refunded total goes down.
+    Add-ons that a full refund closed stay closed, and the month stays free for a new payment.
+    """
+    def kept(reason, answer=None):
+        if log is not None:
+            log(reason, details)
+        return answer or _result("kept", reason)
+
+    found = invoices.find_by_payment_intent(intent, for_update=True)
+    if found is None:
+        return kept("unknown-payment")
+    invoice = _clean_invoice(found)
+    if invoice["status"] != PAID or invoice["currency"] != currency.upper():
+        return kept("refund-mismatch")
+    rows, failures = refunds.history(invoice["name"])
+    if any(row["name"] == refund_id for row in failures):
+        return _result("duplicate")
+    if any(row["name"] == refund_id and row["amount_cents"] != amount for row in rows):
+        return kept("refund-mismatch")
+    if amount > invoice["total_cents"]:
+        return kept("refund-too-large")
+    if refunds.record_failure_once({
+        "name": refund_id, "invoice": invoice["name"], "organization": invoice["organization"],
+        "amount_cents": amount, "currency": invoice["currency"], "payment_intent": intent,
+        "failure_reason": reason, "created_at": made, "failed_at": failed, "status": "Open",
+    }) is not True:
+        return _result("duplicate")
+    _count_refunds(invoice, invoices=invoices, entitlements=entitlements, refunds=refunds, now=now)
+    return kept("refund-failed", _result("refund-failed"))
 
 
 def _close_if_refunded(invoice: Mapping, refunded: int, entitlements, now: datetime) -> None:
     # The refund and the closed rights share one transaction. If closing fails, Frappe rolls both back.
-    if refunded >= invoice["total_cents"]:
+    if refunded >= invoice["total_cents"] or fully_refunded(invoice):
         entitlements.close_for_invoice(invoice["name"], now)
 
 
@@ -320,10 +404,19 @@ def apply_paddle_event(raw: bytes, signature: str, *, secret: str, invoices, ent
 
 def _apply_paddle_refund(event: Mapping, data: Mapping, *, invoices, entitlements, refunds, now: datetime,
                          log) -> dict:
-    """A Paddle refund is an adjustment with action "refund". Paddle approves it before money moves."""
+    """A Paddle refund is an adjustment with action "refund". Paddle approves it before money moves.
+
+    Paddle documents "approved" as a final state and has no notice for a refund that fails later. It sets
+    "reversed" for chargebacks and credits. A reversed refund is not documented, so a person checks it.
+    """
     if refunds is None:
         raise RuntimeError("refund store")
     # Credits, chargebacks and refunds that wait for approval move no money back here. Paddle gets 200.
+    if data.get("action") == "refund" and data.get("status") == "reversed":
+        if log is not None:
+            log("refund-reversed", {"event": event.get("event_id"), "refund": data.get("id"),
+                                    "payment_intent": data.get("transaction_id")})
+        return _result("kept", "refund-reversed")
     if data.get("action") != "refund" or data.get("status") != "approved":
         return _result("ignored")
     refund_id, transaction, currency = data.get("id"), data.get("transaction_id"), data.get("currency_code")
@@ -334,8 +427,13 @@ def _apply_paddle_refund(event: Mapping, data: Mapping, *, invoices, entitlement
             or not isinstance(currency, str) or not amount:
         return _result("rejected", "bad-event")
     details = {"event": event.get("event_id"), "refund": refund_id, "payment_intent": transaction, "amount": amount}
+    try:
+        moment = datetime.fromisoformat(data.get("created_at"))
+        made = _moment_text(moment if moment.tzinfo is not None else now)
+    except (TypeError, ValueError):
+        made = _moment_text(now)
     return _keep_refund(refund_id, amount, currency, transaction, None, details, invoices=invoices,
-                        entitlements=entitlements, refunds=refunds, now=now, log=log)
+                        entitlements=entitlements, refunds=refunds, now=now, log=log, made=made)
 
 
 def handle_webhook(raw: bytes, signature: str, *, secret: str, invoices, entitlements,

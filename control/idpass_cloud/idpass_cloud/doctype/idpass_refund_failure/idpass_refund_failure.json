@@ -1,0 +1,150 @@
+{
+ "doctype": "DocType",
+ "module": "Idpass Cloud",
+ "name": "Idpass Refund Failure",
+ "engine": "InnoDB",
+ "autoname": "prompt",
+ "description": "One row per failed refund, named by the refund id. Only the payment module writes it. An open row is money owed to the customer.",
+ "field_order": [
+  "invoice",
+  "organization",
+  "amount_cents",
+  "currency",
+  "payment_intent",
+  "failure_reason",
+  "created_at",
+  "failed_at",
+  "status",
+  "settled_at",
+  "settled_by",
+  "settled_cents",
+  "settlement_reference"
+ ],
+ "fields": [
+  {
+   "fieldname": "invoice",
+   "label": "Invoice",
+   "fieldtype": "Link",
+   "options": "Idpass Invoice",
+   "reqd": 1,
+   "search_index": 1,
+   "read_only": 1,
+   "description": "Paid invoice whose money did not return."
+  },
+  {
+   "fieldname": "organization",
+   "label": "Organization",
+   "fieldtype": "Link",
+   "options": "Idpass Organization",
+   "reqd": 1,
+   "in_list_view": 1,
+   "read_only": 1,
+   "description": "Organization of the invoice. The money is owed to it.",
+   "search_index": 1
+  },
+  {
+   "fieldname": "amount_cents",
+   "label": "Amount Cents",
+   "fieldtype": "Long Int",
+   "reqd": 1,
+   "non_negative": 1,
+   "in_list_view": 1,
+   "read_only": 1,
+   "description": "Amount owed in cents."
+  },
+  {
+   "fieldname": "currency",
+   "label": "Currency",
+   "fieldtype": "Data",
+   "length": 3,
+   "reqd": 1,
+   "read_only": 1,
+   "description": "Currency of the amount."
+  },
+  {
+   "fieldname": "payment_intent",
+   "label": "Payment Intent",
+   "fieldtype": "Data",
+   "length": 255,
+   "reqd": 1,
+   "read_only": 1,
+   "description": "Provider payment that was to be refunded."
+  },
+  {
+   "fieldname": "failure_reason",
+   "label": "Failure Reason",
+   "fieldtype": "Data",
+   "length": 64,
+   "read_only": 1,
+   "description": "Reason code from the provider, if it sent one."
+  },
+  {
+   "fieldname": "created_at",
+   "label": "Created At",
+   "fieldtype": "Data",
+   "length": 32,
+   "read_only": 1,
+   "description": "Moment the provider created the refund, in UTC."
+  },
+  {
+   "fieldname": "failed_at",
+   "label": "Failed At",
+   "fieldtype": "Data",
+   "length": 32,
+   "reqd": 1,
+   "read_only": 1,
+   "description": "Moment the provider reported the failure, in UTC."
+  },
+  {
+   "fieldname": "status",
+   "label": "Status",
+   "fieldtype": "Select",
+   "options": "Open\nSettled",
+   "default": "Open",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1,
+   "description": "Open until a System Manager records how the money was returned."
+  },
+  {
+   "fieldname": "settled_at",
+   "label": "Settled At",
+   "fieldtype": "Data",
+   "length": 32,
+   "read_only": 1,
+   "description": "Server time of the settlement record, in UTC."
+  },
+  {
+   "fieldname": "settled_by",
+   "label": "Settled By",
+   "fieldtype": "Link",
+   "options": "User",
+   "read_only": 1,
+   "description": "System Manager who recorded the settlement."
+  },
+  {
+   "fieldname": "settled_cents",
+   "label": "Settled Cents",
+   "fieldtype": "Long Int",
+   "default": "0",
+   "non_negative": 1,
+   "read_only": 1,
+   "description": "Money returned outside the payment provider, in cents. Zero if other records of the invoice carry it."
+  },
+  {
+   "fieldname": "settlement_reference",
+   "label": "Settlement Reference",
+   "fieldtype": "Data",
+   "length": 140,
+   "read_only": 1,
+   "description": "Receipt number, or the id of the refund that carries the money. Never an account or card number."
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1
+  }
+ ]
+}

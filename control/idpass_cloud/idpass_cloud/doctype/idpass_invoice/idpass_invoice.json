@@ -23,7 +23,8 @@
   "opened_by",
   "payment_intent",
   "refunded_cents",
-  "price_version"
+  "price_version",
+  "month_released_at"
  ],
  "fields": [
   {
@@ -176,7 +177,7 @@
    "default": "0",
    "non_negative": 1,
    "read_only": 1,
-   "description": "Sum of the succeeded Stripe refunds in cents. Never more than the total."
+   "description": "Money that reached the customer again, in cents. A failed refund lowers it. Never more than the total."
   },
   {
    "fieldname": "price_version",
@@ -185,6 +186,14 @@
    "length": 32,
    "read_only": 1,
    "description": "Approved price list of the quote, for example 2026-12. Prices exclude VAT."
+  },
+  {
+   "fieldname": "month_released_at",
+   "label": "Month Released At",
+   "fieldtype": "Data",
+   "length": 32,
+   "read_only": 1,
+   "description": "Moment a fully refunded invoice kept its month free although a refund failed, in UTC."
   }
  ],
  "permissions": [

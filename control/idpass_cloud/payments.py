@@ -48,6 +48,7 @@ from .payment_rules import (  # noqa: F401 - payments.py keeps every public and 
     BACKEND_ERRORS,
     INVOICE_DOCTYPE,
     REFUND_DOCTYPE,
+    REFUND_FAILURE_DOCTYPE,
     PRICE_VERSION,
     ADDON_DOCTYPE,
     SECRET_KEY_SETTING,
@@ -102,6 +103,9 @@ from .payment_rules import (  # noqa: F401 - payments.py keeps every public and 
     addon_lines,
     _clean_invoice,
     fully_refunded,
+    refund_owed,
+    refund_totals,
+    owed_cents,
     _covers_month,
     _cents,
     _close_refunded,
@@ -118,6 +122,8 @@ from .payment_events import (  # noqa: F401 - payments.py keeps every public and
     _keep_payment,
     _apply_refund,
     _keep_refund,
+    _keep_failure,
+    _count_refunds,
     _close_if_refunded,
     verify_paddle_signature,
     apply_paddle_event,
@@ -216,6 +222,8 @@ def start_checkout(body: object, *, session, access, quotes, verifier, consents,
         raise CheckoutUnavailable("Fatura kaydı okunamadı") from None
     if invoice_found is not None and fully_refunded(_clean_invoice(invoice_found)):
         # One quote opens one invoice. A new payment needs a new quote and so a new invoice.
+        if refund_owed(_clean_invoice(invoice_found)):
+            raise CheckoutUnavailable("Bu teklif artık ödenemez. Güncel teklif isteyin.")
         raise CheckoutUnavailable("Bu teklifin ödemesi iade edildi. Güncel teklif isteyin.")
     if invoice_found is not None and _clean_invoice(invoice_found)["status"] == PAID:
         return {"status": "paid", "organization": organization, "quote_id": quote_id}
@@ -259,7 +267,7 @@ def start_checkout(body: object, *, session, access, quotes, verifier, consents,
         "connection_cents": quote["lines"]["connections"], "total_cents": quote["total"], "status": OPEN,
         "checkout_session": None, "checkout_url": None, "checkout_expires_at": None, "payment_key": None,
         "paid_at": None, "period_end": None, "opened_by": user, "payment_intent": None, "refunded_cents": 0,
-        "price_version": PRICE_VERSION,
+        "price_version": PRICE_VERSION, "month_released_at": None,
     }
     try:
         opened = invoices.open_once(dict(row))
@@ -296,8 +304,11 @@ def start_checkout(body: object, *, session, access, quotes, verifier, consents,
 
 
 
-def reconcile_payment(invoice: Mapping, payment: Mapping) -> dict:
-    """Compare the panel's paid invoice with Stripe's payment, charge and balance transaction."""
+def reconcile_payment(invoice: Mapping, payment: Mapping, *, settled_elsewhere: int = 0) -> dict:
+    """Compare the panel's paid invoice with Stripe's payment, charge and balance transaction.
+
+    settled_elsewhere is the part of the refunded total that did not go back through Stripe.
+    """
     row = _clean_invoice(invoice)
     problems = []
     charge = payment.get("latest_charge") if isinstance(payment, Mapping) else None
@@ -316,12 +327,16 @@ def reconcile_payment(invoice: Mapping, payment: Mapping) -> dict:
         problems.append("charge")
     if balance.get("type") != "charge" or balance.get("amount") != row["total_cents"] or balance.get("currency") != currency:
         problems.append("balance-transaction")
-    if charge.get("amount_refunded", 0) != row["refunded_cents"]:
+    if charge.get("amount_refunded", 0) != row["refunded_cents"] - settled_elsewhere:
         problems.append("refunded")
     return {"status": "mismatch" if problems else "match", "invoice": row["name"],
             "payment_intent": payment.get("id"), "charge": charge.get("id"), "balance_transaction": balance.get("id"),
             "amount": row["total_cents"], "currency": row["currency"], "refunded": row["refunded_cents"],
             "problems": problems}
+
+
+def document_number(invoice: str) -> str:
+    return "IDP-" + invoice[:12].upper()
 
 
 def sales_document(body: object, *, session, access, invoices, organizations, refunds) -> dict:
@@ -355,12 +370,17 @@ def sales_document(body: object, *, session, access, invoices, organizations, re
         allowed = False
     if not allowed or invoice["status"] != PAID:
         raise denied
+    failures = refunds.failures_for_invoice(name)
+    # A refund stands at the moment the provider created it, so its own failure always comes after it.
+    steps = [(row["created_at"] or row["refunded_at"], 0, "refund", row) for row in refunds.for_invoice(name)]
+    steps += [(row["failed_at"], 1, "refund-failed", row) for row in failures]
+    steps += [(row["settled_at"], 2, "refund-settled", row) for row in failures if row["settled_cents"]]
     movements = [{"kind": "payment", "amount": _plan.money(invoice["total_cents"]), "at": invoice["paid_at"]}]
-    for row in sorted(refunds.for_invoice(name), key=lambda item: (item["refunded_at"], item["name"])):
-        movements.append({"kind": "refund", "amount": _plan.money(row["amount_cents"]), "at": row["refunded_at"],
-                          "refund": row["name"]})
+    for at, _order, kind, row in sorted(steps, key=lambda step: (step[0], step[1], step[3]["name"])):
+        cents = row["settled_cents"] if kind == "refund-settled" else row["amount_cents"]
+        movements.append({"kind": kind, "amount": _plan.money(cents), "at": at, "refund": row["name"]})
     return {
-        "number": "IDP-" + name[:12].upper(),
+        "number": document_number(name),
         "invoice": name,
         "buyer": {"organization": invoice["organization"], "name": organizations.display_name(invoice["organization"])},
         "lines": [{"kind": kind, "amount": _plan.money(invoice[field])} for kind, field in LINE_KINDS],
@@ -374,10 +394,66 @@ def sales_document(body: object, *, session, access, invoices, organizations, re
         "period_end": None if fully_refunded(invoice) else invoice["period_end"],
         "refunded": _plan.money(invoice["refunded_cents"]),
         "balance": _plan.money(invoice["total_cents"] - invoice["refunded_cents"]),
+        "owed": _plan.money(owed_cents(invoice, failures)),
         "movements": movements,
     }
 
 
+
+
+def settle_failed_refund(body: object, *, user: str, invoices, entitlements, refunds,
+                         clock=lambda: datetime.now(UTC)) -> dict:
+    """Record once how the debt of a failed refund ended. This moves no money.
+
+    sent_cents is the part a person returned outside the payment provider. reference is its receipt number.
+    The rest, if any, must show in another record of the same invoice: a newer refund, a debt that is still
+    open, or money recorded with another debt. sent_cents 0 says that such a record carries all of it.
+    refunds.invoice_of_failure(refund_id) -> invoice name | None
+    refunds.settle_failure(refund_id, values)
+    """
+    if not isinstance(body, Mapping) or set(body) != {"refund", "sent_cents", "reference"}:
+        raise InvalidRequest("İstek geçersiz")
+    refund_id, sent, reference = body["refund"], body["sent_cents"], body["reference"]
+    if not isinstance(refund_id, str) or not (REFUND.fullmatch(refund_id) or PADDLE_ADJUSTMENT.fullmatch(refund_id)):
+        raise InvalidRequest("İade numarası geçersiz")
+    # A form sends the number as text.
+    sent = _cents(sent) if isinstance(sent, str) else sent
+    if isinstance(sent, bool) or not isinstance(sent, int) or sent < 0:
+        raise InvalidRequest("Gönderilen tutar geçersiz")
+    if not isinstance(reference, str) or not reference.strip() or len(reference) > 140 or not reference.isprintable():
+        raise InvalidRequest("Belge numarası geçersiz")
+    reference = reference.strip()
+    name = refunds.invoice_of_failure(refund_id)
+    # The webhooks lock the invoice first too, so a notice and this record wait for each other.
+    found = invoices.read(name, for_update=True) if name else None
+    if found is None:
+        raise InvalidRequest("Başarısız iade kaydı bulunamadı")
+    invoice = _clean_invoice(found)
+    rows, failures = refunds.history(name)
+    failure = next(row for row in failures if row["name"] == refund_id)
+    others = [row for row in failures if row["name"] != refund_id]
+    if failure["settled_at"]:
+        if (failure["settled_cents"], failure["settlement_reference"]) == (sent, reference):
+            return {"status": "duplicate", "refund": refund_id}
+        raise InvalidRequest("Bu borç daha önce kapatıldı.")
+    if sent > failure["amount_cents"]:
+        raise InvalidRequest("Gönderilen tutar borçtan büyük olamaz.")
+    if invoice["refunded_cents"] + sent > invoice["total_cents"]:
+        raise InvalidRequest("Bu paranın bir kısmı müşteriye daha önce döndü. Yalnız ayrıca gönderdiğiniz tutarı yazın.")
+    if sent and any(row["settled_cents"] and row["settlement_reference"] == reference for row in others):
+        raise InvalidRequest("Bu belge numarası başka bir borç için yazıldı. "
+                             "Aynı havale bu borcu da ödediyse numaranın sonuna /2 ekleyin.")
+    failed = {row["name"] for row in failures}
+    elsewhere = sum(row["amount_cents"] for row in rows if row["name"] not in failed
+                    and (row["created_at"] or row["refunded_at"]) > failure["created_at"])
+    elsewhere += sum(row["settled_cents"] if row["settled_at"] else row["amount_cents"] for row in others)
+    if failure["amount_cents"] - sent > elsewhere:
+        raise InvalidRequest("Borcun tamamı ödenmemiş görünüyor. Kalan tutarı ödeyin.")
+    now = clock()
+    refunds.settle_failure(refund_id, {"status": "Settled", "settled_at": _moment_text(now), "settled_by": user,
+                                       "settled_cents": sent, "settlement_reference": reference})
+    _count_refunds(invoice, invoices=invoices, entitlements=entitlements, refunds=refunds, now=now)
+    return {"status": "settled", "refund": refund_id}
 
 
 def paddle_checkout_page(body: object, *, session, access, invoices, client_token: str, success_url: str,
@@ -427,12 +503,26 @@ def paddle_checkout_page(body: object, *, session, access, invoices, client_toke
 
 
 
+def open_debts(organization: str, *, invoices, refunds) -> list:
+    """Every invoice of the organization whose failed refund is still owed. An older quote's debt stays in view."""
+    failures = {}
+    for row in refunds.failures_for_organization(organization):
+        failures.setdefault(row["invoice"], []).append(row)
+    debts = []
+    for name in sorted(failures):
+        invoice = _clean_invoice(invoices.read(name))
+        owed = owed_cents(invoice, failures[name])
+        if owed:
+            debts.append({"invoice": name, "number": document_number(name), "owed": _plan.money(owed), "currency": invoice["currency"]})
+    return debts
+
+
 def payment_state(quote: Mapping, *, user: str, is_owner: bool, consent, invoice, now: datetime) -> dict:
-    """What the quote page offers: approve, pay, waiting, expired, paid, refunded or owner-only."""
+    """What the quote page offers: approve, pay, waiting, expired, paid, refunded, refund-owed or owner-only."""
     if invoice is not None:
         row = _clean_invoice(invoice)
         if fully_refunded(row):
-            return {"status": "refunded", "invoice": row["name"]}
+            return {"status": "refund-owed" if refund_owed(row) else "refunded", "invoice": row["name"]}
         if row["status"] == PAID:
             return {"status": "paid", "invoice": row["name"], "total": _plan.money(row["total_cents"]),
                     "currency": row["currency"], "paid_at": row["paid_at"], "period_end": row["period_end"]}
@@ -531,6 +621,8 @@ class FrappeInvoices:
     def set_refunded(self, name: str, cents: int) -> None:
         self._frappe.db.set_value(INVOICE_DOCTYPE, name, "refunded_cents", cents)
 
+    def release_month(self, name: str, at: str) -> None:
+        self._frappe.db.set_value(INVOICE_DOCTYPE, name, "month_released_at", at)
 
 
 class FrappeEntitlements:
@@ -592,11 +684,14 @@ class FrappeEntitlements:
 
 
 REFUND_FIELDS = ("name", "invoice", "organization", "amount_cents", "currency", "payment_intent", "charge",
-                 "refunded_at")
+                 "created_at", "refunded_at")
+REFUND_FAILURE_FIELDS = ("name", "invoice", "organization", "amount_cents", "currency", "payment_intent",
+                         "failure_reason", "created_at", "failed_at", "status", "settled_at", "settled_by", "settled_cents",
+                         "settlement_reference")
 
 
 class FrappeRefunds:
-    """Refund rows are named by Stripe's refund id. The primary key keeps one row per refund."""
+    """Refund and failure rows are named by the provider's refund id. The primary key keeps one row of each."""
 
     def __init__(self, frappe_module=None):
         self._frappe = _require_frappe(frappe_module)
@@ -615,6 +710,39 @@ class FrappeRefunds:
         except f.DuplicateEntryError:
             return {"created": False, "refund": row}
         return {"created": True, "refund": row}
+
+    def _rows(self, kind: str, fields, filters: dict, for_update: bool) -> list:
+        rows = self._frappe.db.get_values(kind, filters, list(fields), as_dict=True, for_update=for_update)
+        return [dict(row) for row in rows]
+
+    def invoice_of_failure(self, refund_id: str):
+        return self._frappe.db.get_value(REFUND_FAILURE_DOCTYPE, refund_id, "invoice")
+
+    def failures_for_invoice(self, invoice: str) -> list:
+        return self._rows(REFUND_FAILURE_DOCTYPE, REFUND_FAILURE_FIELDS, {"invoice": invoice}, False)
+
+    def failures_for_organization(self, organization: str) -> list:
+        return self._rows(REFUND_FAILURE_DOCTYPE, REFUND_FAILURE_FIELDS, {"organization": organization}, False)
+
+    def history(self, invoice: str) -> tuple[list, list]:
+        # A plain read may miss a row that another request just committed. Two notices may
+        # still wait for each other in the database. Then one of them rolls back and is sent again.
+        return (self._rows(REFUND_DOCTYPE, REFUND_FIELDS, {"invoice": invoice}, True),
+                self._rows(REFUND_FAILURE_DOCTYPE, REFUND_FAILURE_FIELDS, {"invoice": invoice}, True))
+
+    def record_failure_once(self, row: dict) -> bool:
+        f = self._frappe
+        doc = f.get_doc({"doctype": REFUND_FAILURE_DOCTYPE,
+                         **{k: v for k, v in row.items() if k != "name" and v is not None}})
+        doc.name = row["name"]
+        try:
+            doc.insert(ignore_permissions=True)
+        except f.DuplicateEntryError:
+            return False
+        return True
+
+    def settle_failure(self, refund_id: str, values: dict) -> None:
+        self._frappe.db.set_value(REFUND_FAILURE_DOCTYPE, refund_id, values)
 
 
 class FrappeOrganizations:
@@ -751,6 +879,24 @@ def reconcile(invoice=None, **_ignored):
         # Paddle sends its own payout report. This comparison reads Stripe's records only.
         f.throw("Bu fatura Stripe ile ödenmedi", f.ValidationError)
     try:
-        return reconcile_payment(row, stripe_from_frappe(f).payment_view(row["payment_intent"]))
+        elsewhere = sum(item["settled_cents"] or 0 for item in FrappeRefunds(f).failures_for_invoice(invoice))
+        return reconcile_payment(row, stripe_from_frappe(f).payment_view(row["payment_intent"]),
+                                 settled_elsewhere=elsewhere)
     except PaymentError as error:
         f.throw(str(error), f.ValidationError)
+
+
+@_post
+def settle_refund(refund=None, sent_cents=None, reference=None, **_ignored):
+    """Frappe endpoint: idpass_cloud.payments.settle_refund. A System Manager records how the money went back."""
+    f = _require_frappe(None)
+    if "System Manager" not in f.get_roles():
+        f.throw("Bu işlem için yetkiniz yok", f.PermissionError)
+    try:
+        return settle_failed_refund({"refund": refund, "sent_cents": sent_cents, "reference": reference},
+                                    user=f.session.user, invoices=FrappeInvoices(f),
+                                    entitlements=FrappeEntitlements(f), refunds=FrappeRefunds(f))
+    except PaymentError as error:
+        f.throw(str(error), f.ValidationError)
+    except BACKEND_ERRORS:
+        f.throw("Kayıt yazılamadı. Yeniden deneyin.", f.ValidationError)

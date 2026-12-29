@@ -12,7 +12,7 @@
   font: var(--quote-body)/1.5 Outfit, sans-serif;
   overflow-wrap: break-word;
 }
-.idpass-quote .iq-pay { margin-top: var(--quote-section); }
+.idpass-quote :is(.iq-debt, .iq-pay) { margin-top: var(--quote-section); }
 .idpass-quote button {
   border: 0;
   color: var(--quote-on-cta);
