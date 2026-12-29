@@ -148,6 +148,7 @@ class IsolatedFrappeSite:
             "Idpass Application Developer": [],
             "Idpass API Key": [],
             "Email Queue": [],
+            "DocType": [{"name": "Idpass Application Developer"}],
         }
         self.now = datetime.datetime(2026, 12, 29, 9, 0)
         self.utils = types.SimpleNamespace(now_datetime=lambda: self.now, get_url=self._get_url)

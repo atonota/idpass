@@ -432,8 +432,11 @@ class FrappeTeamStore:
         self, *, client_id: str, organization: str, email: str, scope: str
     ) -> dict:
         f = self._frappe
-        lock_and_refresh(f, APPLICATION_DOCTYPE, {"client_id": client_id})
-        row = self._application(client_id)
+        # One invitation at a time, for every application: invitation_mail counts the messages of the
+        # sender and of the person after this, and those can belong to different organizations.
+        lock_and_refresh(f, "DocType", DEVELOPER_DOCTYPE)
+        # No second lock_and_refresh() here: its commit would let go of the lock above.
+        row = self._application(client_id, for_update=True)
         if not row or row.get("organization") != organization:
             raise LookupError("application")
         if row.get("disabled"):
