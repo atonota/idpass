@@ -19,6 +19,33 @@ class Refunds:
 
     def __init__(self):
         self.rows = {}
+        self.failures = {}
+
+    def read(self, name):
+        return dict(self.rows[name]) if name in self.rows else None
+
+    def invoice_of_failure(self, name):
+        return self.failures[name]["invoice"] if name in self.failures else None
+
+    def history(self, invoice):
+        # A locking read sees every committed row, also when a plain read does not.
+        return [dict(row) for row in self.rows.values() if row["invoice"] == invoice], self.failures_for_invoice(invoice)
+
+    def failures_for_invoice(self, invoice):
+        return [dict(row) for row in self.failures.values() if row["invoice"] == invoice]
+
+    def failures_for_organization(self, organization):
+        return [dict(row) for row in self.failures.values() if row["organization"] == organization]
+
+    def record_failure_once(self, row):
+        if row["name"] in self.failures:
+            return False
+        self.failures[row["name"]] = {"settled_at": None, "settled_by": None, "settled_cents": 0,
+                                      "settlement_reference": None, **row}
+        return True
+
+    def settle_failure(self, name, values):
+        self.failures[name].update(values)
 
     def record_once(self, row):
         if row["name"] in self.rows:

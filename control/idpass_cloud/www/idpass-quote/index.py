@@ -51,6 +51,17 @@ BUTTONS = frozenset({"approve", "pay", "waiting"})
 
 
 def payment_panel(f, quote: dict, notice=None) -> dict:
+    """The paid path step and the open debts. A problem in one of them never hides the other."""
+    panel = _payment_step(f, quote, notice)
+    try:
+        panel["debts"] = _payments.open_debts(quote["organization"], invoices=_payments.FrappeInvoices(f),
+                                              refunds=_payments.FrappeRefunds(f)) if quote.get("organization") else []
+    except (_payments.PaymentError, *_payments.BACKEND_ERRORS):
+        panel["debts"], panel["debts_unknown"] = [], True
+    return panel
+
+
+def _payment_step(f, quote: dict, notice) -> dict:
     """The paid path step for the session user. Any doubt shows no button."""
     notice = notice if notice in NOTICES else None
     try:

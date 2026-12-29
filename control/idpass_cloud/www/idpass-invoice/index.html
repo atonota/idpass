@@ -39,14 +39,19 @@
     <ol>
       {% for move in doc.movements %}
       <li>
-        {% if move.kind == "payment" %}{{ _("Ödeme") }}{% else %}{{ _("İade") }}{% endif %}:
+        {% if move.kind == "payment" %}{{ _("Ödeme") }}{% elif move.kind == "refund-failed" %}{{ _("İade size ulaşmadı") }}{% elif move.kind == "refund-settled" %}{{ _("İade başka yoldan yapıldı") }}{% else %}{{ _("İade") }}{% endif %}:
         {{ move.amount | e }} {{ doc.currency | e }}
         {% if move.at_text %}<span>{{ move.at_text | e }}</span>{% endif %}
       </li>
       {% endfor %}
     </ol>
     <p>{{ _("İade edilen") }}: {{ doc.refunded | e }} {{ doc.currency | e }}</p>
+    {% if doc.owed != "0.00" %}
+    <p><strong>{{ _("Size borcumuz") }}: {{ doc.owed | e }} {{ doc.currency | e }}</strong></p>
+    <p>{{ _("Ödeme sağlayıcısı iadeyi tamamlayamadı. Bu tutarı size ayrıca göndereceğiz. Bu para için sizin ödeme yapmanız gerekmez.") }}</p>
+    {% else %}
     <p>{{ _("Kalan ödeme") }}: {{ doc.balance | e }} {{ doc.currency | e }}</p>
+    {% endif %}
   </section>
 
   <p>{{ _("Bu belge e-fatura yerine geçmez.") }}</p>

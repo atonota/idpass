@@ -25,6 +25,25 @@
   <p>{{ quote.message }}</p>
   {% endif %}
 
+  {% if payment and payment.debts %}
+  <section class="iq-debt" aria-labelledby="iq-debt-title">
+    <h2 id="iq-debt-title">{{ _("Size borcumuz") }}</h2>
+    <p>{{ _("Ödeme sağlayıcısı iadeyi tamamlayamadı. Bu tutarı size ayrıca göndereceğiz. Bu para için sizin ödeme yapmanız gerekmez.") }}</p>
+    <ul>
+      {% for debt in payment.debts %}
+      <li>
+        <strong>{{ debt.owed | e }} {{ debt.currency | e }}</strong>
+        <a href="/idpass-invoice?invoice={{ debt.invoice | urlencode }}">{{ _("Satış belgesini aç") }}: {{ debt.number | e }}</a>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  {% if payment and payment.debts_unknown %}
+  <p role="status">{{ _("Size borcumuz olup olmadığını şu anda gösteremiyoruz. Sayfayı yeniden açın.") }}</p>
+  {% endif %}
+
   {% if payment and payment.status != "unavailable" or payment and payment.notice %}
   <section class="iq-pay" aria-labelledby="iq-pay-title">
     <h2 id="iq-pay-title">{{ _("Ödeme") }}</h2>
@@ -37,6 +56,10 @@
       <dt>{{ _("Ödenen dönemin sonu") }}</dt>
       <dd>{{ payment.period_text | e }}</dd>
     </dl>
+    <p><a href="/idpass-invoice?invoice={{ payment.invoice | urlencode }}">{{ _("Satış belgesini aç") }}</a></p>
+    {% elif payment.status == "refund-owed" %}
+    <p role="status">{{ _("Bu teklifle artık ödeme yapılamaz.") }}</p>
+    <p>{{ _("Hizmeti yeniden almak isterseniz güncel teklif isteyin.") }}</p>
     <p><a href="/idpass-invoice?invoice={{ payment.invoice | urlencode }}">{{ _("Satış belgesini aç") }}</a></p>
     {% elif payment.status == "refunded" %}
     <p role="status">{{ _("Bu teklifin ödemesi iade edildi.") }}</p>

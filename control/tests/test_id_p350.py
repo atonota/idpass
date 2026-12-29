@@ -117,6 +117,9 @@ class Invoices:
     def set_refunded(self, name, cents):
         self.rows[name]["refunded_cents"] = cents
 
+    def release_month(self, name, at):
+        self.rows[name]["month_released_at"] = at
+
     def lock_organization(self, organization):
         self.locks.append(organization)
 
@@ -481,6 +484,10 @@ class Db:
             return row.get(fields)
         return {f: row.get(f) for f in fields}
 
+    def get_values(self, kind, filters, fields, as_dict=False, for_update=False):
+        return [{f: key if f == "name" else row.get(f) for f in fields} for key, row in self.rows.get(kind, {}).items()
+                if all(row.get(f) == v for f, v in filters.items())]
+
     def set_value(self, kind, name, field, value=None):
         self.rows[kind][name].update(field if isinstance(field, dict) else {field: value})
 
@@ -512,9 +519,10 @@ def site(user):
         def insert(ignore_permissions=False):
             table = db.rows.setdefault(kind, {})
             # The unique entitlement_key index refuses a second row for the same invoice and add-on.
-            if any(row.get("entitlement_key") == values.get("entitlement_key") for row in table.values()):
-                raise Duplicate(values.get("entitlement_key"))
-            doc.name = f"hash-{len(table) + 1}"
+            key = values.get("entitlement_key")
+            if doc.name in table or (key is not None and any(r.get("entitlement_key") == key for r in table.values())):
+                raise Duplicate(key or doc.name)
+            doc.name = doc.name or f"hash-{len(table) + 1}"
             table[doc.name] = values
 
         doc = SimpleNamespace(name=None, insert=insert)
