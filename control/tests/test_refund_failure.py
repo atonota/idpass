@@ -491,8 +491,8 @@ class PaddleManualReportTest(unittest.TestCase):
         return self.invoices.rows[self.name]
 
     def report(self, **changes):
-        body = {"refund": self.refund, "document": payments.document_number(self.name), "amount_cents": "7200", "failed_on": "2026-12-26", "reference": "PADDLE-1",
-                **changes}
+        body = {"refund": self.refund, "document": payments.document_number(self.name), "amount_cents": "8640",
+                "failed_on": "2026-12-26", "reference": "PADDLE-1", **changes}
         return payments.report_failed_refund(body, user=STAFF, invoices=self.invoices, refunds=self.refunds,
                                              entitlements=self.entitlements, clock=lambda: self.LATER,
                                              log=lambda reason, details: self.logged.append(reason))
@@ -510,7 +510,7 @@ class PaddleManualReportTest(unittest.TestCase):
         self.assertTrue(payments.fully_refunded(payments._clean_invoice(self.invoice)))
         self.assertEqual(self.logged, ["refund-failed"])
         (debt,) = payments.open_debts(base.ORG, invoices=self.invoices, refunds=self.refunds)
-        self.assertEqual(debt["owed"], "72.00")
+        self.assertEqual((debt["owed"], debt["tax"]), ("86.40", "14.40"))
 
     def test_second_report_and_resent_refund_notice_change_nothing(self):
         self.report()
@@ -523,7 +523,7 @@ class PaddleManualReportTest(unittest.TestCase):
 
     def test_reported_debt_is_settled_like_any_other(self):
         self.report()
-        payments.settle_failed_refund({"refund": self.refund, "sent_cents": 7200, "reference": "DEKONT-1"},
+        payments.settle_failed_refund({"refund": self.refund, "sent_cents": 8640, "reference": "DEKONT-1"},
                                       user=STAFF, invoices=self.invoices, entitlements=self.entitlements,
                                       refunds=self.refunds, clock=lambda: self.LATER)
         self.assertEqual(self.invoice["refunded_cents"], 7200)
@@ -553,7 +553,7 @@ class PaddleManualReportTest(unittest.TestCase):
                           **({"Idpass Refund Failure": kept} if kept else {})})
         original, payments._frappe = payments._frappe, f
         try:
-            return f, Refused, payments.report_refund_failure(refund=self.refund, amount_cents="7200",
+            return f, Refused, payments.report_refund_failure(refund=self.refund, amount_cents="8640",
                                                               document=payments.document_number(self.name),
                                                               failed_on="2026-12-26", reference="PADDLE-1")
         except Refused:
@@ -585,10 +585,9 @@ class PaddleManualReportTest(unittest.TestCase):
                                           user=STAFF, invoices=self.invoices, entitlements=self.entitlements,
                                           refunds=self.refunds, clock=lambda: self.LATER)
 
-    def test_message_for_a_wrong_amount_says_the_tax_is_left_out(self):
-        # Paddle's page shows 86.40 with tax. The kept refund and the debt hold 72.00 without tax.
-        with self.assertRaisesRegex(payments.InvalidRequest, "Vergisiz"):
-            self.report(amount_cents="8640")
+    def test_message_for_a_wrong_amount_asks_for_the_total_with_tax(self):
+        with self.assertRaisesRegex(payments.InvalidRequest, "Vergi dahil"):
+            self.report(amount_cents="7200")
 
     def test_same_day_failure_never_stands_before_the_refund(self):
         self.report(failed_on="2026-12-25")

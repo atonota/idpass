@@ -9,6 +9,8 @@
   "invoice",
   "organization",
   "amount_cents",
+  "tax_cents",
+  "tax_known",
   "currency",
   "payment_intent",
   "charge",
@@ -42,7 +44,24 @@
    "reqd": 1,
    "non_negative": 1,
    "read_only": 1,
-   "description": "Refunded amount in cents."
+   "description": "Refunded amount in cents, without tax."
+  },
+  {
+   "fieldname": "tax_cents",
+   "label": "Tax Cents",
+   "fieldtype": "Long Int",
+   "non_negative": 1,
+   "read_only": 1,
+   "default": "0",
+   "description": "Tax that went back with the refund. The amount excludes it."
+  },
+  {
+   "fieldname": "tax_known",
+   "label": "Tax Known",
+   "fieldtype": "Check",
+   "read_only": 1,
+   "default": "0",
+   "description": "Not set if the notice did not say the tax."
   },
   {
    "fieldname": "currency",

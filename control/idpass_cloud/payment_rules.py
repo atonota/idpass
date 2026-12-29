@@ -64,7 +64,7 @@ CHECKOUT_MIN = timedelta(minutes=31)
 CHECKOUT_MAX = timedelta(hours=24)
 LOGGED = frozenset({"unknown-invoice", "session-mismatch", "amount-mismatch", "period-overlap", "late-payment",
                     "unknown-payment", "refund-mismatch", "refund-too-large",
-                    "refund-failed", "refund-canceled", "refund-reversed"})
+                    "refund-failed", "refund-canceled", "refund-reversed", "refund-tax-unknown"})
 MAX_BODY_BYTES = 64 * 1024
 INVOICE_FIELDS = ("name", "organization", "quote_id", "currency", "usage_cents", "branding_cents",
                   "connection_cents", "total_cents", "status", "checkout_session", "checkout_url",
@@ -171,10 +171,103 @@ def refund_owed(row: Mapping) -> bool:
     return fully_refunded(row) and row["refunded_cents"] < row["total_cents"]
 
 
-def owed_cents(row: Mapping, failures) -> int:
-    """Open failed refunds of the invoice. The seller never owes more than the money it still holds."""
-    held = row["total_cents"] - row["refunded_cents"]
-    return min(held, sum(item["amount_cents"] for item in failures if not item["settled_at"]))
+def owed_cents(row: Mapping, failures, refunds) -> tuple[int, int | None]:
+    """(debt with tax, the tax in it) of the open failed refunds of the invoice. refunds: its kept refunds.
+
+    The invoice and its refunded total exclude tax. The seller never owes more than the money it still
+    holds. A newer refund and money sent by hand take away the tax that their own records say.
+    tax None: a newer refund did not say its tax, or many records hide whose tax came back. A person decides.
+    The debt is then its known part, without any tax.
+    """
+    still_open = [item for item in failures if not item["settled_at"]]
+    if not still_open:
+        return 0, 0
+    held = max(0, row["total_cents"] - row["refunded_cents"])
+    failed = sum(item["amount_cents"] for item in still_open)
+    owed = min(held, failed)
+    newer = _newer(refunds, failures, min(item["created_at"] for item in still_open))
+    alone = [refund_tax(item) for item in newer if not item["amount_cents"]]
+    if any(item["tax_cents"] for item in still_open) and (
+            None in alone or owed < failed and None in map(refund_tax, newer)):
+        return owed, None
+    if len(failures) > 1 and (alone or any(not item["amount_cents"] for item in failures)):
+        return owed, None
+    left = max(0, _tax_of(owed, still_open) - sum(tax or 0 for tax in alone))
+    if owed == failed:
+        return owed + left, left
+    # The same money may have failed twice, so every record of the invoice counts, not only the open ones.
+    paid = [(item["amount_cents"], refund_tax(item) or 0) for item in newer]
+    paid += [(item["settled_cents"], item["settled_tax_cents"]) for item in failures if item["settled_at"]]
+    if paid and not _one_rate(failures):
+        return owed, None
+    before = held + sum(cents for cents, _tax in paid)
+    missing = _tax_of(before, failures) - sum(tax for _cents, tax in paid)
+    if before > sum(item["amount_cents"] for item in failures):
+        # One of the refunds paid for something else. Its tax lowers no debt.
+        missing = max(missing, left)
+    if abs(missing - left) > len(paid):  # Each record rounds its own tax to a cent.
+        left = max(0, missing)
+    return owed + left, left
+
+
+def _one_rate(failures) -> bool:
+    """True if every failed refund has the same tax rate. Each tax may miss one cent."""
+    return all(abs(a["tax_cents"] * b["amount_cents"] - b["tax_cents"] * a["amount_cents"])
+               <= a["amount_cents"] + b["amount_cents"] for a in failures for b in failures)
+
+
+def _tax_of(cents: int, failures) -> int:
+    """Tax in this much of the failed refunds. The one with the highest rate counts first, so no tax gets lost."""
+    tax = 0
+    for item in sorted(failures, key=lambda item: (-item["tax_cents"] / (item["amount_cents"] or 1), item["name"])):
+        part = min(cents, item["amount_cents"])
+        tax += (2 * part * item["tax_cents"] + item["amount_cents"]) // (2 * item["amount_cents"]) \
+            if item["amount_cents"] else item["tax_cents"]
+        cents -= part
+    return tax
+
+
+def _newer(refunds, failures, moment: str) -> list:
+    """Refunds made after moment that did not fail."""
+    failed = {item["name"] for item in failures}
+    return [row for row in refunds if row["name"] not in failed and (row["created_at"] or row["refunded_at"]) > moment]
+
+
+def refund_tax(row: Mapping) -> int | None:
+    """Tax that went back with a kept refund. None: Paddle's notice did not say it. Stripe adds no tax here."""
+    if row["tax_known"]:
+        return row["tax_cents"]
+    return None if PADDLE_ADJUSTMENT.fullmatch(row["name"]) else 0
+
+
+def settled_parts(sent: int, sent_tax: int | None, failure: Mapping, invoice: Mapping, refunds,
+                  failures) -> tuple[int, int]:
+    """(part without tax, tax) of the money a person sent for one failed refund. Neither part is guessed.
+
+    The rest of the debt must show in another record: a newer refund, another open debt or money recorded
+    with another debt. Every record rounds its own tax to a cent, so the tax may miss one cent for each.
+    A newer refund with an unknown tax leaves the tax to the person.
+    """
+    amount, tax = failure["amount_cents"], failure["tax_cents"]
+    if sent > amount + tax:
+        raise InvalidRequest("Gönderilen tutar borçtan büyük olamaz.")
+    if sent_tax is None:
+        if sent not in (0, amount + tax) and tax:
+            raise InvalidRequest("Borcun bir kısmını gönderdiniz. İçindeki vergiyi sent_tax_cents alanına yazın.")
+        sent_tax = tax if sent else 0
+    part = sent - sent_tax
+    if part < 0 or part > amount or sent_tax > tax:
+        raise InvalidRequest("Gönderilen tutarın vergisi borçla uyuşmuyor.")
+    if invoice["refunded_cents"] + part > invoice["total_cents"]:
+        raise InvalidRequest("Bu paranın bir kısmı müşteriye daha önce döndü. Yalnız ayrıca gönderdiğiniz tutarı yazın.")
+    carried = [(row["amount_cents"], refund_tax(row)) for row in _newer(refunds, failures, failure["created_at"])]
+    carried += [(row["settled_cents"], row["settled_tax_cents"]) if row["settled_at"]
+                else (row["amount_cents"], row["tax_cents"]) for row in failures if row["name"] != failure["name"]]
+    taxes = [cents for _part, cents in carried]
+    if amount - part > sum(cents for cents, _tax in carried) \
+            or None not in taxes and tax - sent_tax > sum(taxes) + len(taxes):
+        raise InvalidRequest("Borcun tamamı ödenmemiş görünüyor. Kalan tutarı ödeyin.")
+    return part, sent_tax
 
 
 def refund_totals(total: int, rows, failures) -> tuple[int, bool]:

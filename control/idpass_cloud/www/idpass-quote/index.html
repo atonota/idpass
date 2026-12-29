@@ -19,7 +19,7 @@
     <dd><strong>{{ quote.total }} {{ quote.currency }}</strong></dd>
   </dl>
 
-  <p>{{ _("Tutarlara vergi dahil değildir.") }}</p>
+  <p>{{ _("Teklif tutarlarına vergi dahil değildir.") }}</p>
   <p>{{ _("Teklif şu zamana kadar geçerlidir:") }} {{ quote.expires_text }}</p>
   {% else %}
   <p>{{ quote.message }}</p>
@@ -27,13 +27,18 @@
 
   {% if payment and payment.debts %}
   <section class="iq-debt" aria-labelledby="iq-debt-title">
+    {% if payment.debts | rejectattr("owed", "equalto", "0.00") | list %}
     <h2 id="iq-debt-title">{{ _("Size borcumuz") }}</h2>
     <p>{{ _("Ödeme sağlayıcısı iadeyi tamamlayamadı. Bu tutarı size ayrıca göndereceğiz. Bu para için sizin ödeme yapmanız gerekmez.") }}</p>
+    {% else %}
+    <h2 id="iq-debt-title">{{ _("İadenizi inceliyoruz") }}</h2>
+    {% endif %}
     <ul>
       {% for debt in payment.debts %}
       <li>
-        <strong>{{ debt.owed | e }} {{ debt.currency | e }}</strong>
-        <a href="/idpass-invoice?invoice={{ debt.invoice | urlencode }}">{{ _("Satış belgesini aç") }}: {{ debt.number | e }}</a>
+        {% if debt.owed != "0.00" %}<p><strong>{{ debt.owed | e }} {{ debt.currency | e }}</strong></p>{% endif %}
+        {% if debt.tax is none %}<p>{% if debt.owed != "0.00" %}{{ _("Bu tutar vergisizdir.") }} {% endif %}{{ _("İadenin vergi kısmını inceliyoruz. Eksik kalan vergi varsa size ayrıca göndereceğiz.") }}</p>{% elif debt.tax == debt.owed and debt.tax != "0.00" %}<p>{{ _("Bu tutarın tamamı vergidir.") }}</p>{% elif debt.tax != "0.00" %}<p>{{ _("Bu tutara {0} vergi dahildir.").replace("{0}", debt.tax ~ " " ~ debt.currency) | e }}</p>{% endif %}
+        <p><a href="/idpass-invoice?invoice={{ debt.invoice | urlencode }}">{{ _("Satış belgesini aç") }}: {{ debt.number | e }}</a></p>
       </li>
       {% endfor %}
     </ul>
@@ -51,7 +56,7 @@
     {% if payment.status == "paid" %}
     <p role="status">{{ _("Ödeme alındı.") }}</p>
     <dl>
-      <dt>{{ _("Ödenen tutar") }}</dt>
+      <dt>{{ _("Ödenen tutar (vergisiz)") }}</dt>
       <dd>{{ payment.total | e }} {{ payment.currency | e }}</dd>
       <dt>{{ _("Ödenen dönemin sonu") }}</dt>
       <dd>{{ payment.period_text | e }}</dd>

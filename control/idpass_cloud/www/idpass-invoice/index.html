@@ -25,7 +25,7 @@
       <dd><strong>{{ doc.total | e }} {{ doc.currency | e }}</strong></dd>
     </dl>
     {% if doc.tax == "vat-excluded" %}
-    <p>{{ _("Tutarlara KDV dahil değildir.") }}</p>
+    <p>{{ _("Bu bölümdeki tutarlara vergi dahil değildir.") }}</p>
     {% endif %}
     <p>{{ _("Fiyat sürümü") }}: {{ doc.price_version | e }}</p>
     <p>{{ _("Teklif numarası") }}: {{ doc.quote_id | e }}</p>
@@ -39,18 +39,25 @@
     <ol>
       {% for move in doc.movements %}
       <li>
-        {% if move.kind == "payment" %}{{ _("Ödeme") }}{% elif move.kind == "refund-failed" %}{{ _("İade size ulaşmadı") }}{% elif move.kind == "refund-settled" %}{{ _("İade başka yoldan yapıldı") }}{% else %}{{ _("İade") }}{% endif %}:
-        {{ move.amount | e }} {{ doc.currency | e }}
+        {% set alone = move.with_tax and move.amount == "0.00" %}
+        {% if move.kind == "payment" %}{{ _("Ödeme") }}{% elif move.kind == "refund-failed" %}{{ _("İade size ulaşmadı") }}{% elif move.kind == "refund-settled" %}{{ _("İade başka yoldan yapıldı") }}{% else %}{{ _("İade") }}{% endif %}{% if alone %} ({{ _("yalnız vergi") }}){% endif %}:
+        {{ (move.with_tax if alone else move.amount) | e }} {{ doc.currency | e }}{% if not alone %} ({{ _("vergisiz") }}){% endif %}
+        {% if move.with_tax and not alone %}<p>{{ _("Vergi dahil") }}: {{ move.with_tax | e }} {{ doc.currency | e }}</p>{% elif move.tax_known is false %}<p>{{ _("Bu iadenin vergisi kayıtta yok.") }}</p>{% endif %}
         {% if move.at_text %}<span>{{ move.at_text | e }}</span>{% endif %}
       </li>
       {% endfor %}
     </ol>
-    <p>{{ _("İade edilen") }}: {{ doc.refunded | e }} {{ doc.currency | e }}</p>
+    <p>{{ _("İade edilen (vergisiz)") }}: {{ doc.refunded | e }} {{ doc.currency | e }}</p>
+    {% if doc.owed != "0.00" or doc.owed_tax is none %}
     {% if doc.owed != "0.00" %}
     <p><strong>{{ _("Size borcumuz") }}: {{ doc.owed | e }} {{ doc.currency | e }}</strong></p>
+    {% endif %}
+    {% if doc.owed_tax is none %}<p>{% if doc.owed != "0.00" %}{{ _("Bu tutar vergisizdir.") }} {% endif %}{{ _("İadenin vergi kısmını inceliyoruz. Eksik kalan vergi varsa size ayrıca göndereceğiz.") }}</p>{% elif doc.owed_tax == doc.owed and doc.owed_tax != "0.00" %}<p>{{ _("Bu tutarın tamamı vergidir.") }}</p>{% elif doc.owed_tax != "0.00" %}<p>{{ _("Bu tutara {0} vergi dahildir.").replace("{0}", doc.owed_tax ~ " " ~ doc.currency) | e }}</p>{% endif %}
+    {% if doc.owed != "0.00" %}
     <p>{{ _("Ödeme sağlayıcısı iadeyi tamamlayamadı. Bu tutarı size ayrıca göndereceğiz. Bu para için sizin ödeme yapmanız gerekmez.") }}</p>
+    {% endif %}
     {% else %}
-    <p>{{ _("Kalan ödeme") }}: {{ doc.balance | e }} {{ doc.currency | e }}</p>
+    <p>{{ _("Kalan ödeme (vergisiz)") }}: {{ doc.balance | e }} {{ doc.currency | e }}</p>
     {% endif %}
   </section>
 

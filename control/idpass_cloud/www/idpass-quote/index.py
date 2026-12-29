@@ -58,6 +58,10 @@ def payment_panel(f, quote: dict, notice=None) -> dict:
                                               refunds=_payments.FrappeRefunds(f)) if quote.get("organization") else []
     except (_payments.PaymentError, *_payments.BACKEND_ERRORS):
         panel["debts"], panel["debts_unknown"] = [], True
+    if panel["status"] == "refunded" and (panel.get("debts_unknown")
+                                          or panel["invoice"] in [debt["invoice"] for debt in panel["debts"]]):
+        # The invoice came back in full, but its tax did not, or nobody can tell now.
+        panel["status"] = "refund-owed"
     return panel
 
 

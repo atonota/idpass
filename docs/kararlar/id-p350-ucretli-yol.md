@@ -68,7 +68,7 @@ Proje sahibi 25 Aralık 2026 Cuma günü üç görevin Stripe deneme modunda den
 
 - Ödenen her fatura `/idpass-invoice` sayfasında satış belgesi olarak açılır.
 - Belge alıcıyı, kalemleri, toplamı ve fiyat sürümünü gösterir. Fiyat sürümü 2026-12'dir.
-- Belge "Tutarlara KDV dahil değildir." yazar. Belge e-fatura yerine geçmez. Vergi kararını finans sorumlusu verir.
+- Belge "Bu bölümdeki tutarlara vergi dahil değildir." yazar. Belge e-fatura yerine geçmez. Vergi kararını finans sorumlusu verir.
 - Belgeyi yalnız aynı kurumun fatura yetkisi olan üyesi açar. Başka kurumun üyesi aynı reddi alır. Olmayan ya da ödenmemiş belge de aynı reddi alır.
 
 ### İade (IP-U12)
@@ -107,7 +107,8 @@ Bu kurallar 29 Aralık 2026 Salı günü kesinleşti. Ödeme sağlayıcısı bir
 - Tam iade edilen ay boş kalır. Kurum sahibi o ayı yeni teklifle yeniden ödeyebilir. Yeni ödeme geçerlidir. Eski ödeme müşteriye borçtur.
 - Kısmi iade başarısız olursa ay ödenmiş kalır. Yalnız iade edilemeyen tutar borç olur.
 - Sistem tutarları bütün iade kayıtlarından hesaplar. Hesapta sağlayıcının verdiği saatleri kullanır. Bildirimlerin geliş sırası tutarları değiştirmez.
-- Müşteriye gösterilen borç, bizde kalan paradan büyük olmaz.
+- Müşteriye gösterilen borcun vergisiz kısmı, bizde kalan vergisiz paradan büyük olmaz.
+- Borç vergi dahildir. Ayrıntı aşağıdaki "Borcun vergisi" bölümündedir.
 - Sistem yetkili için hata kaydına `refund-failed` uyarısı yazar. Başarısız iade kaydı "Open" durumunda durur.
 - Müşteri borcu satış belgesinde görür. Teklif sayfası kurumun bütün açık borçlarını gösterir. Yeni teklif gelince eski borç kaybolmaz.
 - Aynı bildirim iki kez gelirse sistem ikinci kayıt açmaz ve ikinci uyarı yazmaz.
@@ -119,13 +120,32 @@ Bu kurallar 29 Aralık 2026 Salı günü kesinleşti. Ödeme sağlayıcısı bir
 - Stripe başarısızlığı geç bir saatle bildirirse aynı durum oluşabilir. Tutarlar yine doğru kalır.
 - Başarısızlık haberi ödeme haberinden önce gelirse sistem yalnız uyarı yazar. Bu sıra ayrı bir iş olarak çözülmeli.
 
+#### Borcun vergisi
+
+Bu karar 29 Aralık 2026 Salı günü verildi. Müşteri ödediği paranın tamamını alır. Vergi de buna dahildir.
+
+- Örneğin iade 72 dolar, vergisi 14,40 dolar olabilir. O zaman borç 86,40 dolardır.
+- Vergiyi müşteriye önce idpass öder. idpass bu tutarı sonra Paddle'dan ister. Paddle geri vermezse gider idpass'ta kalır.
+- Paddle'ın belgelerinde bu durum için bir kural bulunamadı. Bu bizim kararımızdır, Paddle'ın kuralı değildir.
+- Sistem vergiyi Paddle'ın iade bildirimindeki `tax` alanından alır. Stripe ödemesine vergi eklenmez. Bu yüzden Stripe borcunda vergi yoktur.
+- Müşteri borcu vergi dahil görür. Sayfa vergi tutarını ayrıca yazar. Faturanın diğer tutarları vergisiz kalır.
+- Yeni bir iade borcun bir kısmını öderse borcun vergisi de azalır. Sistem yalnız bildirimde yazan vergiyi düşer.
+- Yeni iadenin vergisi bilinmiyorsa müşteri yalnız borcun bilinen vergisiz kısmını görür. Sayfa verginin incelendiğini yazar. Yetkili Paddle'a bakar ve gerçek tutarla borcu kapatır.
+- İade yalnız vergi olabilir. Sistem o zaman yalnız borcun vergisini azaltır.
+- Aynı faturada birden çok başarısız iade olabilir. Sistem dönen verginin hangi borca ait olduğunu bilemeyebilir. O zaman da sayfa kesin vergi yazmaz ve kaydı yetkiliye bırakır.
+- Satış belgesi, vergisi bilinen her iadenin vergi dahil tutarını da yazar.
+- Her iade kendi vergisini sente yuvarlar. Bu yüzden sistem her ek kayıt için 1 sent farkı kabul eder.
+
+Bildirimde vergi yoksa ya da toplam tutmuyorsa sistem vergiyi tahmin etmez. Sistem iadeyi yine sayar ve `refund-tax-unknown` uyarısı yazar. İade sonradan başarısız olursa yetkili vergiyi Paddle'dan bakıp girer. Yetkili vergiyi girmeden borç açılmaz.
+
 #### Yetkili borcu nasıl kapatır?
 
 1. Yetkili parayı müşteriye başka bir yoldan gönderir. Sistem para göndermez.
 2. Yetkili `idpass_cloud.payments.settle_refund` ucunu çağırır. Bu ucu yalnız sistem yöneticisi kullanabilir.
 3. Yetkili `refund` alanına başarısız iadenin numarasını yazar.
-4. Yetkili `sent_cents` alanına ayrıca gönderdiği tutarı sent olarak yazar. Örneğin 72 dolar için `7200` yazar.
-5. Yetkili `reference` alanına dekont numarasını yazar. Bu alana hesap ya da kart numarası yazılmaz.
+4. Yetkili `sent_cents` alanına ayrıca gönderdiği tutarı vergi dahil yazar. Tutar sent olarak yazılır. Örneğin 86,40 dolar için `8640` yazar.
+5. Yetkili borcun yalnız bir kısmını gönderdiyse `sent_tax_cents` alanını da doldurur. Bu alana gönderdiği paranın içindeki vergiyi yazar.
+6. Yetkili `reference` alanına dekont numarasını yazar. Bu alana hesap ya da kart numarası yazılmaz.
 
 Sistem sonucu bir kez kaydeder. Kayıt girilene kadar başarısız iade kaydı "Open" durumunda kalır.
 
@@ -134,7 +154,9 @@ Para sağlayıcının yeni bir iadesiyle de dönebilir. Sistem o iadeyi kendisi 
 Sistem kaydı şu durumlarda reddeder:
 
 - Gönderilen tutar borçtan büyüktür.
-- İade edilen toplam tutar ödemeyi geçer.
+- İade edilen vergisiz toplam, ödenen vergisiz tutarı geçer.
+- Yetkili borcun bir kısmını göndermiştir ve içindeki vergiyi yazmamıştır.
+- Yazılan vergi borcun vergisinden büyüktür.
 - Aynı dekont numarası aynı faturanın başka bir borcu için yazılmıştır.
 - Borcun kalanı aynı faturanın başka bir kaydında görünmez.
 - Dekont numarası boştur ya da 140 karakterden uzundur.
@@ -160,9 +182,10 @@ Yetkili önce bu kaydı girer. Paddle'da yeni iade gerekiyorsa onu kayıttan son
 2. Yetkili `idpass_cloud.payments.report_refund_failure` ucunu çağırır. Bu ucu yalnız sistem yöneticisi kullanabilir.
 3. Yetkili `refund` alanına Paddle iade numarasını yazar. Numara `adj_` ile başlar.
 4. Yetkili `document` alanına müşterinin satış belgesi numarasını yazar. Numara `IDP-` ile başlar.
-5. Yetkili `amount_cents` alanına vergisiz iade tutarını sent olarak yazar. Paddle bu tutara `subtotal` der.
+5. Yetkili `amount_cents` alanına vergi dahil iade tutarını sent olarak yazar. Paddle bu tutara `total` der.
 6. Yetkili `failed_on` alanına başarısızlığın gününü yazar. Örneğin `2026-12-29` yazar.
 7. Yetkili `reference` alanına Paddle mesajının ya da destek kaydının numarasını yazar.
+8. Sistem verginin kayıtta olmadığını söylerse yetkili `tax_cents` alanını da doldurur. Bu alana Paddle'daki vergi tutarını yazar.
 
 Sistem borcu açar ve kaydı giren kişiyi saklar. Bundan sonra Stripe'taki kurallar aynen geçerlidir. Yetkili parayı gönderince borcu `settle_refund` ucuyla kapatır.
 
@@ -170,14 +193,14 @@ Sistem kaydı şu durumlarda reddeder:
 
 - Bu numarayla kayıtlı bir Paddle iadesi yoktur.
 - Satış belgesi numarası bu iadeye ait değildir.
-- Tutar iade kaydındaki vergisiz tutardan farklıdır.
+- Tutar, iade kaydındaki vergi dahil tutardan farklıdır.
+- İadenin vergisi kayıtta yoktur ve yetkili vergiyi yazmamıştır.
+- Yazılan vergi kayıttaki vergiden farklıdır.
 - Gün iadeden öncedir ya da gelecektedir.
 - Mesaj numarası boştur ya da 140 karakterden uzundur.
 - Mesaj numarasında `<`, `>` ya da satır sonu vardır.
 
 Aynı iade ikinci kez girilirse sistem yeni kayıt açmaz. Stripe iadeleri bu yolla girilmez. Stripe haberi kendisi gönderir.
-
-Sistem Paddle ödemelerini vergisiz tutarla saklar. Bu yüzden müşteriye görünen borç da vergisizdir. Örneğin iade 72 dolar, vergisi 14,40 dolar olabilir. Sistem borcu 72 dolar gösterir. Vergi kısmını müşteriye kimin ödeyeceği henüz belli değil. Finans sorumlusu bunu canlı ödemeden önce Paddle'a sormalıdır. Yetkili `sent_cents` alanına vergi tutarını katmaz.
 
 Yanlış açılan borcu geri alan bir yol yoktur. Bu yüzden yetkili kayıttan önce Paddle'daki iadeyi kontrol etmelidir.
 
@@ -195,7 +218,7 @@ Belgeler 29 Aralık 2026 Salı günü okundu.
 
 #### Kurulum notu
 
-Stripe'taki bildirim adresi `refund.failed` olayını da dinlemelidir. Yeni alanlar ve yeni kayıt türü için `bench migrate` çalışmalıdır. Stripe'ın `amount_refunded` alanının başarısız iadeden sonra düştüğü belgede yazmıyor. Düşmezse ödeme dökümü `refunded` farkını gösterir.
+Stripe'taki bildirim adresi `refund.failed` olayını da dinlemelidir. Yeni alanlar ve yeni kayıt türü için `bench migrate` çalışmalıdır. Vergi alanından önce kaydedilen Paddle iadelerinin vergisi bilinmiyor sayılır. Vergi alanından önce açılan Paddle borçlarında vergi 0 görünür. Bu borçların vergisi sonradan yazılamaz. Kurulumdan önce açık Paddle borcu olmadığı denetlenmelidir. Stripe'ın `amount_refunded` alanının başarısız iadeden sonra düştüğü belgede yazmıyor. Düşmezse ödeme dökümü `refunded` farkını gösterir.
 
 ## Paddle ile ödeme (ID-P356)
 
