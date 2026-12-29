@@ -7,4 +7,6 @@ ${msg("atCodeIntro", realmName)}
 
 ${code}
 
+${msg("atCodeCopyHint")}
+
 ${msg("atCodeNote")}

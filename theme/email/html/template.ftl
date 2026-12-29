@@ -15,6 +15,7 @@
   brandDot = "#00aacc"
   fontStack = "Outfit, 'Segoe UI', Helvetica, Arial, sans-serif"
   monoStack = "ui-monospace, Menlo, Consolas, 'Courier New', monospace"
+  textCode = "font-family:${monoStack};font-size:28px;line-height:1.3;letter-spacing:3px;font-weight:600;color:${ink};"
   cardRadius = "16px"
   buttonRadius = "10px"
   textBody = "font-family:${fontStack};font-size:16px;line-height:24px;color:${ink};"
@@ -116,12 +117,13 @@
 </#if>
 </#macro>
 
-<#-- Kod e-postası: kullanıcı kodu açık olan ekrana yazar. Kod büyük ve aralıklı durur. -->
+<#-- Seçim stilini desteklemeyen posta uygulamalarında da kod tek parça metindir. -->
 <#macro codeEmail title code note>
 <@frame title=title>
 <@heading text=title />
 <#nested>
-<p style="margin:8px 0 20px 0;padding:16px 8px;background-color:${pageBg};border-radius:${buttonRadius};text-align:center;font-family:${monoStack};font-size:28px;line-height:36px;letter-spacing:6px;font-weight:600;color:${ink};">${code}</p>
+<p style="margin:8px 0;padding:16px 8px;background-color:${pageBg};border-radius:${buttonRadius};text-align:center;${textCode}"><span dir="ltr" style="-webkit-user-select:all;user-select:all;">${code}</span></p>
+<@paragraph>${msg("atCodeCopyHint")}</@paragraph>
 <p style="margin:0;${textBody}">${note}</p>
 </@frame>
 </#macro>

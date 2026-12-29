@@ -65,6 +65,17 @@ test('Keycloak renders every idpass email without errors', {skip, timeout: 300_0
     assert.match(reset, /Yeni parola belirleyin/)
     // English messages come from the English bundle.
     assert.match(read('en-email-update-confirmation.html'), /Verify your new email address/)
+    for (const lang of ['tr', 'en']) {
+      const base = `${lang}-email-verification-with-code`
+      const html = read(base + '.html')
+      const text = read(base + '.txt')
+      assert.match(html, /<span\b[^>]*>002915<\/span>/)
+      assert.match(text, /^002915$/m)
+      for (const body of [html, text]) {
+        assert.equal(body.match(/002915/g)?.length, 1)
+        assert.match(body, lang === 'tr' ? /kopyalayın/ : /copy/i)
+      }
+    }
   } finally {
     rmSync(out, {recursive: true, force: true})
   }

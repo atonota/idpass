@@ -69,6 +69,24 @@ test('text templates are plain text and carry the brand line first', () => {
   }
 })
 
+test('verification code is selectable as one value with a localized copy hint', () => {
+  const layout = read('html/template.ftl')
+  const codeEmail = layout.match(/<#macro codeEmail\b[\s\S]*?<\/#macro>/)[0]
+  const code = codeEmail.match(/<span\b[^>]*>\$\{code\}<\/span>/)?.[0]
+  assert.ok(code, 'Only the code should be in the selectable span')
+  assert.match(code, /dir="ltr"/)
+  assert.match(code, /-webkit-user-select:all;/)
+  assert.match(code, /;user-select:all;/)
+  assert.doesNotMatch(layout, /<script|onclick|<img[^>]+src=["'](?:data:|https?:|\/\/)/i)
+  assert.doesNotMatch(codeEmail, /<button|<a\b/i)
+  assert.match(codeEmail, /atCodeCopyHint/)
+  assert.match(read('text/email-verification-with-code.ftl'), /^\$\{code\}\n+\$\{msg\("atCodeCopyHint"\)\}/m)
+  assert.match(messages.tr.atCodeIntro, /doğrulama kodu/i)
+  assert.match(messages.en.atCodeIntro, /verification code/i)
+  assert.match(messages.tr.atCodeCopyHint, /kopyalayın/)
+  assert.match(messages.en.atCodeCopyHint, /copy/i)
+})
+
 test('every message key used by a template exists in Turkish and English', () => {
   for (const name of Object.keys(templates)) {
     for (const key of [...usedKeys(read(`html/${name}.ftl`)), ...usedKeys(read(`text/${name}.ftl`)), ...templates[name]]) {
