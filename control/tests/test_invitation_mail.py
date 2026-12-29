@@ -9,6 +9,7 @@ from __future__ import annotations
 import datetime
 import pathlib
 import re
+import struct
 import sys
 import unittest
 import unittest.mock
@@ -27,7 +28,7 @@ from control.tests.test_id_p272 import (
     patched_frappe,
 )
 
-TEMPLATES = ROOT / "control" / "idpass_cloud" / "templates" / "emails"
+APP = ROOT / "control" / "idpass_cloud"
 DEV = "gelistirici@ada.example"
 PAGE = "https://hesap.example/invitations"
 DEVELOPER = "Idpass Application Developer"
@@ -36,13 +37,13 @@ DEVELOPER = "Idpass Application Developer"
 def render(message, kind):
     # Frappe does not autoescape e-mail templates. The template must escape.
     env = jinja2.Environment(
-        loader=jinja2.FileSystemLoader(str(TEMPLATES)), autoescape=False, undefined=jinja2.StrictUndefined
+        loader=jinja2.FileSystemLoader(str(APP)), autoescape=False, undefined=jinja2.StrictUndefined
     )
-    text = env.get_template(f"{message['template']}.{kind}").render(**message["args"])
+    text = env.get_template(f"templates/emails/{message['template']}.{kind}").render(**message["args"])
     if kind == "txt":
         return text
     # Frappe puts the finished text into the frame as a value.
-    frame = env.get_template(pathlib.Path(message["wrapper"]).name)
+    frame = env.get_template(message["wrapper"])
     return frame.render(title=message["subject"], content=text)
 
 
@@ -146,14 +147,17 @@ class InvitationMailTest(unittest.TestCase):
         self.assertEqual((self.mails, self.site.tables[DEVELOPER]), ([], []))
 
     def test_nothing_in_the_mail_loads_from_outside(self):
-        # Only a link the person clicks may carry an address.
+        # Only a link the person clicks may carry an address. "embed" names a picture sent inside the message.
         outside = re.compile(
             r"<(?!a\s)[^>]*[\s:]href\s*=|\s(?:src|srcset|poster|data|background|action)\s*="
-            r"|url\(|image-set\(|@import|<(?:img|link|script|iframe|embed|object)\b",
+            r"|url\(|image-set\(|@import|<(?:svg|link|script|iframe|embed|object)\b|<img(?!\s+embed=\"idpass-logo\.png\")|data:image",
             re.IGNORECASE,
         )
         for bad in (
             '<IMG SRC="https://a.example/x.png">',
+            '<img embed="idpass-logo.png" src="https://a.example/x.png">',
+            '<img embed="files/baska.png">',
+            '<img alt="data:image/png;base64,AA">',
             '<svg><image href="https://a.example/x.png"/></svg>',
             '<svg><use xlink:href="https://a.example/x.svg#a"/></svg>',
             '<video poster="https://a.example/x.png">',
@@ -169,9 +173,36 @@ class InvitationMailTest(unittest.TestCase):
         for path in (pathlib.Path(team.__file__).parent / "templates/emails").glob("*.html"):
             with self.subTest(template=path.name):
                 self.assertNotRegex(path.read_text(encoding="utf-8"), outside)
-        # Mail programs may remove the drawn mark. The name beside it is text, and is read only once.
-        self.assertRegex(html, r'<svg [^>]*aria-hidden="true"')
-        self.assertIn("idpass", re.sub(r"<svg.*?</svg>", "", html, flags=re.DOTALL))
+
+    def test_the_logo_travels_inside_the_message(self):
+        self.invite()
+        (message,) = self.mails
+        (logo,) = message["inline_images"]
+        self.assertEqual(logo["filename"], "idpass-logo.png")
+        self.assertEqual(logo["filecontent"][:8], b"\x89PNG\r\n\x1a\n")
+        (tag,) = re.findall(r"<img [^>]*>", render(message, "html"))
+        self.assertIn('embed="idpass-logo.png"', tag)
+        # Without the picture the person reads the brand name. A screen reader hears it once.
+        self.assertIn('alt="idpass"', tag)
+        width, height = struct.unpack(">II", logo["filecontent"][16:24])
+        self.assertIn(f'width="{width // 2}" height="{height // 2}"', tag)
+        self.assertNotIn("logo", render(message, "txt"))
+
+    def test_the_mail_leaves_without_a_logo_that_cannot_be_read(self):
+        missing = unittest.mock.patch.object(invitation_mail, "LOGO", ROOT / "yok.png")
+        with missing, self.assertLogs("idpass_cloud", "ERROR"):
+            self.assertIs(self.invite()["email_queued"], True)
+        html = render(self.mails[0], "html")
+        # No picture tag stays behind, because mail programs draw a broken picture for it.
+        self.assertNotIn("<img", html)
+        self.assertRegex(html, r"<td [^>]*>\s*idpass\s*</td>")
+        self.assertIn(PAGE, html)
+
+    def test_a_name_cannot_put_a_file_of_the_server_in_the_mail(self):
+        self.invite(client_id=self.application(name='embed="private/files/gizli"'))
+        # The mail library looks for this mark in the finished message.
+        marks = re.findall(r"""embed=["'](.*?)["']""", render(self.mails[0], "html"))
+        self.assertEqual(marks, ["idpass-logo.png"])
 
     def no_account(self, **_message):
         raise self.site.OutgoingEmailError("no account")
