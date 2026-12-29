@@ -17,6 +17,10 @@ add_to_apps_screen = [
 # The page had this address before. People may still have the old link.
 website_redirects = [{"source": "/idpass-invitations", "target": "/invitations"}]
 
+# Without these values every page shows the name and the icon of the software it is built with.
+# An empty footer text would not count as a value.
+website_context = {"footer_powered": " ", "favicon": "/assets/idpass_cloud/favicon.svg"}
+
 # A customer's panel server sends the person's own access token on a short list of endpoints.
 auth_hooks = ["idpass_cloud.panel_access.validate"]
 

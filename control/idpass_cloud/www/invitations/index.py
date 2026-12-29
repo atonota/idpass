@@ -13,7 +13,6 @@ stays closed to an invited developer, because it also changes the environment.
 from __future__ import annotations
 
 import re
-from urllib.parse import quote
 
 try:
     import frappe as _frappe
@@ -21,9 +20,9 @@ except ImportError:  # pragma: no cover - depends on the environment
     _frappe = None
 
 try:  # Frappe site: the app package is importable as idpass_cloud.
-    from idpass_cloud import invitation_texts as _texts, team as _team
+    from idpass_cloud import invitation_texts as _texts, sign_in as _sign_in, team as _team
 except ImportError:  # Repository tests import the app from the repository root.
-    from control.idpass_cloud import invitation_texts as _texts, team as _team
+    from control.idpass_cloud import invitation_texts as _texts, sign_in as _sign_in, team as _team
 
 no_cache = 1
 ROUTE = _team.INVITATIONS_ROUTE
@@ -69,9 +68,7 @@ def get_context(context):
         context.account = session.current_user()
     except _team.NotSignedIn:
         asked = _asked_language(f)
-        back = f"{ROUTE}?_lang={asked}" if asked else ROUTE
-        f.local.flags.redirect_location = "/login?redirect-to=" + quote(back, safe="")
-        raise f.Redirect from None
+        _sign_in.send_guest(f, f"{ROUTE}?_lang={asked}" if asked else ROUTE)
 
     context.title = texts["title"]
     context.script_texts = _texts.script_json(context.lang)

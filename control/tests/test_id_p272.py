@@ -145,6 +145,7 @@ class IsolatedFrappeSite:
             "Idpass Organization Member": [],
             "Idpass Application": [],
             "Idpass Redirect URI": [],
+            "Social Login Key": [],
             "Idpass Application Developer": [],
             "Idpass API Key": [],
             "Email Queue": [],

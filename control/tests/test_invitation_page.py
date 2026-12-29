@@ -319,6 +319,38 @@ class InvitationPageTest(unittest.TestCase):
             self.context("Guest")
         self.assertEqual(self.site.local.flags.redirect_location, "/login?redirect-to=%2Finvitations")
 
+    def test_a_guest_goes_straight_to_the_identity_service(self):
+        # The login page of the site asks for a password that an invited person does not have.
+        key = {"enable_social_login": 1, "client_id": "site", "base_url": "https://giris.example"}
+        self.site.tables["Social Login Key"] = [{"name": "keycloak", **key}]
+        asked = []
+        self.site.get_attr = lambda path: lambda provider, back: asked.append((path, provider, back)) or "https://giris.example/auth"
+        with self.assertRaises(Redirect) as raised:
+            self.context("Guest", {"_lang": "en"})
+        self.assertEqual(self.site.local.flags.redirect_location, "https://giris.example/auth")
+        self.assertEqual(
+            asked, [("frappe.utils.oauth.get_oauth2_authorize_url", "keycloak", "/invitations?_lang=en")]
+        )
+        # The address works once. A browser must not keep it, as it may do with a permanent redirect.
+        self.assertEqual(raised.exception.args, (302,))
+        for field in key:
+            with self.subTest(field=field), self.assertRaises(Redirect):
+                self.site.tables["Social Login Key"] = [{"name": "keycloak", **key, field: None}]
+                self.context("Guest")
+            self.assertEqual(self.site.local.flags.redirect_location, "/login?redirect-to=%2Finvitations")
+
+    def test_no_page_sends_a_guest_away_on_its_own(self):
+        for page in sorted((ROOT / "control" / "idpass_cloud" / "www").glob("*/index.py")):
+            with self.subTest(page=page.parent.name):
+                self.assertNotIn("redirect_location", page.read_text(encoding="utf-8"))
+
+    def test_no_page_shows_the_software_it_is_built_with(self):
+        value = hooks.website_context["footer_powered"]
+        self.assertTrue(value)  # Frappe replaces an empty value with its own name.
+        self.assertEqual(value.strip(), "")
+        icon = hooks.website_context["favicon"].removeprefix("/assets/idpass_cloud/")
+        self.assertTrue((ROOT / "control" / "idpass_cloud" / "public" / icon).is_file())
+
     def test_an_accepted_right_of_another_account_is_not_shown(self):
         client_id = self.application()
         self.invite(client_id)
