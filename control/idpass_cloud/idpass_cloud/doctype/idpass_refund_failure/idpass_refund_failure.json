@@ -18,7 +18,9 @@
   "settled_at",
   "settled_by",
   "settled_cents",
-  "settlement_reference"
+  "settlement_reference",
+  "reported_by",
+  "report_reference"
  ],
  "fields": [
   {
@@ -139,6 +141,22 @@
    "length": 140,
    "read_only": 1,
    "description": "Receipt number, or the id of the refund that carries the money. Never an account or card number."
+  },
+  {
+   "fieldname": "reported_by",
+   "label": "Reported By",
+   "fieldtype": "Link",
+   "options": "User",
+   "read_only": 1,
+   "description": "System Manager who entered the failure by hand. Empty if the provider sent a notice."
+  },
+  {
+   "fieldname": "report_reference",
+   "label": "Report Reference",
+   "fieldtype": "Data",
+   "length": 140,
+   "read_only": 1,
+   "description": "Number of the provider's message about the failure."
   }
  ],
  "permissions": [

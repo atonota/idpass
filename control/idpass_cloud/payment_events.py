@@ -282,11 +282,13 @@ def _count_refunds(invoice: Mapping, *, invoices, entitlements, refunds, now: da
 
 
 def _keep_failure(refund_id: str, amount: int, currency: str, intent: str, reason: str | None, details: dict, *,
-                  invoices, entitlements, refunds, now: datetime, log, made: str, failed: str) -> dict:
+                  invoices, entitlements, refunds, now: datetime, log, made: str, failed: str,
+                  reported: Mapping | None = None) -> dict:
     """The provider could not return the money. It stays owed to the customer until a person settles it.
 
     The refund row never changes. The failure row stands next to it and the refunded total goes down.
     Add-ons that a full refund closed stay closed, and the month stays free for a new payment.
+    reported names the person and the message when no signed notice brought the news.
     """
     def kept(reason, answer=None):
         if log is not None:
@@ -310,6 +312,7 @@ def _keep_failure(refund_id: str, amount: int, currency: str, intent: str, reaso
         "name": refund_id, "invoice": invoice["name"], "organization": invoice["organization"],
         "amount_cents": amount, "currency": invoice["currency"], "payment_intent": intent,
         "failure_reason": reason, "created_at": made, "failed_at": failed, "status": "Open",
+        **(reported or {}),
     }) is not True:
         return _result("duplicate")
     _count_refunds(invoice, invoices=invoices, entitlements=entitlements, refunds=refunds, now=now)

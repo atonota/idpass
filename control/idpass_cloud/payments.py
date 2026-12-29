@@ -34,7 +34,7 @@ import json
 import re
 import urllib.parse
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 
 try:  # Frappe is only present on a real site. The core logic runs without it.
     import frappe as _frappe
@@ -401,6 +401,58 @@ def sales_document(body: object, *, session, access, invoices, organizations, re
 
 
 
+def _reference(value: object) -> str:
+    if not isinstance(value, str) or not value.strip() or len(value) > 140 or not value.isprintable() \
+            or "<" in value or ">" in value:  # Frappe rewrites text that looks like HTML.
+        raise InvalidRequest("Belge numarası geçersiz")
+    return value.strip()
+
+
+def report_failed_refund(body: object, *, user: str, invoices, entitlements, refunds,
+                         clock=lambda: datetime.now(UTC), log=None) -> dict:
+    """Open the debt of a Paddle refund that failed after its approval. Paddle sends no notice for that.
+
+    document is the number of the customer's sales document. It and amount_cents must match the kept
+    refund, so a refund id copied from another customer opens no debt. Amounts exclude tax, as Paddle's
+    subtotal does.
+    failed_on is the day Paddle names, as YYYY-MM-DD. reference is the number of Paddle's message.
+    refunds.read(refund_id) -> row | None
+    """
+    if not isinstance(body, Mapping) or set(body) != {"refund", "document", "amount_cents", "failed_on", "reference"}:
+        raise InvalidRequest("İstek geçersiz")
+    refund_id, amount = body["refund"], body["amount_cents"]
+    if not isinstance(refund_id, str) or not PADDLE_ADJUSTMENT.fullmatch(refund_id):
+        # Stripe reports its own failures with a signed notice.
+        raise InvalidRequest("Paddle iade numarası geçersiz")
+    reference, now = _reference(body["reference"]), clock()
+    refund = refunds.read(refund_id)
+    if refund is None:
+        raise InvalidRequest("İade kaydı bulunamadı")
+    if body["document"] != document_number(refund["invoice"]):
+        raise InvalidRequest("Satış belgesi numarası bu iadeyle eşleşmiyor.")
+    amount = _cents(amount) if isinstance(amount, str) else amount
+    if isinstance(amount, bool) or amount != refund["amount_cents"]:
+        raise InvalidRequest("Tutar iade kaydıyla aynı değil. Vergisiz tutarı yazın.")
+    made = datetime.fromisoformat(refund["created_at"] or refund["refunded_at"])
+    try:
+        day = date.fromisoformat(body["failed_on"])
+    except (TypeError, ValueError):
+        raise InvalidRequest("Tarihi yıl, ay ve gün olarak yazın. Örneğin 2026-12-29.") from None
+    # The day may already have begun where the person is.
+    if not made.date() <= day <= (now + timedelta(hours=14)).date():
+        raise InvalidRequest("Tarih iadeden önce ya da gelecekte olamaz.")
+    failed = min(now, max(made, datetime(day.year, day.month, day.day, tzinfo=UTC)))
+    details = {"refund": refund_id, "payment_intent": refund["payment_intent"], "amount": amount,
+               "reported_by": user, "reference": reference}
+    answer = _keep_failure(refund_id, amount, refund["currency"], refund["payment_intent"], None, details,
+                           invoices=invoices, entitlements=entitlements, refunds=refunds, now=now, log=log,
+                           made=_moment_text(made), failed=_moment_text(failed),
+                           reported={"reported_by": user, "report_reference": reference})
+    if answer["status"] == "kept":
+        raise InvalidRequest("Bu iade faturayla eşleşmedi.")
+    return {**answer, "refund": refund_id}
+
+
 def settle_failed_refund(body: object, *, user: str, invoices, entitlements, refunds,
                          clock=lambda: datetime.now(UTC)) -> dict:
     """Record once how the debt of a failed refund ended. This moves no money.
@@ -420,9 +472,7 @@ def settle_failed_refund(body: object, *, user: str, invoices, entitlements, ref
     sent = _cents(sent) if isinstance(sent, str) else sent
     if isinstance(sent, bool) or not isinstance(sent, int) or sent < 0:
         raise InvalidRequest("Gönderilen tutar geçersiz")
-    if not isinstance(reference, str) or not reference.strip() or len(reference) > 140 or not reference.isprintable():
-        raise InvalidRequest("Belge numarası geçersiz")
-    reference = reference.strip()
+    reference = _reference(reference)
     name = refunds.invoice_of_failure(refund_id)
     # The webhooks lock the invoice first too, so a notice and this record wait for each other.
     found = invoices.read(name, for_update=True) if name else None
@@ -442,7 +492,8 @@ def settle_failed_refund(body: object, *, user: str, invoices, entitlements, ref
         raise InvalidRequest("Bu paranın bir kısmı müşteriye daha önce döndü. Yalnız ayrıca gönderdiğiniz tutarı yazın.")
     if sent and any(row["settled_cents"] and row["settlement_reference"] == reference for row in others):
         raise InvalidRequest("Bu belge numarası başka bir borç için yazıldı. "
-                             "Aynı havale bu borcu da ödediyse numaranın sonuna /2 ekleyin.")
+                             "Aynı havale bu borcu da ödediyse sonuna sıra ekleyin. "
+                             f"Örneğin {reference}/2 yazın.")
     failed = {row["name"] for row in failures}
     elsewhere = sum(row["amount_cents"] for row in rows if row["name"] not in failed
                     and (row["created_at"] or row["refunded_at"]) > failure["created_at"])
@@ -687,7 +738,7 @@ REFUND_FIELDS = ("name", "invoice", "organization", "amount_cents", "currency", 
                  "created_at", "refunded_at")
 REFUND_FAILURE_FIELDS = ("name", "invoice", "organization", "amount_cents", "currency", "payment_intent",
                          "failure_reason", "created_at", "failed_at", "status", "settled_at", "settled_by", "settled_cents",
-                         "settlement_reference")
+                         "settlement_reference", "reported_by", "report_reference")
 
 
 class FrappeRefunds:
@@ -714,6 +765,10 @@ class FrappeRefunds:
     def _rows(self, kind: str, fields, filters: dict, for_update: bool) -> list:
         rows = self._frappe.db.get_values(kind, filters, list(fields), as_dict=True, for_update=for_update)
         return [dict(row) for row in rows]
+
+    def read(self, refund_id: str):
+        row = self._frappe.db.get_value(REFUND_DOCTYPE, refund_id, list(REFUND_FIELDS), as_dict=True)
+        return dict(row) if row else None
 
     def invoice_of_failure(self, refund_id: str):
         return self._frappe.db.get_value(REFUND_FAILURE_DOCTYPE, refund_id, "invoice")
@@ -884,6 +939,23 @@ def reconcile(invoice=None, **_ignored):
                                  settled_elsewhere=elsewhere)
     except PaymentError as error:
         f.throw(str(error), f.ValidationError)
+
+
+@_post
+def report_refund_failure(refund=None, document=None, amount_cents=None, failed_on=None, reference=None, **_ignored):
+    """Frappe endpoint: idpass_cloud.payments.report_refund_failure. A System Manager enters Paddle's news."""
+    f = _require_frappe(None)
+    if "System Manager" not in f.get_roles():
+        f.throw("Bu işlem için yetkiniz yok", f.PermissionError)
+    try:
+        return report_failed_refund({"refund": refund, "document": document, "amount_cents": amount_cents,
+                                     "failed_on": failed_on, "reference": reference}, user=f.session.user, invoices=FrappeInvoices(f),
+                                    entitlements=FrappeEntitlements(f), refunds=FrappeRefunds(f),
+                                    log=_log(f, "Paddle"))
+    except PaymentError as error:
+        f.throw(str(error), f.ValidationError)
+    except BACKEND_ERRORS:
+        f.throw("Kayıt yazılamadı. Yeniden deneyin.", f.ValidationError)
 
 
 @_post

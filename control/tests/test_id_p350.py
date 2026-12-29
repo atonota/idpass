@@ -519,9 +519,10 @@ def site(user):
         def insert(ignore_permissions=False):
             table = db.rows.setdefault(kind, {})
             # The unique entitlement_key index refuses a second row for the same invoice and add-on.
-            if any(row.get("entitlement_key") == values.get("entitlement_key") for row in table.values()):
-                raise Duplicate(values.get("entitlement_key"))
-            doc.name = f"hash-{len(table) + 1}"
+            key = values.get("entitlement_key")
+            if doc.name in table or (key is not None and any(r.get("entitlement_key") == key for r in table.values())):
+                raise Duplicate(key or doc.name)
+            doc.name = doc.name or f"hash-{len(table) + 1}"
             table[doc.name] = values
 
         doc = SimpleNamespace(name=None, insert=insert)

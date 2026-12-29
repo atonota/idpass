@@ -334,7 +334,7 @@ class SettleTest(Case):
         for refund, amount in (("re_test_a", 1900), ("re_test_b", 5300)):
             self.deliver(failed_event(refund_id=refund, amount=amount), at=FAILED_AT)
         self.settle("re_test_a", 1900)
-        with self.assertRaisesRegex(payments.InvalidRequest, "/2 ekleyin"):
+        with self.assertRaisesRegex(payments.InvalidRequest, "DEKONT-1/2"):
             self.settle("re_test_b", 5300)
         self.settle("re_test_b", 5300, "DEKONT-1/2")
         self.assertEqual((self.invoice["refunded_cents"], self.document()["owed"]), (7200, "0.00"))
@@ -470,6 +470,129 @@ class PaddleTest(unittest.TestCase):
                                                  log=lambda reason, details: logged.append(reason))
             self.assertEqual(answer, expected)
         self.assertEqual((logged, refunds.rows, refunds.failures), (["refund-reversed"], {}, {}))
+
+
+class PaddleManualReportTest(unittest.TestCase):
+    """Paddle tells a person, not the system, that a refund failed. A System Manager opens the debt."""
+
+    LATER = base.NOW + timedelta(days=3)
+
+    def setUp(self):
+        self.refunds, self.logged = Refunds(), []
+        self.invoices, self.entitlements, row = paddle_base.opened()
+        paddle_base.deliver(paddle_base.paid_event(row), self.invoices, self.entitlements)
+        raw = paddle_base.refund_event()
+        self.refund = json.loads(raw)["data"]["id"]
+        paddle_base.deliver(raw, self.invoices, self.entitlements, refunds=self.refunds)
+        self.name = row["name"]
+
+    @property
+    def invoice(self):
+        return self.invoices.rows[self.name]
+
+    def report(self, **changes):
+        body = {"refund": self.refund, "document": payments.document_number(self.name), "amount_cents": "7200", "failed_on": "2026-12-26", "reference": "PADDLE-1",
+                **changes}
+        return payments.report_failed_refund(body, user=STAFF, invoices=self.invoices, refunds=self.refunds,
+                                             entitlements=self.entitlements, clock=lambda: self.LATER,
+                                             log=lambda reason, details: self.logged.append(reason))
+
+    def test_report_opens_the_same_debt_as_a_provider_notice(self):
+        self.assertEqual(self.invoice["refunded_cents"], 7200)
+        before, rights = copy.deepcopy(self.refunds.rows), copy.deepcopy(self.entitlements.rows)
+        self.assertEqual(self.report(), {"status": "refund-failed", "refund": self.refund})
+        self.assertEqual((self.refunds.rows, self.entitlements.rows), (before, rights))
+        (row,) = self.refunds.failures.values()
+        self.assertEqual((row["name"], row["invoice"], row["amount_cents"], row["status"], row["failed_at"]),
+                         (self.refund, self.name, 7200, "Open", "2026-12-26T00:00:00+00:00"))
+        self.assertEqual((row["reported_by"], row["report_reference"]), (STAFF, "PADDLE-1"))
+        self.assertEqual(self.invoice["refunded_cents"], 0)
+        self.assertTrue(payments.fully_refunded(payments._clean_invoice(self.invoice)))
+        self.assertEqual(self.logged, ["refund-failed"])
+        (debt,) = payments.open_debts(base.ORG, invoices=self.invoices, refunds=self.refunds)
+        self.assertEqual(debt["owed"], "72.00")
+
+    def test_second_report_and_resent_refund_notice_change_nothing(self):
+        self.report()
+        before = copy.deepcopy((self.invoices.rows, self.refunds.rows, self.refunds.failures))
+        self.assertEqual(self.report(reference="PADDLE-2"), {"status": "duplicate", "refund": self.refund})
+        self.assertEqual(paddle_base.deliver(paddle_base.refund_event(), self.invoices, self.entitlements,
+                                             refunds=self.refunds), {"status": "duplicate"})
+        self.assertEqual((self.invoices.rows, self.refunds.rows, self.refunds.failures), before)
+        self.assertEqual(self.logged, ["refund-failed"])
+
+    def test_reported_debt_is_settled_like_any_other(self):
+        self.report()
+        payments.settle_failed_refund({"refund": self.refund, "sent_cents": 7200, "reference": "DEKONT-1"},
+                                      user=STAFF, invoices=self.invoices, entitlements=self.entitlements,
+                                      refunds=self.refunds, clock=lambda: self.LATER)
+        self.assertEqual(self.invoice["refunded_cents"], 7200)
+        self.assertEqual(payments.open_debts(base.ORG, invoices=self.invoices, refunds=self.refunds), [])
+
+    def test_wrong_reports_change_nothing(self):
+        for changes in ({"refund": "adj_" + "0" * 26}, {"refund": "re_test_1"}, {"refund": None},
+                        {"amount_cents": "7100"}, {"amount_cents": None}, {"failed_on": "2026-12-24"},
+                        {"failed_on": "2026-12-29"}, {"failed_on": "26.12.2026"}, {"failed_on": None},
+                        {"reference": " "}, {"reference": "a\nb"}, {"reference": "x" * 141}, {"extra": 1},
+                        {"document": None}, {"document": "IDP-000000000000"}, {"reference": "<a@example.test>"}):
+            with self.subTest(changes), self.assertRaises(payments.InvalidRequest):
+                self.report(**changes)
+        self.assertEqual((self.refunds.failures, self.invoice["refunded_cents"], self.logged), ({}, 7200, []))
+
+    def endpoint(self, *roles, kept=None):
+        class Refused(Exception):
+            pass
+
+        def throw(message, kind):
+            raise kind(message)
+
+        f = base.site(STAFF)
+        f.get_roles, f.throw, f.PermissionError = (lambda: list(roles)), throw, Refused
+        f.log_error = lambda title, message: self.logged.append(title)
+        f.db.rows.update({"Idpass Invoice": self.invoices.rows, "Idpass Refund": self.refunds.rows,
+                          **({"Idpass Refund Failure": kept} if kept else {})})
+        original, payments._frappe = payments._frappe, f
+        try:
+            return f, Refused, payments.report_refund_failure(refund=self.refund, amount_cents="7200",
+                                                              document=payments.document_number(self.name),
+                                                              failed_on="2026-12-26", reference="PADDLE-1")
+        except Refused:
+            return f, Refused, None
+        finally:
+            payments._frappe = original
+
+    def test_only_a_system_manager_opens_a_debt_through_the_endpoint(self):
+        f, _, answer = self.endpoint("Customer")
+        self.assertIsNone(answer)
+        self.assertNotIn("Idpass Refund Failure", f.db.rows)
+        self.assertEqual(self.invoice["refunded_cents"], 7200)
+        f, _, answer = self.endpoint("System Manager")
+        self.assertEqual(answer, {"status": "refund-failed", "refund": self.refund})
+        (row,) = f.db.rows["Idpass Refund Failure"].values()
+        self.assertEqual((row["amount_cents"], row["reported_by"]), (7200, STAFF))
+        self.assertEqual(self.invoice["refunded_cents"], 0)
+        self.assertEqual(self.logged, ["idpass Paddle refund-failed"])
+        kept = f.db.rows["Idpass Refund Failure"]
+        _, _, answer = self.endpoint("System Manager", kept=kept)
+        self.assertEqual((answer["status"], len(kept), len(self.logged)), ("duplicate", 1, 1))
+
+    def test_message_for_a_wrong_amount_says_the_tax_is_left_out(self):
+        # Paddle's page shows 86.40 with tax. The kept refund and the debt hold 72.00 without tax.
+        with self.assertRaisesRegex(payments.InvalidRequest, "Vergisiz"):
+            self.report(amount_cents="8640")
+
+    def test_same_day_failure_never_stands_before_the_refund(self):
+        self.report(failed_on="2026-12-25")
+        self.assertEqual(self.refunds.failures[self.refund]["failed_at"], self.refunds.rows[self.refund]["created_at"])
+        kinds = [m["kind"] for m in sales.document(base.OWNER, self.invoices, self.name, self.refunds)["movements"]]
+        self.assertEqual(kinds, ["payment", "refund", "refund-failed"])
+
+    def test_new_refund_after_the_report_carries_the_debt(self):
+        self.report()
+        raw = paddle_base.refund_event(adjustment="adj_" + "1" * 26).replace(b"2026-12-25T10:59", b"2026-12-27T10:59")
+        self.assertEqual(paddle_base.deliver(raw, self.invoices, self.entitlements, refunds=self.refunds,
+                                             at=self.LATER), {"status": "refunded"})
+        self.assertEqual(self.invoice["refunded_cents"], 7200)
 
 
 class FrappeStoreTest(unittest.TestCase):

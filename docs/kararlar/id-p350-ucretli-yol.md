@@ -138,7 +138,7 @@ Sistem kaydı şu durumlarda reddeder:
 - Aynı dekont numarası aynı faturanın başka bir borcu için yazılmıştır.
 - Borcun kalanı aynı faturanın başka bir kaydında görünmez.
 
-Tek havale aynı faturanın iki borcunu birden ödeyebilir. Yetkili her borç için o borca düşen tutarı yazar. İkinci borçta dekont numarasının sonuna `/2` ekler.
+Tek havale aynı faturanın iki borcunu birden ödeyebilir. Yetkili her borç için o borca düşen tutarı yazar. İkinci borçta dekont numarasının sonuna `/2`, üçüncü borçta `/3` ekler.
 
 Sistem yeni bir iadenin hangi borcu ödediğini kendisi bilemez. `0` tutarla kapatmadan önce yetkili iki iadeyi karşılaştırmalıdır.
 
@@ -147,6 +147,36 @@ Bir borç havaleyle ödendikten sonra sağlayıcıdan da tam iade yapılabilir. 
 Yerine yapılan iade de başarısız olabilir. O zaman iki açık kayıt olur. Yetkili eski kaydı `0` tutarla kapatır. Yeni kayıt açık kalır. Kısmi iadede müşteri bu kayda kadar iki tutarın toplamını görür. Sistem iki iadenin aynı para olduğunu kendisi bilemez.
 
 Bu işin panelde ayrı bir düğmesi yoktur.
+
+#### Yetkili Paddle'daki başarısız iadeyi nasıl kaydeder?
+
+Paddle bu haberi sisteme göndermez. Haber yetkiliye başka yoldan gelir. Örneğin Paddle yetkiliye e-posta yazar. Yetkili o zaman borcu elle açar.
+
+Yetkili önce bu kaydı girer. Paddle'da yeni iade gerekiyorsa onu kayıttan sonra yapar. Yeni iade önce yapılırsa sistem ek hizmetleri yanlışlıkla kapatabilir.
+
+1. Yetkili Paddle'daki iadenin gerçekten başarısız olduğunu doğrular.
+2. Yetkili `idpass_cloud.payments.report_refund_failure` ucunu çağırır. Bu ucu yalnız sistem yöneticisi kullanabilir.
+3. Yetkili `refund` alanına Paddle iade numarasını yazar. Numara `adj_` ile başlar.
+4. Yetkili `document` alanına müşterinin satış belgesi numarasını yazar. Numara `IDP-` ile başlar.
+5. Yetkili `amount_cents` alanına vergisiz iade tutarını sent olarak yazar. Paddle bu tutara `subtotal` der.
+6. Yetkili `failed_on` alanına başarısızlığın gününü yazar. Örneğin `2026-12-29` yazar.
+7. Yetkili `reference` alanına Paddle mesajının ya da destek kaydının numarasını yazar.
+
+Sistem borcu açar ve kaydı giren kişiyi saklar. Bundan sonra Stripe'taki kurallar aynen geçerlidir. Yetkili parayı gönderince borcu `settle_refund` ucuyla kapatır.
+
+Sistem kaydı şu durumlarda reddeder:
+
+- Bu numarayla kayıtlı bir Paddle iadesi yoktur.
+- Satış belgesi numarası bu iadeye ait değildir.
+- Tutar iade kaydındaki vergisiz tutardan farklıdır.
+- Gün iadeden öncedir ya da gelecektedir.
+- Mesaj numarası boştur. Numarada `<` ya da `>` işareti vardır.
+
+Aynı iade ikinci kez girilirse sistem yeni kayıt açmaz. Stripe iadeleri bu yolla girilmez. Stripe haberi kendisi gönderir.
+
+Sistem Paddle ödemelerini vergisiz tutarla saklar. Bu yüzden müşteriye görünen borç da vergisizdir. Örneğin iade 72 dolar, vergisi 14,40 dolar olabilir. Sistem borcu 72 dolar gösterir. Vergi kısmını müşteriye kimin ödeyeceği henüz belli değil. Finans sorumlusu bunu canlı ödemeden önce Paddle'a sormalıdır. Yetkili `sent_cents` alanına vergi tutarını katmaz.
+
+Yanlış açılan borcu geri alan bir yol yoktur. Bu yüzden yetkili kayıttan önce Paddle'daki iadeyi kontrol etmelidir.
 
 #### Sağlayıcıların belgeleri ne diyor?
 
@@ -157,7 +187,7 @@ Belgeler 29 Aralık 2026 Salı günü okundu.
 - [Stripe](https://docs.stripe.com/webhooks) bildirimlerin sırasını garanti etmez. Aynı bildirim birden çok kez gelebilir.
 - Satıcı bir iadeyi Stripe'ın kendi sayfasında iptal edebilir. Durum `canceled` olur. Sistem bu durumda yalnız uyarı yazar. Tutarlar değişmez. Bu durumun kuralı henüz yok.
 - [Paddle](https://developer.paddle.com/webhooks/adjustments/adjustment-updated) `approved` durumunu son durum sayar. Paddle belgeleri sonradan başarısız olan iade için bir bildirim anlatmıyor.
-- Bu yüzden sistem Paddle'daki başarısız iadeyi kendiliğinden öğrenemez. Paddle bunu başka yoldan haber verirse borç kaydı açılamaz. Bu eksik canlı ödemeden önce çözülmelidir.
+- Bu yüzden sistem Paddle'daki başarısız iadeyi kendiliğinden öğrenemez. Paddle bunu başka yoldan haber verirse yetkili borcu elle açar.
 - Paddle `reversed` durumunu itiraz ve alacak kayıtları için anlatıyor. İade için anlatmıyor. Bir iade `reversed` olursa sistem yalnız uyarı yazar.
 
 #### Kurulum notu

@@ -21,6 +21,9 @@ class Refunds:
         self.rows = {}
         self.failures = {}
 
+    def read(self, name):
+        return dict(self.rows[name]) if name in self.rows else None
+
     def invoice_of_failure(self, name):
         return self.failures[name]["invoice"] if name in self.failures else None
 
@@ -30,6 +33,9 @@ class Refunds:
 
     def failures_for_invoice(self, invoice):
         return [dict(row) for row in self.failures.values() if row["invoice"] == invoice]
+
+    def failures_for_organization(self, organization):
+        return [dict(row) for row in self.failures.values() if row["organization"] == organization]
 
     def record_failure_once(self, row):
         if row["name"] in self.failures:
