@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import datetime
 import logging
+import pathlib
 import re
 import unicodedata
 
@@ -23,6 +24,7 @@ _LOG = logging.getLogger("idpass_cloud")
 QUEUE_DOCTYPE = "Email Queue"
 TEMPLATE = "idpass_invitation"
 FRAME = "templates/emails/idpass_frame.html"
+LOGO = pathlib.Path(__file__).parent / "templates/emails/idpass-logo.png"
 SUBJECT = "Bir uygulama için davet edildiniz"
 # A repeated invitation sends again, but not on every click.
 REPEAT_AFTER = datetime.timedelta(minutes=10)
@@ -43,6 +45,16 @@ COMPANY_SHORT_FORM = re.compile(
 def _safe_name(name: str) -> str | None:
     spaced = COMPANY_SHORT_FORM.sub(r"\1. ", unicodedata.normalize("NFKC", name))
     return None if WEB_ADDRESS.search(spaced) else spaced
+
+
+def _logo() -> list:
+    """The picture that the frame names with "embed". It is part of the message, nothing loads from outside."""
+    try:
+        return [{"filename": LOGO.name, "filecontent": LOGO.read_bytes()}]
+    except OSError:
+        # Without the picture the person still reads the brand name and gets the address.
+        _LOG.exception("invitation mail goes without its logo")
+        return []
 
 
 def failed_mails(f, invitations: list) -> set:
@@ -145,6 +157,7 @@ class FrappeInvitationMail:
                 # an application name with {{ }} in it would run on the server.
                 wrapper=FRAME,
                 add_css=False,
+                inline_images=_logo(),
                 add_unsubscribe_link=0,
                 reference_doctype=team.DEVELOPER_DOCTYPE,
                 reference_name=invitation,

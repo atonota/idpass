@@ -1,6 +1,7 @@
 {#- The frame of every e-mail of this app. Mail programs load no outside style, so the style is inline.
 The colors and sizes are those of theme/email/html/template.ftl. "content" is finished, escaped HTML.
-The mark is inline SVG. Some mail programs remove it, so the brand name is real text beside it.
+The logo is a PNG inside the message, made from idpass-logo.svg. Many mail programs show neither SVG
+nor a "data:" picture. Its white ground and its margin are in the file, so it also reads on a dark ground.
 Nothing in a message may load from outside. test_invitation_mail.py checks this.
 The fixed table layout lets a very long name break, so the message still fits a phone. -#}
 <!DOCTYPE html>
@@ -18,8 +19,8 @@ The fixed table layout lets a very long name break, so the message still fits a 
 <td align="center" style="padding:24px 12px 32px 12px;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;table-layout:fixed;">
 <tr>
-<td style="padding:0 8px 16px 8px;font-family:Outfit, 'Segoe UI', Helvetica, Arial, sans-serif;font-size:18px;line-height:24px;font-weight:600;color:#1b1f24;">
-<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 22 22" aria-hidden="true" style="vertical-align:middle;"><circle cx="11" cy="11" r="9.5" fill="#ffffff" stroke="#1b1f24" stroke-width="3"/><circle cx="11" cy="11" r="4" fill="#00aacc"/></svg><span style="vertical-align:middle;">&nbsp;&nbsp;idpass</span>
+<td style="padding:0 0 8px 0;font-family:Outfit, 'Segoe UI', Helvetica, Arial, sans-serif;font-size:18px;line-height:24px;font-weight:600;color:#1b1f24;">
+<img embed="idpass-logo.png" alt="idpass" width="121" height="48" style="display:block;border:0;">
 </td>
 </tr>
 <tr>
