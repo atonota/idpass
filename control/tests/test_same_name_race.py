@@ -10,11 +10,12 @@ from __future__ import annotations
 import pathlib
 import sys
 import unittest
+import unittest.mock
 from types import SimpleNamespace
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 
-from control.idpass_cloud import applications, locks, organizations, team
+from control.idpass_cloud import applications, invitation_mail, locks, organizations, team
 from control.tests.test_id_p272 import OWNER_ADA, IsolatedFrappeSite, patched_frappe
 
 
@@ -89,6 +90,26 @@ class SameNameRaceTest(unittest.TestCase):
         self.save_during_the_wait("Idpass Application", lambda: team.invite(**request))
         self.assertEqual(team.invite(**request)["status"], "Invited")
         self.assertEqual(len(self.site.tables["Idpass Application Developer"]), 1)
+
+    def test_two_requests_do_not_pass_the_daily_mail_limits_together(self):
+        organization = organizations.create_organization(organization_name="Ada")["name"]
+        first, second = (
+            applications.register(organization=organization, application_name=name, environment="test")
+            for name in ("Portal", "Mobil")
+        )
+        mails = self.site.tables["Email Queue"]
+        # One organization lock would not do: the person limit counts the mails of every sender.
+        for limit, email in (("DAILY_LIMIT", "iki"), ("DAILY_LIMIT_PER_PERSON", "bir")):
+            with self.subTest(limit=limit), unittest.mock.patch.object(invitation_mail, limit, len(mails) + 1):
+                before = len(mails)
+                other = {"client_id": first["client_id"], "email": "bir@deneme.example"}
+                self.save_during_the_wait("DocType", lambda: team.invite(**other))
+                self.site.db.get_value("User", OWNER_ADA)
+                with self.assertRaises(self.site.RateLimitExceededError):
+                    team.invite(client_id=second["client_id"], email=f"{email}@deneme.example")
+                self.assertEqual(len(mails), before + 1)
+                del mails[:]
+                del self.site.tables["Idpass Application Developer"][:]
 
     def test_the_second_request_gets_the_same_organization(self):
         first = []
