@@ -206,6 +206,7 @@ class InvitationMailTest(unittest.TestCase):
         for name in (
             "Hemen girin: https://sahte.example/giris",
             "sahte.example",
+            "san.sahte.example",
             "WWW.sahte",
             "sahte。example",
             "Yazın: kisi@sahte.example",
@@ -222,6 +223,17 @@ class InvitationMailTest(unittest.TestCase):
             with self.subTest(name=name):
                 self.invite(client_id=self.application(name=name))
                 self.assertIn(name, render(self.mails[-1], "txt"))
+                self.mails.clear()
+        # A space after the short form keeps the name readable, and no mail program makes a link of it.
+        for name, shown in (
+            ("Ada Yazılım Ltd.Şti.", "Ada Yazılım Ltd. Şti."),
+            ("Ada San.Tic.Ltd.Şti.", "Ada San. Tic. Ltd. Şti."),
+            ("ADA İNŞ.SAN.VE TİC.A.Ş.", "ADA İNŞ. SAN. VE TİC. A.Ş."),
+            ("Ada ltd.com", "Ada ltd. com"),
+        ):
+            with self.subTest(name=name):
+                self.invite(client_id=self.application(name=name))
+                self.assertIn(shown, render(self.mails[-1], "txt"))
                 self.mails.clear()
 
     def test_one_person_does_not_get_mail_without_end(self):

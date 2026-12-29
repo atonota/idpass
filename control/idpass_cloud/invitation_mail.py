@@ -34,8 +34,15 @@ DAILY_TRIES_PER_PERSON = 30
 WEB_ADDRESS = re.compile(r"://|www\.|@|[^\W_][.。][^\W\d_]{2,}", re.IGNORECASE)
 
 
+# Short forms in Turkish company names, often written without a space: "Ltd.Şti.", "San.Tic."
+COMPANY_SHORT_FORM = re.compile(
+    r"\b(ltd|şti|sti|san|tic|[iıİ]nş|paz|müh|[iıİ]th|[iıİ]hr|dış|teks|nak|tur)\.(?=\w)", re.IGNORECASE
+)
+
+
 def _safe_name(name: str) -> str | None:
-    return None if WEB_ADDRESS.search(unicodedata.normalize("NFKC", name)) else name
+    spaced = COMPANY_SHORT_FORM.sub(r"\1. ", unicodedata.normalize("NFKC", name))
+    return None if WEB_ADDRESS.search(spaced) else spaced
 
 
 def failed_mails(f, invitations: list) -> set:
