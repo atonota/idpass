@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {execFileSync, spawn, spawnSync} from 'node:child_process'
+import {execFileSync, spawnSync} from 'node:child_process'
 import {createHash, randomBytes, randomUUID} from 'node:crypto'
 import {cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs'
 import {createServer} from 'node:http'
@@ -8,6 +8,7 @@ import {homedir, tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {fileURLToPath, pathToFileURL} from 'node:url'
 import {KEYCLOAK_IMAGE} from '../cluster.mjs'
+import {openChromium} from './chromium.mjs'
 
 // ID-P316 (IP-P21): sdk/vue/example is copied into a clean project outside the repository
 // and installs only the packed @atonota/idpass tarball.
@@ -592,32 +593,8 @@ function serve(dir) {
 async function launchChrome(work) {
   const profile = join(work, 'chrome')
   mkdirSync(profile)
-  const proc = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
-    '--no-first-run', '--no-default-browser-check', 'about:blank'], {stdio: 'ignore'})
-  const portFile = join(profile, 'DevToolsActivePort')
-  await until(() => existsSync(portFile), 'Chromium')
-  const [port, path] = readFileSync(portFile, 'utf8').trim().split('\n')
-  const socket = new WebSocket(`ws://127.0.0.1:${port}${path}`)
-  await new Promise((done, fail) => { socket.onopen = done; socket.onerror = fail })
-  let next = 0
-  const waiting = new Map()
-  const events = new Set()
-  socket.onmessage = ({data}) => {
-    const message = JSON.parse(data)
-    if (!message.id) {
-      for (const listener of events) listener(message)
-      return
-    }
-    const entry = waiting.get(message.id)
-    waiting.delete(message.id)
-    if (message.error) entry.fail(new Error(message.error.message))
-    else entry.done(message.result)
-  }
-  const send = (method, params = {}, sessionId) => new Promise((done, fail) => {
-    const id = ++next
-    waiting.set(id, {done, fail})
-    socket.send(JSON.stringify({id, method, params, sessionId}))
-  })
+  const browser = await openChromium({binary: chrome, profile})
+  const {send} = browser
   return {
     async tab() {
       const {browserContextId} = await send('Target.createBrowserContext')
@@ -634,7 +611,7 @@ async function launchChrome(work) {
         evaluate,
         async hold(urlPattern) {
           const held = []
-          events.add(message => {
+          browser.on(message => {
             if (message.sessionId === sessionId && message.method === 'Fetch.requestPaused') held.push(message.params.requestId)
           })
           await call('Fetch.enable', {patterns: [{urlPattern}]})
@@ -651,11 +628,7 @@ async function launchChrome(work) {
         close: () => send('Target.disposeBrowserContext', {browserContextId}).catch(() => {}),
       }
     },
-    async close() {
-      socket.close()
-      proc.kill()
-      await new Promise(done => proc.once('exit', done))
-    },
+    close: browser.close,
   }
 }
 

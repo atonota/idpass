@@ -1,7 +1,7 @@
 import {claims} from './provider.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {execFileSync, spawn, spawnSync} from 'node:child_process'
+import {execFileSync, spawnSync} from 'node:child_process'
 import {randomBytes} from 'node:crypto'
 import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs'
 import {createServer} from 'node:http'
@@ -10,6 +10,7 @@ import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {KEYCLOAK_IMAGE} from '../cluster.mjs'
 import {Idpass} from '../headless.mjs'
+import {openChromium} from './chromium.mjs'
 
 // ID-P234 (IP-B22): the session lifetime is tried in a real client.
 // A real Chromium page runs keycloak-js with the Idpass client from headless.mjs.
@@ -124,32 +125,8 @@ function serve(dir) {
 async function launchChrome(work) {
   const profile = join(work, 'chrome')
   mkdirSync(profile)
-  const proc = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
-    '--no-first-run', '--no-default-browser-check', 'about:blank'], {stdio: 'ignore'})
-  const portFile = join(profile, 'DevToolsActivePort')
-  await until(() => existsSync(portFile), 'Chromium')
-  const [port, path] = readFileSync(portFile, 'utf8').trim().split('\n')
-  const socket = new WebSocket(`ws://127.0.0.1:${port}${path}`)
-  await new Promise((done, fail) => { socket.onopen = done; socket.onerror = fail })
-  let next = 0
-  const waiting = new Map()
-  const events = new Set()
-  socket.onmessage = ({data}) => {
-    const message = JSON.parse(data)
-    if (!message.id) {
-      for (const listener of events) listener(message)
-      return
-    }
-    const entry = waiting.get(message.id)
-    waiting.delete(message.id)
-    if (message.error) entry.fail(new Error(message.error.message))
-    else entry.done(message.result)
-  }
-  const send = (method, params = {}, sessionId) => new Promise((done, fail) => {
-    const id = ++next
-    waiting.set(id, {done, fail})
-    socket.send(JSON.stringify({id, method, params, sessionId}))
-  })
+  const browser = await openChromium({binary: chrome, profile})
+  const {send} = browser
   return {
     // Each person gets a fresh browser profile with its own cookies and storage.
     async tab() {
@@ -159,7 +136,7 @@ async function launchChrome(work) {
       const call = (method, params) => send(method, params, sessionId)
       // Every refresh request the page sends to the Keycloak token endpoint, with its answer.
       const refreshes = new Map()
-      events.add(message => {
+      browser.on(message => {
         if (message.sessionId !== sessionId) return
         const {requestId, request, response, errorText} = message.params ?? {}
         if (message.method === 'Network.requestWillBeSent' && request.method === 'POST' &&
@@ -187,11 +164,7 @@ async function launchChrome(work) {
         close: () => send('Target.disposeBrowserContext', {browserContextId}).catch(() => {}),
       }
     },
-    async close() {
-      socket.close()
-      proc.kill()
-      await new Promise(done => proc.once('exit', done))
-    },
+    close: browser.close,
   }
 }
 

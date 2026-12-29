@@ -1,12 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {spawn} from 'node:child_process'
 import {randomBytes} from 'node:crypto'
-import {existsSync, mkdtempSync, readFileSync, readdirSync, rmSync} from 'node:fs'
+import {existsSync, mkdtempSync, readFileSync, readdirSync} from 'node:fs'
 import {request} from 'node:https'
 import {homedir, tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {CapacitorLogin, capacitorBrowser} from '../sdk/capacitor/login.mjs'
+import {openChromium} from './chromium.mjs'
 
 // IP-P15: the sdk/capacitor sample signs in against a real Keycloak through an external browser.
 // A real Chromium plays the system browser. The app link it reaches is handed to the app,
@@ -90,42 +90,7 @@ function realmVerify(send, issuer) {
 async function launchChrome() {
   const profile = mkdtempSync(join(tmpdir(), 'idpass-p310-'))
   // The trial server has a self-signed certificate. Only this throwaway browser profile accepts it.
-  const proc = spawn(chrome, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
-    '--no-first-run', '--no-default-browser-check', '--ignore-certificate-errors', 'about:blank'], {stdio: 'ignore'})
-  const portFile = join(profile, 'DevToolsActivePort')
-  for (let i = 0; i < 200 && !existsSync(portFile); i++) await new Promise(done => setTimeout(done, 50))
-  const [port, path] = readFileSync(portFile, 'utf8').trim().split('\n')
-  const socket = new WebSocket(`ws://127.0.0.1:${port}${path}`)
-  await new Promise((done, fail) => { socket.onopen = done; socket.onerror = fail })
-  let next = 0
-  const waiting = new Map()
-  const handlers = new Set()
-  socket.onmessage = ({data}) => {
-    const message = JSON.parse(data)
-    if (message.id) {
-      const entry = waiting.get(message.id)
-      waiting.delete(message.id)
-      if (message.error) entry.fail(new Error(message.error.message))
-      else entry.done(message.result)
-    } else {
-      for (const handler of handlers) handler(message)
-    }
-  }
-  const send = (method, params = {}, sessionId) => new Promise((done, fail) => {
-    const id = ++next
-    waiting.set(id, {done, fail})
-    socket.send(JSON.stringify({id, method, params, sessionId}))
-  })
-  return {
-    send,
-    on(handler) { handlers.add(handler); return () => handlers.delete(handler) },
-    async close() {
-      socket.close()
-      proc.kill()
-      await new Promise(done => proc.once('exit', done))
-      rmSync(profile, {recursive: true, force: true})
-    },
-  }
+  return openChromium({binary: chrome, profile, args: ['--ignore-certificate-errors']})
 }
 
 const until = async (check, what) => {
