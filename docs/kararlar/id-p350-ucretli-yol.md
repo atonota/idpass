@@ -137,6 +137,8 @@ Sistem kaydı şu durumlarda reddeder:
 - İade edilen toplam tutar ödemeyi geçer.
 - Aynı dekont numarası aynı faturanın başka bir borcu için yazılmıştır.
 - Borcun kalanı aynı faturanın başka bir kaydında görünmez.
+- Dekont numarası boştur ya da 140 karakterden uzundur.
+- Dekont numarasında `<`, `>` ya da satır sonu vardır.
 
 Tek havale aynı faturanın iki borcunu birden ödeyebilir. Yetkili her borç için o borca düşen tutarı yazar. İkinci borçta dekont numarasının sonuna `/2`, üçüncü borçta `/3` ekler.
 
@@ -170,7 +172,8 @@ Sistem kaydı şu durumlarda reddeder:
 - Satış belgesi numarası bu iadeye ait değildir.
 - Tutar iade kaydındaki vergisiz tutardan farklıdır.
 - Gün iadeden öncedir ya da gelecektedir.
-- Mesaj numarası boştur. Numarada `<` ya da `>` işareti vardır.
+- Mesaj numarası boştur ya da 140 karakterden uzundur.
+- Mesaj numarasında `<`, `>` ya da satır sonu vardır.
 
 Aynı iade ikinci kez girilirse sistem yeni kayıt açmaz. Stripe iadeleri bu yolla girilmez. Stripe haberi kendisi gönderir.
 
