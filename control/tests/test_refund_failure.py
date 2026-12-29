@@ -323,7 +323,7 @@ class SettleTest(Case):
         self.deliver(failed_event(refund_id="re_test_a", amount=3600))
         self.deliver(failed_event(refund_id="re_test_b", amount=3600))
         self.settle("re_test_a", 3600)
-        with self.assertRaisesRegex(payments.InvalidRequest, "belge numarası"):
+        with self.assertRaisesRegex(payments.InvalidRequest, "dekont numarası"):
             self.settle("re_test_b", 3600)
         self.settle("re_test_b", 0)
         self.assertEqual((self.invoice["refunded_cents"], self.document()["owed"]), (3600, "0.00"))
@@ -334,7 +334,7 @@ class SettleTest(Case):
         for refund, amount in (("re_test_a", 1900), ("re_test_b", 5300)):
             self.deliver(failed_event(refund_id=refund, amount=amount), at=FAILED_AT)
         self.settle("re_test_a", 1900)
-        with self.assertRaisesRegex(payments.InvalidRequest, "DEKONT-1/2"):
+        with self.assertRaisesRegex(payments.InvalidRequest, "/2, /3"):
             self.settle("re_test_b", 5300)
         self.settle("re_test_b", 5300, "DEKONT-1/2")
         self.assertEqual((self.invoice["refunded_cents"], self.document()["owed"]), (7200, "0.00"))
@@ -575,6 +575,15 @@ class PaddleManualReportTest(unittest.TestCase):
         kept = f.db.rows["Idpass Refund Failure"]
         _, _, answer = self.endpoint("System Manager", kept=kept)
         self.assertEqual((answer["status"], len(kept), len(self.logged)), ("duplicate", 1, 1))
+
+    def test_message_for_a_bad_reference_names_the_field_and_the_signs(self):
+        with self.assertRaisesRegex(payments.InvalidRequest, "^Mesaj numarası geçersiz.*< ve >"):
+            self.report(reference="<a@example.test>")
+        self.report()
+        with self.assertRaisesRegex(payments.InvalidRequest, "^Dekont numarası geçersiz.*< ve >"):
+            payments.settle_failed_refund({"refund": self.refund, "sent_cents": 7200, "reference": "<1>"},
+                                          user=STAFF, invoices=self.invoices, entitlements=self.entitlements,
+                                          refunds=self.refunds, clock=lambda: self.LATER)
 
     def test_message_for_a_wrong_amount_says_the_tax_is_left_out(self):
         # Paddle's page shows 86.40 with tax. The kept refund and the debt hold 72.00 without tax.

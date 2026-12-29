@@ -401,10 +401,10 @@ def sales_document(body: object, *, session, access, invoices, organizations, re
 
 
 
-def _reference(value: object) -> str:
+def _reference(value: object, name: str) -> str:
     if not isinstance(value, str) or not value.strip() or len(value) > 140 or not value.isprintable() \
             or "<" in value or ">" in value:  # Frappe rewrites text that looks like HTML.
-        raise InvalidRequest("Belge numarası geçersiz")
+        raise InvalidRequest(f"{name} geçersiz. En çok 140 karakter yazın. < ve > işaretlerini yazmayın.")
     return value.strip()
 
 
@@ -424,7 +424,7 @@ def report_failed_refund(body: object, *, user: str, invoices, entitlements, ref
     if not isinstance(refund_id, str) or not PADDLE_ADJUSTMENT.fullmatch(refund_id):
         # Stripe reports its own failures with a signed notice.
         raise InvalidRequest("Paddle iade numarası geçersiz")
-    reference, now = _reference(body["reference"]), clock()
+    reference, now = _reference(body["reference"], "Mesaj numarası"), clock()
     refund = refunds.read(refund_id)
     if refund is None:
         raise InvalidRequest("İade kaydı bulunamadı")
@@ -472,7 +472,7 @@ def settle_failed_refund(body: object, *, user: str, invoices, entitlements, ref
     sent = _cents(sent) if isinstance(sent, str) else sent
     if isinstance(sent, bool) or not isinstance(sent, int) or sent < 0:
         raise InvalidRequest("Gönderilen tutar geçersiz")
-    reference = _reference(reference)
+    reference = _reference(reference, "Dekont numarası")
     name = refunds.invoice_of_failure(refund_id)
     # The webhooks lock the invoice first too, so a notice and this record wait for each other.
     found = invoices.read(name, for_update=True) if name else None
@@ -491,9 +491,9 @@ def settle_failed_refund(body: object, *, user: str, invoices, entitlements, ref
     if invoice["refunded_cents"] + sent > invoice["total_cents"]:
         raise InvalidRequest("Bu paranın bir kısmı müşteriye daha önce döndü. Yalnız ayrıca gönderdiğiniz tutarı yazın.")
     if sent and any(row["settled_cents"] and row["settlement_reference"] == reference for row in others):
-        raise InvalidRequest("Bu belge numarası başka bir borç için yazıldı. "
-                             "Aynı havale bu borcu da ödediyse sonuna sıra ekleyin. "
-                             f"Örneğin {reference}/2 yazın.")
+        raise InvalidRequest("Bu dekont numarası başka bir borç için yazıldı. "
+                             "Aynı havale bu borcu da ödediyse numaranın sonuna "
+                             "/2, /3 gibi kullanılmamış bir sıra ekleyin.")
     failed = {row["name"] for row in failures}
     elsewhere = sum(row["amount_cents"] for row in rows if row["name"] not in failed
                     and (row["created_at"] or row["refunded_at"]) > failure["created_at"])
