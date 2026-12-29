@@ -324,10 +324,10 @@ class InvitationPageTest(unittest.TestCase):
         key = {"enable_social_login": 1, "client_id": "site", "base_url": "https://giris.example"}
         self.site.tables["Social Login Key"] = [{"name": "keycloak", **key}]
         asked = []
-        self.site.get_attr = lambda path: lambda provider, back: asked.append((path, provider, back)) or "https://giris.example/auth"
+        self.site.get_attr = lambda path: lambda provider, back: asked.append((path, provider, back)) or "https://giris.example/auth?state=1"
         with self.assertRaises(Redirect) as raised:
             self.context("Guest", {"_lang": "en"})
-        self.assertEqual(self.site.local.flags.redirect_location, "https://giris.example/auth")
+        self.assertEqual(self.site.local.flags.redirect_location, "https://giris.example/auth?state=1&ui_locales=en")
         self.assertEqual(
             asked, [("frappe.utils.oauth.get_oauth2_authorize_url", "keycloak", "/invitations?_lang=en")]
         )
@@ -338,6 +338,22 @@ class InvitationPageTest(unittest.TestCase):
                 self.site.tables["Social Login Key"] = [{"name": "keycloak", **key, field: None}]
                 self.context("Guest")
             self.assertEqual(self.site.local.flags.redirect_location, "/login?redirect-to=%2Finvitations")
+
+    def test_a_person_can_choose_another_account(self):
+        self.site.tables["Social Login Key"] = [
+            {"name": "keycloak", "enable_social_login": 1, "client_id": "site", "base_url": "https://giris.example"}
+        ]
+        self.site.get_attr = lambda path: lambda provider, back: "https://giris.example/auth?state=1"
+        for lang in invitation_texts.TEXTS:
+            rendered, _forms = self.render(self.context(STRANGER, {"_lang": lang}))
+            self.assertIn(f'href="/invitations?_lang={lang}&amp;_account=other"', rendered)
+            for user in (STRANGER, "Guest"):
+                with self.subTest(lang=lang, user=user), self.assertRaises(Redirect):
+                    self.context(user, {"_lang": lang, "_account": "other"})
+                self.assertEqual(
+                    self.site.local.flags.redirect_location,
+                    f"https://giris.example/auth?state=1&ui_locales={lang}&prompt=login",
+                )
 
     def test_no_page_sends_a_guest_away_on_its_own(self):
         for page in sorted((ROOT / "control" / "idpass_cloud" / "www").glob("*/index.py")):
