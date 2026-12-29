@@ -1,6 +1,16 @@
 {%- set font = "font-family:Outfit, 'Segoe UI', Helvetica, Arial, sans-serif;" -%}
 {%- set text = font ~ "font-size:16px;line-height:24px;color:#1b1f24;" -%}
 {%- set quiet = font ~ "font-size:14px;line-height:22px;color:#4b5563;" -%}
+{%- macro button(lang, label) -%}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 20px 0;">
+<tr>
+<td align="center" style="background-color:#00aacc;border-radius:10px;">
+<a href="{{ address | e }}?_lang={{ lang }}" style="display:block;padding:14px 16px;{{ font }}font-size:16px;line-height:24px;font-weight:600;color:#1b1f24;text-decoration:none;border-radius:10px;">{{ label }}</a>
+</td>
+</tr>
+</table>
+{%- endmacro -%}
+<p lang="en" style="margin:0 0 16px 0;{{ quiet }}">English text is below.</p>
 <h1 style="margin:0 0 12px 0;{{ font }}font-size:24px;line-height:30px;font-weight:600;color:#1b1f24;">{{ title | e }}</h1>
 <p style="margin:0 0 16px 0;{{ text }}">{% if organization_name %}<strong>{{ organization_name | e }}</strong>{% else %}Bir kurum{% endif %} sizi {% if application_name %}<strong>{{ application_name | e }}</strong> uygulaması{% else %}bir uygulama{% endif %} için davet etti.</p>
 <p style="margin:0 0 16px 0;{{ text }}">Daveti kabul ederseniz bu uygulamaya dönüş adresi ekleyebilirsiniz. Dönüş adresi, kişinin giriş yapınca döndüğü adrestir.</p>
@@ -10,13 +20,21 @@
 <li style="margin:0 0 8px 0;">idpass hesabınız yoksa aynı <span style="white-space:nowrap;">e-posta</span> adresiyle yeni hesap açın. Size bir <span style="white-space:nowrap;">e-posta</span> daha gelir. O <span style="white-space:nowrap;">e-postadaki</span> düğmeye basın.</li>
 <li style="margin:0;">Açılan sayfada “Daveti kabul et” düğmesine basın.</li>
 </ol>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 20px 0;">
-<tr>
-<td align="center" style="background-color:#00aacc;border-radius:10px;">
-<a href="{{ address | e }}" style="display:block;padding:14px 16px;{{ font }}font-size:16px;line-height:24px;font-weight:600;color:#1b1f24;text-decoration:none;border-radius:10px;">Daveti aç</a>
-</td>
-</tr>
-</table>
+{{ button("tr", "Daveti aç") }}
 <p style="margin:0 0 24px 0;{{ text }}">Bu kurumu tanımıyorsanız bu <span style="white-space:nowrap;">e-postayı</span> silin. Siz kabul etmeden size yetki verilmez.</p>
-<p style="margin:0 0 4px 0;{{ quiet }}">Düğme çalışmazsa bu adresi kopyalayın ve tarayıcınıza yapıştırın.</p>
+<div lang="en" style="margin:0 0 24px 0;padding:24px 0 0 0;border-top:1px solid #8a95a5;">
+<h1 style="margin:0 0 12px 0;{{ font }}font-size:24px;line-height:30px;font-weight:600;color:#1b1f24;">You are invited to an app</h1>
+<p style="margin:0 0 16px 0;{{ text }}">{% if organization_name %}<strong>{{ organization_name | e }}</strong>{% else %}An organization{% endif %} invited you to {% if application_name %}the app <strong>{{ application_name | e }}</strong>{% else %}an app{% endif %}.</p>
+<p style="margin:0 0 16px 0;{{ text }}">If you accept the invitation, you can add a return address to this app. A return address is the address where a person lands after signing in.</p>
+<ol style="margin:0 0 16px 0;padding:0 0 0 24px;{{ text }}">
+<li style="margin:0 0 8px 0;">Press the “Open the invitation” button.</li>
+<li style="margin:0 0 8px 0;">If you have an idpass account, sign in with this email address: <strong>{{ email | e }}</strong></li>
+<li style="margin:0 0 8px 0;">If you do not have an idpass account, create one with the same email address. You will get one more email. Press the button in that email.</li>
+<li style="margin:0;">On the page that opens, press the “Accept the invitation” button.</li>
+</ol>
+{{ button("en", "Open the invitation") }}
+<p style="margin:0;{{ text }}">If you do not know this organization, delete this email. You get no rights until you accept.</p>
+</div>
+<p style="margin:0 0 4px 0;padding:24px 0 0 0;border-top:1px solid #8a95a5;{{ quiet }}">Düğme çalışmazsa bu adresi kopyalayın ve tarayıcınıza yapıştırın.</p>
+<p lang="en" style="margin:0 0 4px 0;{{ quiet }}">If the button does not work, copy this address and paste it into your browser.</p>
 <p style="margin:0;{{ quiet }}overflow-wrap:break-word;"><a href="{{ address | e }}" style="color:#4b5563;text-decoration:none;">{{ address | e }}</a></p>

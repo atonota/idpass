@@ -7,19 +7,25 @@ acceptance test.
 
 from __future__ import annotations
 
+import ast
 import html.parser
 import importlib.util
+import json
 import pathlib
+import re
+import shutil
+import subprocess
 import sys
 import types
 import unittest
+import unittest.mock
 
 import jinja2
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from control.idpass_cloud import applications, callbacks, hooks, organizations, team
+from control.idpass_cloud import applications, callbacks, hooks, invitation_texts, organizations, team
 from control.tests.test_id_p272 import (
     OWNER_ADA,
     OWNER_BORA,
@@ -75,6 +81,86 @@ class FormReader(html.parser.HTMLParser):
         return [form for form in self.forms if form["attrs"].get("action") == action]
 
 
+def shown_messages(module, endpoint):
+    """Every fixed text that an endpoint and the functions it uses can show with a 417 or 503.
+
+    Read from the source, so a new message cannot be forgotten. The page shows its own text for a 403.
+    """
+    functions = {}
+    for node in ast.walk(ast.parse(pathlib.Path(module.__file__).read_text(encoding="utf-8"))):
+        if isinstance(node, ast.FunctionDef):
+            functions.setdefault(node.name, []).append(node)
+    messages, seen, todo = set(), set(), [endpoint]
+    while todo:
+        name = todo.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        for node in (part for function in functions.get(name, []) for part in ast.walk(function)):
+            if isinstance(node, (ast.Name, ast.Attribute)):
+                todo.append(node.id if isinstance(node, ast.Name) else node.attr)
+            if not isinstance(node, ast.Call):
+                continue
+            called = node.func.id if isinstance(node.func, ast.Name) else getattr(node.func, "attr", "")
+            kind = getattr(module, called, None)
+            base = getattr(module, "CallbackError", None) or module.TeamError
+            if isinstance(kind, type) and issubclass(kind, base):
+                shown = node.args[:1] if kind not in (module.NotSignedIn, module.PermissionDenied) else []
+            else:
+                if called == "_bad" and not node.args:
+                    messages.add(str(module._bad()))
+                shown = {"_bad": node.args[:1], "throw": node.args[:1], "temporary_failure": node.args[1:2]}.get(called, [])
+            for text in shown:
+                if ast.unparse(text) in ("str(error)", "reason"):  # Passes on a text collected elsewhere.
+                    continue
+                messages.add(eval(compile(ast.Expression(text), called, "eval"), vars(module)))
+    return messages
+
+
+def key_tree(value):
+    return {key: key_tree(part) for key, part in value.items()} if isinstance(value, dict) else None
+
+
+def all_texts(value):
+    return [text for part in value.values() for text in all_texts(part)] if isinstance(value, dict) else [value]
+
+
+# Runs the real page script with one accept form and prints the error text after each answer.
+ANSWER_DRIVER = """
+const vm = require("node:vm");
+const [script, answers] = [process.argv[1], JSON.parse(process.argv[2])];
+const element = () => ({
+  dataset: {}, textContent: "", listeners: {}, focus() {}, setAttribute() {}, removeAttribute() {},
+  addEventListener(name, fn) { this.listeners[name] = fn; },
+});
+async function run([status, message]) {
+  const [root, form, button, error, live] = Array.from({ length: 5 }, element);
+  Object.assign(form, { action: "/x", dataset: { kind: "accept", csrf: "c" }, contains: () => true });
+  form.querySelector = (what) => ({ "button[type=submit]": button, ".iiv-error": error, ".iiv-live": live })[what] || null;
+  root.querySelectorAll = (what) => (what === "form[data-kind]" ? [form] : []);
+  root.querySelector = () => element();
+  const document = { ...element(), body: {}, activeElement: button, querySelector: () => root, getElementById: element };
+  const data = message && { _server_messages: JSON.stringify([JSON.stringify({ message })]) };
+  vm.runInNewContext(script, {
+    document, URLSearchParams, history: {}, window: element(),
+    sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    FormData: function () { return [["client_id", "a"]]; },
+    fetch: async () => ({
+      ok: false, status, json: async () => { if (!data) throw new Error("not JSON"); return data; },
+    }),
+  });
+  form.listeners.submit({ preventDefault() {} });
+  await new Promise((done) => setTimeout(done, 5));
+  return error.textContent;
+}
+(async () => {
+  const shown = [];
+  for (const answer of answers) shown.push(await run(answer));
+  process.stdout.write(JSON.stringify(shown));
+})();
+"""
+
+
 class InvitationPageTest(unittest.TestCase):
     def setUp(self):
         self.site = IsolatedFrappeSite()
@@ -102,10 +188,13 @@ class InvitationPageTest(unittest.TestCase):
         self.site.sign_in(owner)
         team.invite(client_id=client_id, email=email)
 
-    def context(self, user, form=None):
+    def context(self, user, form=None, browser=None):
         self.site.sign_in(user)
         self.site.form_dict = dict(form or {})
-        context = types.SimpleNamespace()
+        if browser:
+            self.site.request.accept_languages = types.SimpleNamespace(best=browser)
+        # Frappe fills "boot" before it calls the page, so its language is already chosen there.
+        context = types.SimpleNamespace(boot={"lang": "xx"})
         load_page().get_context(context)
         return context
 
@@ -392,6 +481,155 @@ class InvitationPageTest(unittest.TestCase):
         self.site.request = types.SimpleNamespace(method="POST")
         with self.assertRaises(self.site.ValidationError):
             self.context(DEV)
+
+    def test_the_page_speaks_the_language_of_the_person(self):
+        for form, saved, browser, lang in (
+            ({"_lang": "en"}, "tr", "tr", "en"),
+            ({"_lang": "tr"}, "en", "en", "tr"),
+            # Only the two exact values count. Anything else has no effect.
+            ({"_lang": "EN"}, None, None, "tr"),
+            ({"_lang": "de"}, None, "tr-TR", "tr"),
+            ({"_lang": ["en"]}, None, None, "tr"),
+            ({}, "en-GB", "tr", "en"),
+            ({}, "tr", "en", "tr"),
+            ({}, "de", "tr", "en"),
+            ({}, None, "tr-TR", "tr"),
+            ({}, None, "de-DE", "en"),
+            ({}, None, "*", "tr"),
+            ({}, None, None, "tr"),
+        ):
+            with self.subTest(form=form, saved=saved, browser=browser):
+                # Frappe fills this from the system settings, so it does not tell what the person wants.
+                self.site.local.lang = "de"
+                self.site.request = types.SimpleNamespace(method="GET")
+                self.site.db.set_value("User", DEV, "language", saved)
+                context = self.context(DEV, form, browser)
+                self.assertEqual((context.lang, context.boot["lang"], self.site.local.lang), (lang,) * 3)
+                rendered, _ = self.render(context)
+                self.assertRegex(rendered, rf'<main [^>]*\blang="{lang}"')
+                other, name = ("tr", "Türkçe") if lang == "en" else ("en", "English")
+                self.assertRegex(
+                    rendered, rf'<a [^>]*href="/invitations\?_lang={other}" lang="{other}" hreflang="{other}">{name}</a>'
+                )
+
+    def test_a_guest_keeps_the_chosen_language_after_the_login(self):
+        for form, target in (
+            ({"_lang": "en"}, "%2Finvitations%3F_lang%3Den"),
+            ({"_lang": "tr", "utm_source": "x"}, "%2Finvitations%3F_lang%3Dtr"),
+            ({"_lang": "en&next=//sahte.example"}, "%2Finvitations"),
+        ):
+            with self.subTest(form=form), self.assertRaises(Redirect):
+                self.context("Guest", form, "en")
+            self.assertEqual(self.site.local.flags.redirect_location, "/login?redirect-to=" + target)
+
+    def test_both_languages_have_the_same_texts(self):
+        turkish, english = invitation_texts.TEXTS["tr"], invitation_texts.TEXTS["en"]
+        self.assertEqual(key_tree(turkish), key_tree(english))
+        for text in all_texts(english) + list(invitation_texts.SERVER_MESSAGES.values()):
+            self.assertNotRegex(text, r"[çğıöşüÇĞİÖŞÜ]|Frappe|Keycloak")
+        # The page puts the texts in without escaping.
+        for text in all_texts(turkish) + all_texts(english):
+            self.assertNotRegex(text, r"[<>&]")
+
+    def test_the_english_page_has_no_turkish_text(self):
+        first, second, closed = (self.application(name=name) for name in ("Portal", "Shop", "Old"))
+        for client_id in (first, second, closed):
+            self.invite(client_id)
+        pages = [self.context(DEV, {"_lang": "en"}), self.context(STRANGER, {"_lang": "en"})]
+        self.site.sign_in(DEV)
+        team.accept(client_id=first)
+        self.site.tables["Idpass Application"][1]["environment"] = "live"
+        self.site.tables["Idpass Application"][2]["disabled"] = 1
+        pages.append(self.context(DEV, {"_lang": "en"}))
+        team.accept(client_id=second)
+        self.site.tables["Idpass Application Developer"][2].update(status="Accepted", accepted_by=DEV)
+        pages.append(self.context(DEV, {"_lang": "en"}))
+        self.site.tables["Idpass Organization"][0]["organization_name"] = None
+        pages.append(self.context(DEV, {"_lang": "en"}))
+        for number, context in enumerate(pages):
+            with self.subTest(page=number):
+                rendered, _ = self.render(context)
+                visible = re.sub(r"<style>.*?</style>", "", rendered, flags=re.DOTALL)
+                visible = visible.replace("Ada Yazılım", "").replace(">Türkçe</a>", "")
+                # The script knows the Turkish server messages only to translate them.
+                visible = re.sub(r"var T = .*", "", visible)
+                self.assertNotRegex(visible, r"[çğıöşüÇĞİÖŞÜ]|[Dd]avet|\b[Aa]dres\b|Kurum|Ortam|Deneme")
+        self.assertIn("/invitations?_lang=en\">Try again</a>", rendered)
+
+    def test_the_script_gets_its_texts_as_safe_json(self):
+        for lang in ("tr", "en"):
+            with self.subTest(lang=lang):
+                rendered, _ = self.render(self.context(DEV, {"_lang": lang}))
+                (line,) = re.findall(r"var T = (.*);\n", rendered)
+                texts = json.loads(line)
+                self.assertEqual(texts["accept"], invitation_texts.TEXTS[lang]["script"]["accept"])
+                self.assertEqual(texts["server"], invitation_texts.SERVER_MESSAGES if lang == "en" else None)
+        bad = {**invitation_texts.TEXTS["en"]["script"], "refused": "</script><!--\u2028&"}
+        with unittest.mock.patch.dict(invitation_texts.TEXTS["en"], {"script": bad}):
+            made = invitation_texts.script_json("en")
+        self.assertNotRegex(made, r"[<>&\u2028]")
+        self.assertEqual(json.loads(made)["refused"], bad["refused"])
+
+    def test_the_script_never_shows_a_turkish_answer_on_the_english_page(self):
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("Node.js is not here")
+        self.invite(self.application())
+        closed = "Bu uygulama kapalı. Daveti kabul edemezsiniz."
+        failed = "Davet kabul edilemedi"
+        answers = [[417, closed], [417, "Yeni bir ileti"], [503, failed], [403, "Bu davet size ait değil"], [502, None]]
+
+        def shown(lang):
+            rendered, _ = self.render(self.context(DEV, {"_lang": lang}))
+            (script,) = re.findall(r"<script>(.*)</script>", rendered, flags=re.DOTALL)
+            out = subprocess.run(
+                [node, "-e", ANSWER_DRIVER, script, json.dumps(answers)], check=True, capture_output=True, text=True
+            )
+            return json.loads(out.stdout)
+
+        texts = {lang: invitation_texts.TEXTS[lang]["script"] for lang in ("tr", "en")}
+        english, server = texts["en"], invitation_texts.SERVER_MESSAGES
+        self.assertEqual(shown("en"), [
+            server[closed],
+            english["accept"]["failed"],
+            server[failed].rstrip(".") + ". " + english["retry"],
+            english["refused"],
+            english["accept"]["unknown"],
+        ])
+        turkish = texts["tr"]
+        self.assertEqual(shown("tr"), [
+            closed,
+            "Yeni bir ileti.",
+            failed + ". " + turkish["retry"],
+            turkish["refused"],
+            turkish["accept"]["unknown"],
+        ])
+
+    def test_every_message_of_the_server_has_an_english_text(self):
+        messages = shown_messages(callbacks, "add") | shown_messages(team, "accept")
+        self.assertEqual(set(invitation_texts.SERVER_MESSAGES), messages)
+        # Real answers, so that the reading above cannot silently miss a way to raise.
+        client_id = self.application()
+        self.invite(client_id)
+        self.site.sign_in(DEV)
+        team.accept(client_id=client_id)
+        for uri in (
+            None, "", "http://a.example/x", "https://a.example", "https://A.example/x", "https://a.example/x#a",
+            "https://*.a.example/x", "https://a.example:443/x", "https://a.example/a b", "https://k@a.example/x",
+            "https://a.example/../x", "https://a", "https://a.example/" + "x" * 2048,
+        ):
+            with self.subTest(uri=uri), self.assertRaises(self.site.ValidationError) as caught:
+                callbacks.add(client_id=client_id, redirect_uri=uri)
+            self.assertIn(str(caught.exception), messages)
+        for call in (
+            lambda: callbacks.add(client_id="?", redirect_uri=CALLBACK),
+            lambda: callbacks.add(client_id=client_id, redirect_uri=CALLBACK, extra=1),
+            lambda: team.accept(client_id="?"),
+            lambda: team.accept(),
+        ):
+            with self.assertRaises(self.site.ValidationError) as caught:
+                call()
+            self.assertIn(str(caught.exception), messages)
 
     def test_the_endpoint_gives_the_same_list(self):
         client_id = self.application()
