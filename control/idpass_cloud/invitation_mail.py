@@ -24,6 +24,7 @@ _LOG = logging.getLogger("idpass_cloud")
 QUEUE_DOCTYPE = "Email Queue"
 TEMPLATE = "idpass_invitation"
 FRAME = "templates/emails/idpass_frame.html"
+FRAME_WITHOUT_LOGO = "templates/emails/idpass_frame_without_logo.html"
 LOGO = pathlib.Path(__file__).parent / "templates/emails/idpass-logo.png"
 SUBJECT = "Bir uygulama için davet edildiniz"
 # A repeated invitation sends again, but not on every click.
@@ -139,6 +140,7 @@ class FrappeInvitationMail:
         if not address.startswith("https://"):
             _LOG.warning('invitation mail not sent: set "host_name" to the https address of the site')
             raise RuntimeError("host_name")
+        logo = _logo()
         try:
             message = f.sendmail(
                 recipients=[email],
@@ -155,9 +157,9 @@ class FrappeInvitationMail:
                 },
                 # Never raw_html: Frappe would run the finished message as a template once more, and
                 # an application name with {{ }} in it would run on the server.
-                wrapper=FRAME,
+                wrapper=FRAME if logo else FRAME_WITHOUT_LOGO,
                 add_css=False,
-                inline_images=_logo(),
+                inline_images=logo,
                 add_unsubscribe_link=0,
                 reference_doctype=team.DEVELOPER_DOCTYPE,
                 reference_name=invitation,

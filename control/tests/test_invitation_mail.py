@@ -28,7 +28,7 @@ from control.tests.test_id_p272 import (
     patched_frappe,
 )
 
-TEMPLATES = ROOT / "control" / "idpass_cloud" / "templates" / "emails"
+APP = ROOT / "control" / "idpass_cloud"
 DEV = "gelistirici@ada.example"
 PAGE = "https://hesap.example/invitations"
 DEVELOPER = "Idpass Application Developer"
@@ -37,13 +37,13 @@ DEVELOPER = "Idpass Application Developer"
 def render(message, kind):
     # Frappe does not autoescape e-mail templates. The template must escape.
     env = jinja2.Environment(
-        loader=jinja2.FileSystemLoader(str(TEMPLATES)), autoescape=False, undefined=jinja2.StrictUndefined
+        loader=jinja2.FileSystemLoader(str(APP)), autoescape=False, undefined=jinja2.StrictUndefined
     )
-    text = env.get_template(f"{message['template']}.{kind}").render(**message["args"])
+    text = env.get_template(f"templates/emails/{message['template']}.{kind}").render(**message["args"])
     if kind == "txt":
         return text
     # Frappe puts the finished text into the frame as a value.
-    frame = env.get_template(pathlib.Path(message["wrapper"]).name)
+    frame = env.get_template(message["wrapper"])
     return frame.render(title=message["subject"], content=text)
 
 
@@ -192,7 +192,11 @@ class InvitationMailTest(unittest.TestCase):
         missing = unittest.mock.patch.object(invitation_mail, "LOGO", ROOT / "yok.png")
         with missing, self.assertLogs("idpass_cloud", "ERROR"):
             self.assertIs(self.invite()["email_queued"], True)
-        self.assertEqual(self.mails[0]["inline_images"], [])
+        html = render(self.mails[0], "html")
+        # No picture tag stays behind, because mail programs draw a broken picture for it.
+        self.assertNotIn("<img", html)
+        self.assertRegex(html, r"<td [^>]*>\s*idpass\s*</td>")
+        self.assertIn(PAGE, html)
 
     def test_a_name_cannot_put_a_file_of_the_server_in_the_mail(self):
         self.invite(client_id=self.application(name='embed="private/files/gizli"'))
