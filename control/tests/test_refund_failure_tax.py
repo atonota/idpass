@@ -266,6 +266,39 @@ class DebtWithTaxTest(unittest.TestCase):
         with self.assertRaisesRegex(payments.InvalidRequest, "daha önce kapatıldı"):
             self.settle(5040, tax=720)
 
+    def send_failed(self, day, subtotal, tax, refund=None):
+        total = str(int(subtotal) + int(tax))
+        refund = self.send(refund, day=day, subtotal=subtotal, tax=tax, total=total)
+        self.report(refund=refund, amount_cents=total, failed_on="2026-12-27")
+        return refund
+
+    def test_tax_is_left_to_a_person_when_many_records_hide_whose_it_is(self):
+        ids = ["adj_" + n * 26 for n in "2345"]
+        with self.subTest("tax alone came back, then one of two debts was paid"):
+            self.start(subtotal="3600", tax="720", total="4320")
+            self.report(amount_cents="4320", failed_on="2026-12-27")
+            self.send_failed(26, "3600", "720", ids[0])
+            self.send(ids[1], day=27, subtotal="0", tax="720", total="720")
+            self.settle(3600, tax=0)
+            self.assertEqual(self.debts(), [("36.00", None)])
+        with self.subTest("a refund of the tax alone failed too"):
+            self.start()
+            self.report(failed_on="2026-12-27")
+            self.send_failed(26, "0", "1440", ids[0])
+            self.assertEqual(self.debts(), [("72.00", None)])
+        with self.subTest("the tax was sent after its refund and failed"):
+            self.start()
+            self.report(failed_on="2026-12-27")
+            self.send(ids[0], day=26, tax="0", total="7200")
+            self.send_failed(27, "0", "1440", ids[1])
+            self.assertEqual(self.debts(), [("0.00", None)])
+        with self.subTest("a new refund next to failed ones with another tax rate"):
+            self.start(subtotal="3600", tax="720", total="4320")
+            self.report(amount_cents="4320", failed_on="2026-12-27")
+            self.send_failed(26, "3600", "0", ids[0])
+            self.send(ids[1], day=27, subtotal="3600", tax="720", total="4320")
+            self.assertEqual(self.debts(), [("36.00", None)])
+
     def test_known_principal_is_kept_when_a_new_refund_hides_its_tax(self):
         self.start(subtotal="3400", tax="680", total="4080")
         a = self.send("adj_" + "2" * 26, day=26, subtotal="3600", tax="720", total="4320")

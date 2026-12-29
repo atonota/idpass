@@ -132,6 +132,7 @@ Bu karar 29 Aralık 2026 Salı günü verildi. Müşteri ödediği paranın tama
 - Yeni bir iade borcun bir kısmını öderse borcun vergisi de azalır. Sistem yalnız bildirimde yazan vergiyi düşer.
 - Yeni iadenin vergisi bilinmiyorsa müşteri yalnız borcun bilinen vergisiz kısmını görür. Sayfa verginin incelendiğini yazar. Yetkili Paddle'a bakar ve gerçek tutarla borcu kapatır.
 - İade yalnız vergi olabilir. Sistem o zaman yalnız borcun vergisini azaltır.
+- Aynı faturada birden çok başarısız iade olabilir. Sistem dönen verginin hangi borca ait olduğunu bilemeyebilir. O zaman da sayfa kesin vergi yazmaz ve kaydı yetkiliye bırakır.
 - Satış belgesi, vergisi bilinen her iadenin vergi dahil tutarını da yazar.
 - Her iade kendi vergisini sente yuvarlar. Bu yüzden sistem her ek kayıt için 1 sent farkı kabul eder.
 

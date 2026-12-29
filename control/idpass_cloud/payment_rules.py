@@ -176,7 +176,8 @@ def owed_cents(row: Mapping, failures, refunds) -> tuple[int, int | None]:
 
     The invoice and its refunded total exclude tax. The seller never owes more than the money it still
     holds. A newer refund and money sent by hand take away the tax that their own records say.
-    tax None: a newer refund did not say its tax. The debt is then its known part, without any tax.
+    tax None: a newer refund did not say its tax, or many records hide whose tax came back. A person decides.
+    The debt is then its known part, without any tax.
     """
     still_open = [item for item in failures if not item["settled_at"]]
     if not still_open:
@@ -189,12 +190,16 @@ def owed_cents(row: Mapping, failures, refunds) -> tuple[int, int | None]:
     if any(item["tax_cents"] for item in still_open) and (
             None in alone or owed < failed and None in map(refund_tax, newer)):
         return owed, None
+    if len(failures) > 1 and (alone or any(not item["amount_cents"] for item in failures)):
+        return owed, None
     left = max(0, _tax_of(owed, still_open) - sum(tax or 0 for tax in alone))
     if owed == failed:
         return owed + left, left
     # The same money may have failed twice, so every record of the invoice counts, not only the open ones.
     paid = [(item["amount_cents"], refund_tax(item) or 0) for item in newer]
     paid += [(item["settled_cents"], item["settled_tax_cents"]) for item in failures if item["settled_at"]]
+    if paid and not _one_rate(failures):
+        return owed, None
     before = held + sum(cents for cents, _tax in paid)
     missing = _tax_of(before, failures) - sum(tax for _cents, tax in paid)
     if before > sum(item["amount_cents"] for item in failures):
@@ -203,6 +208,12 @@ def owed_cents(row: Mapping, failures, refunds) -> tuple[int, int | None]:
     if abs(missing - left) > len(paid):  # Each record rounds its own tax to a cent.
         left = max(0, missing)
     return owed + left, left
+
+
+def _one_rate(failures) -> bool:
+    """True if every failed refund has the same tax rate. Each tax may miss one cent."""
+    return all(abs(a["tax_cents"] * b["amount_cents"] - b["tax_cents"] * a["amount_cents"])
+               <= a["amount_cents"] + b["amount_cents"] for a in failures for b in failures)
 
 
 def _tax_of(cents: int, failures) -> int:
