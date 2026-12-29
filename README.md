@@ -1486,6 +1486,18 @@ E-postanın gitmesi için sitede şu ayarlar gerekir:
 
 İlk iki ayardan biri eksikse davet isteği 503 yanıtı alır. idpass bu durumda yeni daveti de kaydetmez. Daha önce kaydedilen davet geçerli kalır.
 
+Davet isteği reddedilirse yanıtta `idpass_error` alanı nedeni yazar:
+
+| `idpass_error` | Yanıt | Neden |
+| --- | --- | --- |
+| `invitation_mail_failed` | 503 | E-posta gönderilemedi. |
+| `invitation_sender_limit` | 429 | Davet eden kişinin günlük sınırı doldu. |
+| `invitation_person_limit` | 429 | Davet edilen kişinin günlük sınırı doldu. |
+| `invitation_mail_refused` | 417 | Kişi bu sitenin e-postalarını almıyor. |
+| `application_disabled` | 417 | Uygulama kapalı. |
+
+Başarılı yanıttaki `email_queued` alanı yeni e-posta sıraya girince `true` olur. Son 10 dakikada e-posta gittiyse `false` olur. Davet listesindeki `email_failed` alanı, son e-posta gidemediyse `true` olur.
+
 Kişi yalnız kendi davetini görür ve kabul eder. Kabul edilen yetki yalnız o uygulamanın bağlantısı içindir. Kapalı uygulamada davet kabul edilmez ve adres eklenmez. Geliştirici uygulamanın ortamını, aboneliğini ve ödemesini değiştiremez.
 
 idpass yeni adresi önce giriş hizmetine gönderir. Giriş hizmeti adresi alırsa idpass adresi kaydeder. Bu yüzden listedeki yeni adres girişte hemen çalışır. Davet sayfası, `/idpass-app-settings` sayfası ve müşterinin paneli aynı yolu kullanır.

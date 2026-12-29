@@ -36,12 +36,31 @@ def _safe_name(name: str) -> str | None:
     return None if WEB_ADDRESS.search(unicodedata.normalize("NFKC", name)) else name
 
 
+def failed_mails(f, invitations: list) -> set:
+    """The invitations whose last message did not leave the queue."""
+    if not invitations:
+        return set()
+    last = {
+        row["reference_name"]: row["status"]
+        for row in f.get_all(
+            QUEUE_DOCTYPE,
+            filters={"reference_doctype": team.DEVELOPER_DOCTYPE, "reference_name": ["in", invitations]},
+            fields=["reference_name", "status"],
+            order_by="creation asc",
+        )
+    }
+    return {name for name, status in last.items() if status == "Error"}
+
+
 class FrappeInvitationMail:
     def __init__(self, frappe_module=None):
         self._frappe = team._require_frappe(frappe_module)
 
-    def send(self, *, client_id: str, organization: str, email: str) -> None:
-        """Queue the message of one waiting invitation. The caller has checked the owner."""
+    def send(self, *, client_id: str, organization: str, email: str) -> bool:
+        """Queue the message of one waiting invitation. The caller has checked the owner.
+
+        False means that a message went out just before, so no second one follows.
+        """
         f = self._frappe
         app = f.db.get_value(
             team.APPLICATION_DOCTYPE,
@@ -66,14 +85,15 @@ class FrappeInvitationMail:
                 "status": ["!=", "Error"],
             },
         ):
-            return
+            return False
         sent = f.db.count(
             QUEUE_DOCTYPE,
             {**queued, "owner": f.session.user, "creation": [">", now - datetime.timedelta(days=1)]},
         )
         if sent >= DAILY_LIMIT:
             raise team.TooManyInvitations(
-                f"Bir günde en çok {DAILY_LIMIT} davet e-postası gönderebilirsiniz. Yarın yeniden deneyin"
+                f"Bir günde en çok {DAILY_LIMIT} davet e-postası gönderebilirsiniz. Yarın yeniden deneyin",
+                "invitation_sender_limit",
             )
 
         of_person = f.get_all(team.DEVELOPER_DOCTYPE, filters={"user": email}, pluck="name")
@@ -86,7 +106,10 @@ class FrappeInvitationMail:
             },
         )
         if received >= DAILY_LIMIT_PER_PERSON:
-            raise team.TooManyInvitations("Bu kişiye bugün çok sayıda davet e-postası gitti. Yarın yeniden deneyin")
+            raise team.TooManyInvitations(
+                "Bu kişiye bugün çok sayıda davet e-postası gitti. Yarın yeniden deneyin",
+                "invitation_person_limit",
+            )
 
         # The Host header of the request must not choose the address in somebody's mail.
         address = f.utils.get_url(team.INVITATIONS_ROUTE, allow_header_override=False)
@@ -123,4 +146,8 @@ class FrappeInvitationMail:
             f.clear_messages()
         if not message:
             # Frappe drops a person who once refused the mail of this site. Trying again changes nothing.
-            raise team.InvalidRequest("Bu adrese e-posta gönderemiyoruz. Kişinin başka bir e-posta adresini yazın")
+            raise team.InvalidRequest(
+                "Bu adrese e-posta gönderemiyoruz. Kişinin başka bir e-posta adresini yazın",
+                "invitation_mail_refused",
+            )
+        return True

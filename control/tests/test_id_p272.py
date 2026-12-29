@@ -135,6 +135,7 @@ class IsolatedFrappeSite:
 
     def __init__(self):
         self.session = types.SimpleNamespace(user="Guest")
+        self.local = types.SimpleNamespace(response={})
         self.conf = {"idpass_environments": json.loads(json.dumps(REALM_CONFIG))}
         self.roles_by_user: dict[str, set[str]] = {}
         self.tables: dict[str, list[dict]] = {

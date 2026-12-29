@@ -104,7 +104,7 @@ class InvitationsTest(unittest.TestCase):
     def test_the_owner_sees_the_invitations_of_one_application(self):
         self.assertEqual(
             invitations({"client_id": APP}),
-            {"client_id": APP, "invitations": [{"email": "dev@example.test", "status": "Invited"}]},
+            {"client_id": APP, "invitations": [{"email": "dev@example.test", "status": "Invited", "email_failed": False}]},
         )
 
     def test_a_foreign_and_a_missing_application_get_the_same_answer_before_any_read(self):

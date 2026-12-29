@@ -10,6 +10,7 @@ import datetime
 import pathlib
 import sys
 import unittest
+import unittest.mock
 
 import jinja2
 
@@ -200,6 +201,52 @@ class InvitationMailTest(unittest.TestCase):
         with self.assertRaises(self.site.RateLimitExceededError):
             self.invite()
         self.invite("baskasi@ada.example")
+
+    def reason(self, **request):
+        """The panel cannot show our text. It needs a fixed word for every refusal."""
+        self.site.local.response.clear()
+        with self.assertRaises(Exception):
+            self.invite(**request)
+        return self.site.local.response.get("idpass_error")
+
+    def test_every_refusal_carries_its_reason(self):
+        good = self.site.sendmail
+        self.site.sendmail = self.no_account
+        self.assertEqual(self.reason(), "invitation_mail_failed")
+        self.site.sendmail = lambda **_message: []
+        self.assertEqual(self.reason(), "invitation_mail_refused")
+        self.site.sendmail = good
+        with unittest.mock.patch.object(invitation_mail, "DAILY_LIMIT_PER_PERSON", 0):
+            self.assertEqual(self.reason(email="yeni@ada.example"), "invitation_person_limit")
+        with unittest.mock.patch.object(invitation_mail, "DAILY_LIMIT", 0):
+            self.assertEqual(self.reason(email="yeni@ada.example"), "invitation_sender_limit")
+        self.site.tables["Idpass Application"][0]["disabled"] = 1
+        self.assertEqual(self.reason(), "application_disabled")
+
+    def test_the_answer_says_if_a_new_mail_is_on_its_way(self):
+        self.assertIs(self.invite()["email_queued"], True)
+        self.assertIs(self.invite()["email_queued"], False)
+        self.later(minutes=11)
+        self.assertIs(self.invite()["email_queued"], True)
+        self.site.tables[DEVELOPER][0]["status"] = "Accepted"
+        self.assertIs(self.invite()["email_queued"], False)
+
+    def test_the_list_shows_a_mail_that_did_not_leave(self):
+        self.invite()
+
+        def failed():
+            self.site.sign_in(OWNER_ADA)
+            return team.invitations(client_id=self.client_id)["invitations"][0]["email_failed"]
+
+        self.assertIs(failed(), False)
+        self.mails[-1]["status"] = "Error"
+        self.assertIs(failed(), True)
+        self.later(minutes=1)
+        self.invite()  # The newer mail counts.
+        self.assertIs(failed(), False)
+        self.mails[-1]["status"] = "Error"
+        self.site.tables[DEVELOPER][0]["status"] = "Accepted"
+        self.assertIs(failed(), False)
 
     def test_the_address_never_comes_from_the_request(self):
         for host in (None, "http://hesap.example"):

@@ -95,7 +95,7 @@ class Mail:
     """The message itself is tested in test_invitation_mail.py."""
 
     def send(self, *, client_id, organization, email):
-        pass
+        return True
 
 
 class Id207Test(unittest.TestCase):
@@ -169,6 +169,7 @@ class Id207Test(unittest.TestCase):
                 "email": DEV,
                 "scope": "connection",
                 "status": "Invited",
+                "email_queued": True,
             },
         )
         # Not active before the developer accepts.
