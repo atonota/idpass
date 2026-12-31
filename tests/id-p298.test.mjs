@@ -451,6 +451,17 @@ function findChrome() {
   return found.find(path => existsSync(path)) ?? null
 }
 
+// Keycloak can include session_code on its own form. Check the exact OAuth parameter in both response modes.
+function hasAuthorizationCode(response) {
+  return response.searchParams.has('code') || new URLSearchParams(response.hash.slice(1)).has('code')
+}
+
+test('ID-P298: oturum alanı ile yetki kodu ayrı denetlenir', () => {
+  assert.equal(hasAuthorizationCode(new URL('https://example.test/?session_code=sample')), false)
+  assert.equal(hasAuthorizationCode(new URL('https://example.test/?session_code=sample&code=ok')), true)
+  assert.equal(hasAuthorizationCode(new URL('https://example.test/#state=sample&code=ok')), true)
+})
+
 const liveRequested = process.env.IDPASS_P298_CANLI === '1'
 const chromeBinary = liveRequested ? findChrome() : null
 const dockerReady = liveRequested && spawnSync('docker', ['info'], {stdio: 'ignore', timeout: 20000}).status === 0
@@ -718,7 +729,7 @@ async function signInWithPasswordAndRegisterPasskey(label) {
     ctx.evalJs('window.trial.auth.registerPasskey()').catch(() => {})
     await waitFor(
       async () => (await ctx.url()).includes('/realms/') &&
-        await ctx.evalJs('Boolean(document.getElementById("registerWebAuthn"))'),
+        await ctx.evalJs('document.readyState === "complete" && Boolean(document.querySelector("#registerWebAuthn:enabled"))'),
       'webauthn-register sayfası',
     )
     await ctx.evalJs('document.getElementById("registerWebAuthn").click()')
@@ -846,7 +857,9 @@ test('ID-P298-CANLI-B gerçek Keycloak 26.8.2 ve gerçek Chromium: kaldırılan 
       return false
     }, 'kaldırılan geçiş anahtarının reddedilmesi')
 
-    assert.ok(!(await oldCtx.url()).includes('code='))
+    const response = new URL(await oldCtx.url())
+    assert.ok(response.pathname.includes('/realms/'))
+    assert.equal(hasAuthorizationCode(response), false)
     await oldCtx.call('Page.navigate', {url: live.returnTo})
     await waitAppReady(oldCtx)
     assert.equal(await oldCtx.evalJs('window.trial.auth.state.authenticated'), false)
